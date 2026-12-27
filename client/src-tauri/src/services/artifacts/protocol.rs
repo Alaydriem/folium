@@ -1,0 +1,278 @@
+use std::collections::HashMap;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use common::structs::RepoPath;
+use parking_lot::Mutex;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use tauri::http::{Method, Request, Response, StatusCode, header};
+use uuid::Uuid;
+
+use super::{ArtifactGrant, ArtifactGuard, ArtifactKind};
+use crate::services::files::PathGuard;
+use crate::services::repos::RepoService;
+
+// Serves the artifact protocol. An address holds a random token in place of the repo and the
+// folder, so a page cannot write an address for anything that was not given to it, and `..` in a
+// page cannot climb above its folder.
+pub struct ArtifactProtocol {
+    repos: Arc<RepoService>,
+    // The window keeps its network block, so no page is opened to the network.
+    held: AtomicBool,
+    grants: Mutex<HashMap<String, ArtifactGrant>>,
+}
+
+impl ArtifactProtocol {
+    const SIZE_LIMIT: u64 = 256 * 1024 * 1024;
+
+    // What stays as it is in one part of an address.
+    const PART: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+
+    pub fn new(repos: Arc<RepoService>) -> Self {
+        Self {
+            repos,
+            held: AtomicBool::new(false),
+            grants: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn new_shared(repos: Arc<RepoService>) -> Arc<Self> {
+        Arc::new(Self::new(repos))
+    }
+
+    // For a window whose block cannot change while it lives.
+    pub fn hold(&self, held: bool) {
+        self.held.store(held, Ordering::SeqCst);
+    }
+
+    // The address of an HTML file as a page that can load the files around it.
+    pub fn page_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
+        self.folder_url(repo_id, path, false)
+    }
+
+    // The address of a page for its library picture, which never loads external content.
+    pub fn preview_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
+        self.folder_url(repo_id, path, true)
+    }
+
+    fn folder_url(
+        &self,
+        repo_id: &str,
+        path: &RepoPath,
+        closed: bool,
+    ) -> Result<String, anyhow::Error> {
+        if path.as_str().split('/').any(|part| part.starts_with('.')) {
+            anyhow::bail!("a page in a hidden folder does not run");
+        }
+        if !matches!(
+            ArtifactKind::of(path.file_name()),
+            Some((ArtifactKind::Page, _))
+        ) {
+            anyhow::bail!("the file is not a page");
+        }
+        let token = self.token(ArtifactGrant::Folder {
+            repo_id: repo_id.to_string(),
+            folder: path.parent(),
+            closed,
+        });
+        Ok(Self::url(&token, path.file_name()))
+    }
+
+    // The address at which the app can show one image of the repo.
+    pub fn file_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
+        if !matches!(
+            ArtifactKind::of(path.file_name()),
+            Some((ArtifactKind::Image, _))
+        ) {
+            anyhow::bail!("the file is not an image");
+        }
+        let token = self.token(ArtifactGrant::File {
+            repo_id: repo_id.to_string(),
+            path: path.clone(),
+        });
+        Ok(Self::url(&token, path.file_name()))
+    }
+
+    // Reads the disk: call it on a blocking thread.
+    pub fn serve(&self, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+        if request.method() != Method::GET && request.method() != Method::HEAD {
+            return Self::refused(StatusCode::METHOD_NOT_ALLOWED);
+        }
+        self.answer(request.uri().path())
+            .unwrap_or_else(|| Self::refused(StatusCode::NOT_FOUND))
+    }
+
+    fn answer(&self, address: &str) -> Option<Response<Vec<u8>>> {
+        let (token, rest) = address.strip_prefix('/')?.split_once('/')?;
+        let grant = self.grants.lock().get(token).cloned()?;
+        let parts = Self::parts(rest)?;
+        match grant {
+            ArtifactGrant::Folder {
+                repo_id,
+                folder,
+                closed,
+            } => {
+                let (file, name) = self.below(&repo_id, folder.as_ref(), &parts)?;
+                let policy = ArtifactGuard::page_policy(
+                    &format!("{}/{token}/", ArtifactGuard::origin()),
+                    !closed && !self.held.load(Ordering::SeqCst) && self.repos.external_content(),
+                );
+                Some(Self::send(&file, &name, &policy))
+            }
+            ArtifactGrant::File { repo_id, path } => {
+                if parts != [path.file_name()] {
+                    return None;
+                }
+                let (file, name) = self.one(&repo_id, path)?;
+                Some(Self::send(&file, &name, ArtifactGuard::FILE_POLICY))
+            }
+        }
+    }
+
+    // The decoded parts of an address. A part cannot hold a separator of its own.
+    fn parts(rest: &str) -> Option<Vec<String>> {
+        rest.split('/')
+            .map(|part| {
+                let decoded = percent_decode_str(part).decode_utf8().ok()?;
+                (!decoded.contains(['/', '\\'])).then(|| decoded.into_owned())
+            })
+            .collect()
+    }
+
+    // A file of an artifact. A link is judged by the file that it leads to.
+    fn below(
+        &self,
+        repo_id: &str,
+        folder: Option<&RepoPath>,
+        parts: &[String],
+    ) -> Option<(PathBuf, String)> {
+        if parts.iter().any(|part| part.starts_with('.')) {
+            return None;
+        }
+        let relative = parts.join("/");
+        let path = match folder {
+            Some(folder) => {
+                RepoPath::new(&format!("{folder}/{relative}", folder = folder.as_str()))
+            }
+            None => RepoPath::new(&relative),
+        }
+        .ok()?;
+        let root = self.repos.root(repo_id).ok()?;
+        let base = match folder {
+            Some(folder) => self.absolute(repo_id, folder.clone())?,
+            None => root.clone(),
+        };
+        let base = fs::canonicalize(base).ok()?;
+        let file = fs::canonicalize(self.absolute(repo_id, path)?).ok()?;
+        let inside = file.strip_prefix(&base).ok()?;
+        // The folder can itself be a link, so its real place counts too.
+        let from_root = base.strip_prefix(fs::canonicalize(root).ok()?).ok()?;
+        if Self::hidden(from_root) || Self::hidden(inside) {
+            return None;
+        }
+        let name = file.file_name()?.to_str()?.to_string();
+        Some((file, name))
+    }
+
+    fn one(&self, repo_id: &str, path: RepoPath) -> Option<(PathBuf, String)> {
+        let file = fs::canonicalize(self.absolute(repo_id, path)?).ok()?;
+        let name = file.file_name()?.to_str()?.to_string();
+        matches!(ArtifactKind::of(&name), Some((ArtifactKind::Image, _))).then_some((file, name))
+    }
+
+    fn hidden(path: &Path) -> bool {
+        path.components().any(|part| {
+            matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.'))
+        })
+    }
+
+    // Refuses a link that leaves the repo. It takes no second thread: a request that waits for
+    // one while every thread holds a request never ends.
+    fn absolute(&self, repo_id: &str, path: RepoPath) -> Option<PathBuf> {
+        let root = self.repos.root(repo_id).ok()?;
+        PathGuard::new(root).ok()?.entry(&path).ok()
+    }
+
+    fn token(&self, grant: ArtifactGrant) -> String {
+        let mut grants = self.grants.lock();
+        if let Some((token, _)) = grants.iter().find(|(_, held)| **held == grant) {
+            return token.clone();
+        }
+        let token = Uuid::new_v4().simple().to_string();
+        grants.insert(token.clone(), grant);
+        token
+    }
+
+    fn url(token: &str, name: &str) -> String {
+        format!(
+            "{}/{token}/{}",
+            ArtifactGuard::origin(),
+            utf8_percent_encode(name, Self::PART)
+        )
+    }
+
+    fn send(file: &Path, name: &str, policy: &str) -> Response<Vec<u8>> {
+        let Some((kind, mime)) = ArtifactKind::of(name) else {
+            return Self::refused(StatusCode::NOT_FOUND);
+        };
+        let Ok(opened) = fs::File::open(file) else {
+            return Self::refused(StatusCode::NOT_FOUND);
+        };
+        match opened.metadata() {
+            Ok(metadata) if !metadata.is_file() => return Self::refused(StatusCode::NOT_FOUND),
+            Ok(metadata) if metadata.len() > Self::SIZE_LIMIT => {
+                return Self::refused(StatusCode::PAYLOAD_TOO_LARGE);
+            }
+            Ok(_) => {}
+            Err(_) => return Self::refused(StatusCode::NOT_FOUND),
+        }
+        let mut body = Vec::new();
+        if opened
+            .take(Self::SIZE_LIMIT)
+            .read_to_end(&mut body)
+            .is_err()
+        {
+            return Self::refused(StatusCode::NOT_FOUND);
+        }
+        let mut response = Self::response(StatusCode::OK, policy, body);
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));
+        // A sandboxed page has no origin, so the webview asks for CORS on a module or a font.
+        if matches!(kind, ArtifactKind::Script | ArtifactKind::Font) {
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_ORIGIN,
+                header::HeaderValue::from_static("*"),
+            );
+        }
+        response
+    }
+
+    fn refused(status: StatusCode) -> Response<Vec<u8>> {
+        Self::response(status, ArtifactGuard::REFUSED_POLICY, Vec::new())
+    }
+
+    fn response(status: StatusCode, policy: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+        let mut response = Response::new(body);
+        *response.status_mut() = status;
+        let headers = response.headers_mut();
+        for (name, value) in [
+            ("content-security-policy", policy),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            ("x-dns-prefetch-control", "off"),
+            ("cache-control", "no-store"),
+        ] {
+            if let Ok(value) = header::HeaderValue::from_str(value) {
+                headers.insert(name, value);
+            }
+        }
+        response
+    }
+}

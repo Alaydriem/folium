@@ -1,0 +1,25 @@
+[package]
+name = "common"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+# Tests live in tests/ mirroring src/, wired through one aggregator target.
+autotests = false
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[lib]
+name = "common"
+path = "./src/lib.rs"
+
+[dependencies]
+anyhow = "^1"
+chrono = { version = "^0.4", features = ["serde"] }
+curia = "^0.2.2"
+serde = { version = "^1", features = ["derive"] }
+serde_json = "^1"
+thiserror = "^2"
+tokio = { version = "^1", features = ["full"] }
+ts-rs = "^12.0"

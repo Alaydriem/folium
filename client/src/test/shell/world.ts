@@ -1,0 +1,36 @@
+import { ShellServices } from "../../components/shell/ShellServices";
+import { AppStore } from "../../js/app/services/AppStore";
+import { FakeApi } from "../fake_api";
+import { FakeWindow } from "./window_fake";
+
+/** The shell over a fake api, with nothing left in the store by an earlier test. */
+export class World {
+    readonly api = new FakeApi();
+    readonly window = new FakeWindow();
+    readonly services: ShellServices;
+
+    constructor(mobile = false) {
+        this.services = new ShellServices(this.api, this.api.events, this.window, {
+            mac: false,
+            mobile,
+        });
+    }
+
+    static async clear(): Promise<void> {
+        const store = await AppStore.load();
+        const keys = [
+            "tabs",
+            "sidebar",
+            "sidebar_width",
+            "repo",
+            "tree-open",
+            "notices_asked",
+            "author_step",
+        ];
+        for (const key of keys) await store.delete(key);
+    }
+
+    note(path: string) {
+        return { kind: "note" as const, repoId: FakeApi.REPO_ID, path };
+    }
+}

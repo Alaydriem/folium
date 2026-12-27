@@ -1,0 +1,15 @@
+@layer base, components;
+
+@import "./shell.css" layer(base);
+@import "./look.css" layer(base);
+
+@layer base {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--color-hair) transparent;
+    }
+
+    ::selection {
+        background: color-mix(in srgb, var(--color-accent) 32%, transparent);
+    }
+}

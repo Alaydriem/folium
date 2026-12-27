@@ -1,0 +1,17 @@
+/target
+*.pem
+*.dmp
+*.profraw
+*.profdata
+.env
+.env.*
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+mise.local.toml
+.claude
+client/coverage
+.DS_Store

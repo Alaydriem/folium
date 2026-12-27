@@ -1,0 +1,59 @@
+name: Release Lock
+description: Manage a release lock in Upstash Redis to prevent token refresh during releases
+
+inputs:
+  operation:
+    description: 'Lock operation: acquire, check, or release'
+    required: true
+  redis_url:
+    description: 'Upstash Redis REST API URL'
+    required: true
+  redis_token:
+    description: 'Upstash Redis REST API token'
+    required: true
+  ttl:
+    description: 'Lock TTL in seconds (acquire only)'
+    required: false
+    default: '7200'
+
+outputs:
+  locked:
+    description: 'Whether a release lock is currently held (check only)'
+    value: ${{ steps.lock.outputs.locked }}
+
+runs:
+  using: composite
+  steps:
+    - name: Manage release lock
+      id: lock
+      shell: bash
+      env:
+        REDIS_URL: ${{ inputs.redis_url }}
+        REDIS_TOKEN: ${{ inputs.redis_token }}
+        OWNER: ${{ github.run_id }}
+        TTL: ${{ inputs.ttl }}
+      run: |
+        case "${{ inputs.operation }}" in
+          acquire)
+            node .github/scripts/release-lock.js acquire
+            ;;
+          check)
+            RESPONSE=$(curl -s -H "Authorization: Bearer $REDIS_TOKEN" \
+              "$REDIS_URL/get/folium:release-lock")
+            RESULT=$(echo "$RESPONSE" | jq -r '.result')
+            if [ "$RESULT" != "null" ] && [ -n "$RESULT" ]; then
+              echo "locked=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Release lock is active — skipping"
+            else
+              echo "locked=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::No release lock"
+            fi
+            ;;
+          release)
+            node .github/scripts/release-lock.js release
+            ;;
+          *)
+            echo "::error::Unknown operation: ${{ inputs.operation }}"
+            exit 1
+            ;;
+        esac

@@ -1,0 +1,666 @@
+[tools]
+node = "24"
+# yarn classic: the client uses a v1 yarn.lock and `--frozen-lockfile`.
+yarn = "1.22.22"
+
+# Every task sets `shell` explicitly. mise ignores windows_default_inline_shell_args in a
+# project config, and its own default on Windows is `cmd /c`. No task names bash: mise can
+# resolve bash to the WSL launcher, where mise-managed Windows tools are not visible.
+
+[tasks.preflight]
+description = "Report environment problems by name before they surface as obscure build errors"
+shell = "pwsh -NoLogo -Command"
+run = '''
+$ok = $true
+
+if (Get-Command pwsh -ErrorAction SilentlyContinue) {
+  Write-Host "ok    pwsh           $($PSVersionTable.PSVersion)"
+} else {
+  Write-Host "FAIL  pwsh is not on PATH. mise tasks are configured to run in PowerShell 7."
+  $ok = $false
+}
+
+if (Get-Command cargo-nextest -ErrorAction SilentlyContinue) {
+  Write-Host "ok    nextest        $((cargo nextest --version) -split ' ' | Select-Object -Index 1)"
+} else {
+  Write-Host "FAIL  cargo-nextest is not installed. Client tests require it; cargo test is not a substitute."
+  Write-Host "      Install with: cargo install cargo-nextest --locked"
+  $ok = $false
+}
+
+Write-Host "ok    node           $(node --version)"
+
+$pinned = (Select-String -Path "$env:MISE_PROJECT_ROOT/rust-toolchain.toml" -Pattern 'channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+$actual = (rustc --version).Split(' ')[1]
+if ($actual -eq $pinned) {
+  Write-Host "ok    rustc          $actual"
+} else {
+  Write-Host "FAIL  rustc is $actual but rust-toolchain.toml pins $pinned"
+  $ok = $false
+}
+
+if (-not $ok) { exit 1 }
+Write-Host ""
+Write-Host "preflight passed"
+'''
+
+[tasks.targets-report]
+description = "Size and age of every worktree's cargo target directories. Reads only."
+shell = "pwsh -NoLogo -Command"
+run = '''
+$here = (Resolve-Path $env:MISE_PROJECT_ROOT).Path
+$total = 0
+$rows = @()
+foreach ($line in (git worktree list --porcelain)) {
+  if ($line -notlike 'worktree *') { continue }
+  $wt = (($line -replace '^worktree ', '') -replace '/', '\')
+  if (-not (Test-Path $wt)) { continue }
+  foreach ($sub in 'target') {
+    $dir = Join-Path $wt $sub
+    if (-not (Test-Path $dir)) { continue }
+    $bytes = (Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+    if (-not $bytes) { $bytes = 0 }
+    $total += $bytes
+    $newest = (Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue |
+               Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+    $rows += [pscustomobject]@{
+      Worktree = (Split-Path $wt -Leaf)
+      Dir      = $sub
+      GB       = [math]::Round($bytes / 1GB, 2)
+      AgeDays  = if ($newest) { [math]::Round(((Get-Date) - $newest).TotalDays, 1) } else { 'n/a' }
+      Current  = if ($wt -eq $here) { 'yes' } else { '' }
+    }
+  }
+}
+if (-not $rows) { Write-Host "no target directories found"; exit 0 }
+$rows | Sort-Object GB -Descending | Format-Table -AutoSize | Out-String | Write-Host
+Write-Host ("total across worktrees: {0} GB" -f [math]::Round($total / 1GB, 2))
+Write-Host ("free on drive:          {0} GB" -f [math]::Round((Get-PSDrive C).Free / 1GB, 2))
+'''
+
+[tasks.clean-targets]
+description = "Delete cargo target dirs in worktrees untouched for N days. Dry-run unless --force."
+shell = "pwsh -NoLogo -Command"
+usage = '''
+arg "[days]" help="Only consider target dirs whose newest file is older than this many days (default 14)"
+flag "--force" help="Actually delete. Without this the task only reports what it would remove."
+'''
+run = '''
+$days  = if ($env:usage_days) { [double]$env:usage_days } else { 14 }
+$force = ($env:usage_force -eq 'true' -or $env:usage_force -eq '1')
+$here  = (Resolve-Path $env:MISE_PROJECT_ROOT).Path
+
+Write-Host ("threshold: older than {0} days   mode: {1}" -f $days, $(if ($force) { 'DELETE' } else { 'dry-run' }))
+Write-Host ("current worktree is always skipped: {0}" -f $here)
+Write-Host ""
+
+$freed = 0
+$found = $false
+foreach ($line in (git worktree list --porcelain)) {
+  if ($line -notlike 'worktree *') { continue }
+  $wt = (($line -replace '^worktree ', '') -replace '/', '\')
+  if (-not (Test-Path $wt)) { continue }
+  if ((Resolve-Path $wt).Path -eq $here) { continue }
+  foreach ($sub in 'target') {
+    $dir = Join-Path $wt $sub
+    if (-not (Test-Path $dir)) { continue }
+    $files = Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue
+    if (-not $files) { continue }
+    $newest = ($files | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+    $age = ((Get-Date) - $newest).TotalDays
+    $gb  = [math]::Round((($files | Measure-Object Length -Sum).Sum) / 1GB, 2)
+    if ($age -lt $days) {
+      Write-Host ("  keep    {0,-6} GB  {1,5:N1}d  {2}" -f $gb, $age, $dir)
+      continue
+    }
+    $found = $true
+    if ($force) {
+      Write-Host ("  DELETE  {0,-6} GB  {1,5:N1}d  {2}" -f $gb, $age, $dir)
+      Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Continue
+      if (-not (Test-Path $dir)) { $freed += $gb } else { Write-Host "          FAILED - still present" }
+    } else {
+      Write-Host ("  would   {0,-6} GB  {1,5:N1}d  {2}" -f $gb, $age, $dir)
+      $freed += $gb
+    }
+  }
+}
+Write-Host ""
+if (-not $found) { Write-Host "nothing older than $days days"; exit 0 }
+if ($force) { Write-Host ("freed {0} GB" -f $freed) }
+else { Write-Host ("would free {0} GB - re-run with --force to delete" -f $freed) }
+'''
+
+[tasks.clean-incremental]
+description = "Delete cargo incremental caches in every worktree, including the current one. Dry-run unless --force."
+shell = "pwsh -NoLogo -Command"
+usage = '''
+flag "--force" help="Actually delete. Without this the task only reports what it would remove."
+'''
+run = '''
+$force = ($env:usage_force -eq 'true' -or $env:usage_force -eq '1')
+Write-Host ("mode: {0}" -f $(if ($force) { 'DELETE' } else { 'dry-run' }))
+Write-Host "Incremental caches are pure build state. Removing one costs a single"
+Write-Host "non-incremental rebuild of the local crates; deps/ is not touched."
+Write-Host ""
+
+$freed = 0
+foreach ($line in (git worktree list --porcelain)) {
+  if ($line -notlike 'worktree *') { continue }
+  $wt = (($line -replace '^worktree ', '') -replace '/', '\')
+  if (-not (Test-Path $wt)) { continue }
+  foreach ($root in 'target') {
+    $base = Join-Path $wt $root
+    if (-not (Test-Path $base)) { continue }
+    foreach ($inc in (Get-ChildItem $base -Directory -Force -ErrorAction SilentlyContinue |
+                      ForEach-Object { Join-Path $_.FullName 'incremental' } |
+                      Where-Object { Test-Path $_ })) {
+      $gb = [math]::Round(((Get-ChildItem $inc -Recurse -File -Force -ErrorAction SilentlyContinue |
+                            Measure-Object Length -Sum).Sum) / 1GB, 2)
+      if ($gb -eq 0) { continue }
+      if ($force) {
+        Write-Host ("  DELETE  {0,-7} GB  {1}" -f $gb, $inc)
+        Remove-Item -LiteralPath $inc -Recurse -Force -ErrorAction Continue
+        if (-not (Test-Path $inc)) { $freed += $gb } else { Write-Host "          FAILED - still present" }
+      } else {
+        Write-Host ("  would   {0,-7} GB  {1}" -f $gb, $inc)
+        $freed += $gb
+      }
+    }
+  }
+}
+Write-Host ""
+if ($freed -eq 0) { Write-Host "no incremental caches found"; exit 0 }
+if ($force) {
+  Write-Host ("freed {0} GB" -f $freed)
+  Write-Host ("free on drive now: {0} GB" -f [math]::Round((Get-PSDrive C).Free / 1GB, 2))
+  Write-Host "These regrow as you build. Re-run when targets-report shows them large again."
+} else {
+  Write-Host ("would free {0} GB - re-run with --force to delete" -f $freed)
+}
+'''
+
+[tasks.check-rust-pin]
+description = "Fail when rust-toolchain.toml and the workflow action refs disagree"
+shell = "pwsh -NoLogo -Command"
+run = '''
+$root = $env:MISE_PROJECT_ROOT
+$pinned = (Select-String -Path "$root/rust-toolchain.toml" -Pattern 'channel\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+Write-Host "rust-toolchain.toml pins $pinned"
+
+$esc = [regex]::Escape($pinned)
+$stale = Select-String -Path "$root/.github/workflows/*.yml" -Pattern "dtolnay/rust-toolchain@(?!$esc\b)"
+if ($stale) {
+  Write-Host "FAIL  workflow refs disagree with rust-toolchain.toml:"
+  $stale | ForEach-Object { Write-Host "      $($_.Filename):$($_.LineNumber)  $($_.Line.Trim())" }
+  exit 1
+}
+
+$count = (Select-String -Path "$root/.github/workflows/*.yml" -Pattern "dtolnay/rust-toolchain@$esc").Count
+Write-Host "ok    $count workflow refs agree on $pinned"
+'''
+
+[tasks.deps]
+description = "Install client JS dependencies and generate client/.svelte-kit via the prepare script"
+dir = "client"
+shell = "pwsh -NoLogo -Command"
+run = "yarn install --frozen-lockfile"
+
+[tasks.icons]
+description = "Make every platform icon and the page icon from client/src-tauri/icons/source"
+dir = "client"
+depends = ["deps"]
+shell = "pwsh -NoLogo -Command"
+run = '''
+$ErrorActionPreference = "Stop"
+$icons = "src-tauri/icons"
+$made = Join-Path ([IO.Path]::GetTempPath()) "folium-icons-$PID"
+
+yarn tauri icon "$icons/source/icon.json" -o $made
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# The tauri CLI enlarges the foreground until it fills the plain launcher icons, so these two
+# have drawings of their own.
+$sizes = [ordered]@{ mdpi = 48; hdpi = 72; xhdpi = 96; xxhdpi = 144; xxxhdpi = 192 }
+foreach ($name in "launcher", "launcher-round") {
+  $out = "$made/$name"
+  yarn tauri icon "$icons/source/android-$name.svg" -o $out -p ($sizes.Values -join ",")
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  $file = "ic_" + $name.Replace("-", "_") + ".png"
+  foreach ($density in $sizes.Keys) {
+    $size = $sizes[$density]
+    Move-Item -Force "$out/${size}x${size}.png" "$made/android/mipmap-$density/$file"
+  }
+  Remove-Item -Recurse $out
+}
+
+Move-Item -Force "$made/ios/*.png" "$icons/Assets.xcassets/AppIcon.appiconset/"
+Remove-Item -Recurse "$made/ios"
+Copy-Item -Recurse -Force "$made/*" $icons
+Copy-Item -Force "$icons/source/icon.svg" "static/images/folium-mark.svg"
+
+# A local Android project keeps its own copy.
+$res = "src-tauri/gen/android/app/src/main/res"
+if (Test-Path $res) { Copy-Item -Recurse -Force "$made/android/*" $res }
+
+Remove-Item -Recurse $made
+Write-Host "ok    icons made from $icons/source"
+'''
+
+[tasks.frontend]
+description = "Build the SvelteKit frontend into client/build"
+dir = "client"
+# Vite compiles TypeScript that imports js/bindings, so the bindings are made first.
+depends = ["deps", "bindings"]
+shell = "pwsh -NoLogo -Command"
+run = "yarn build"
+
+[tasks.setup]
+description = "Bootstrap a fresh worktree: JS dependencies, bindings, frontend build"
+depends = ["frontend"]
+shell = "pwsh -NoLogo -Command"
+run = 'Write-Host "Worktree ready. Run: mise run preflight"'
+
+[tasks.build-client]
+description = "Build the Tauri client. FOLIUM_TAURI_CONFIG names a config merged over tauri.conf.json."
+dir = "client"
+# `yarn tauri build` runs the frontend build itself, before cargo, so only the bindings
+# have to be on disk first.
+depends = ["bindings"]
+shell = "pwsh -NoLogo -Command"
+run = '''
+if ($env:FOLIUM_TAURI_CONFIG) {
+  yarn tauri build --debug --no-sign --config $env:FOLIUM_TAURI_CONFIG
+} else {
+  yarn tauri build --debug --no-sign
+}
+exit $LASTEXITCODE
+'''
+
+[tasks.dev-client]
+description = "Run the Tauri client against the vite dev server. Pass a target (android, ios) to run there instead of the desktop."
+dir = "client"
+# `yarn tauri dev` runs `yarn dev` itself; only the bindings have to exist first.
+depends = ["bindings"]
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[target]" help="Tauri target to run on, e.g. android or ios. Omit for the desktop app."'
+run = '''
+$target = $env:usage_target
+
+if ($target -eq "android") {
+  # Two ways for the device to reach vite, and the choice is TAURI_DEV_HOST.
+  #
+  # Unset (preferred for a cabled device): the device loads devUrl over loopback and
+  # `adb reverse` tunnels that to this machine. Nothing crosses the network, so a
+  # firewall profile on the wrong side of Private/Public and the AP client isolation
+  # that most 10.x networks run cannot break it. The reverse is idempotent, and the
+  # tauri CLI sets one up too -- this is here so the failure is named rather than
+  # arriving as a 30s timeout inside the webview.
+  #
+  # Set: vite binds that address and the device reaches it over the LAN. Needed for
+  # wireless and the emulator.
+  if ($env:TAURI_DEV_HOST) {
+    Write-Host "ok    LAN mode: vite on $($env:TAURI_DEV_HOST):1420"
+    Write-Host "      If the webview times out, the port is reachable from this machine but"
+    Write-Host "      not the device: check the firewall rule's profile and AP isolation, or"
+    Write-Host "      clear TAURI_DEV_HOST to tunnel over USB instead."
+  } else {
+    $reversed = $true
+    foreach ($port in 1420, 1421) {
+      adb reverse "tcp:$port" "tcp:$port" 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { $reversed = $false }
+    }
+    if ($reversed) {
+      Write-Host "ok    USB mode: adb reverse 1420 and 1421 to loopback"
+    } else {
+      # Not fatal. An emulator, or a device the tauri CLI forwards for itself, both work
+      # without this, and only one device at a time can hold a reverse.
+      Write-Host "note  adb reverse unavailable; relying on the tauri CLI's own forwarding."
+      Write-Host "      For a device on the LAN, set TAURI_DEV_HOST to this machine's address."
+    }
+  }
+
+  # gradlew takes whatever java is first on PATH, and the Android Gradle Plugin needs
+  # the temurin-21 that client/mise.toml pins. Change both together.
+  mise x java@temurin-21 -- yarn tauri android dev
+} elseif ($target) {
+  yarn tauri $target dev
+} else {
+  # tauri.dev.conf.json lets the page reach vite past the dead proxy. A second file, which
+  # drive-client names, merges over it.
+  $configs = @("--config", "src-tauri/tauri.dev.conf.json")
+  # The window list of the dev file replaces the whole list, so macOS states its own again.
+  if ($IsMacOS) { $configs += @("--config", "src-tauri/tauri.macos.conf.json") }
+  if ($env:FOLIUM_TAURI_CONFIG) { $configs += @("--config", $env:FOLIUM_TAURI_CONFIG) }
+  yarn tauri dev @configs
+}
+exit $LASTEXITCODE
+'''
+
+[tasks.drive-client]
+description = "Run the desktop dev client for an agent to drive: CDP open on a local port, and its own identifier so it never reads or writes the operator's client data."
+dir = "client"
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[port]" default="9340" help="CDP port for the WebView2 DevTools protocol."'
+run = '''
+$port = 0
+if (-not [int]::TryParse($env:usage_port, [ref]$port)) {
+  Write-Host "error port must be a number, got '$($env:usage_port)'."
+  exit 1
+}
+
+# The client is single-instance: a second launch hands off to the running one and exits, and
+# the agent would then drive the operator's session.
+$running = @(Get-Process -Name folium -ErrorAction Ignore)
+if ($running.Count -gt 0) {
+  Write-Host "error a client already runs (PID $($running[0].Id)); close it first. drive-client never hands off to a running client."
+  exit 1
+}
+
+$listener = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction Ignore)
+if ($listener.Count -gt 0) {
+  Write-Host "error port $port is in use by PID $($listener[0].OwningProcess)."
+  exit 1
+}
+
+# Every client storage location (store.json, keyring service, trash, logs, WebView2 profile) is keyed by the identifier, so this one shares nothing with
+# the operator's client.
+$env:FOLIUM_TAURI_CONFIG = Join-Path $env:MISE_PROJECT_ROOT "client/src-tauri/tauri.drive.conf.json"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+Write-Host "ok    CDP on http://127.0.0.1:$port, identifier com.alaydriem.folium.drive"
+
+mise run dev-client
+exit $LASTEXITCODE
+'''
+
+[tasks.bindings]
+description = "Regenerate the ts-rs TypeScript bindings and the barrel that re-exports them. The only sanctioned way to regenerate them."
+shell = "pwsh -NoLogo -Command"
+# Three steps in one shell, because the prune needs the time the run started. ts-rs only
+# writes, so a type deleted in Rust leaves its file behind: anything older than the run is
+# no longer generated.
+run = '''
+$bindings = Join-Path $env:MISE_PROJECT_ROOT "client/src/js/bindings"
+
+New-Item -ItemType Directory -Force $bindings | Out-Null
+
+$start = Get-Date
+cargo test -p common
+# Mandatory. A failed cargo run rewrites nothing, so every file predates $start and the
+# prune below would empty the directory rather than tidy it.
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Get-ChildItem $bindings -Filter *.ts |
+  Where-Object { $_.LastWriteTime -lt $start } |
+  ForEach-Object { Write-Host "pruned $($_.Name)"; Remove-Item $_.FullName }
+
+yarn --cwd client bindings:index
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+'''
+
+[tasks.bindings-check]
+description = "Fail when the committed ts-rs bindings do not match the Rust source. Reports drift rather than hiding it, the direction CI needs."
+depends = ["bindings"]
+shell = "pwsh -NoLogo -Command"
+run = '''
+git diff --exit-code -- client/src/js/bindings/
+if ($LASTEXITCODE -ne 0) {
+  Write-Host ""
+  Write-Host "FAIL  The committed bindings disagree with the Rust source."
+  Write-Host "      The diff above is the regeneration. Review and commit it."
+  exit 1
+}
+Write-Host "bindings are current"
+'''
+
+[tasks.check-common]
+description = "Type-check the shared crate"
+shell = "pwsh -NoLogo -Command"
+run = "cargo check -p common"
+
+[tasks.check]
+description = "check-frontend, then check-rust. Both run even when the first one fails."
+shell = "pwsh -NoLogo -Command"
+# A run script, not `depends`: mise stops the other dependencies when one fails.
+run = '''
+mise run check-frontend
+$frontend = $LASTEXITCODE
+mise run check-rust
+$rust = $LASTEXITCODE
+if ($frontend -ne 0 -or $rust -ne 0) {
+  Write-Host "FAIL  check-frontend exit $frontend, check-rust exit $rust"
+  exit 1
+}
+'''
+
+[tasks.check-rust]
+description = "cargo fmt --check and clippy with warnings as errors. Needs client/build, not a fresh one."
+shell = "pwsh -NoLogo -Command"
+run = '''
+Set-Location $env:MISE_PROJECT_ROOT
+# tauri::generate_context! reads the built page, so one must be there.
+if (-not (Test-Path "client/build")) {
+  mise run frontend
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+cargo fmt --all --check
+$format = $LASTEXITCODE
+cargo clippy --workspace --all-targets -- -D warnings
+$lint = $LASTEXITCODE
+if ($format -ne 0 -or $lint -ne 0) {
+  Write-Host "FAIL  cargo fmt exit $format, clippy exit $lint"
+  exit 1
+}
+'''
+
+[tasks.check-frontend]
+description = "svelte-check and prettier"
+# svelte-check reads js/bindings.
+depends = ["deps", "bindings"]
+dir = "client"
+shell = "pwsh -NoLogo -Command"
+run = '''
+yarn run check
+$types = $LASTEXITCODE
+yarn prettier --check .
+$format = $LASTEXITCODE
+if ($types -ne 0 -or $format -ne 0) {
+  Write-Host "FAIL  svelte-check exit $types, prettier exit $format"
+  exit 1
+}
+'''
+
+[tasks.test-client]
+description = "Run client tests with nextest. Pass a filter to run a part. Needs client/build, not a fresh one."
+dir = "client/src-tauri"
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[filter]" help="Run only the tests whose name holds this text"'
+run = '''
+# tauri::generate_context! reads the built page, so one must be there. No Rust test reads it.
+if (-not (Test-Path "../build")) {
+  mise run frontend
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+if ($env:usage_filter) { cargo nextest run $env:usage_filter } else { cargo nextest run }
+exit $LASTEXITCODE
+'''
+
+[tasks.test-common]
+description = "Run tests for the shared crate"
+shell = "pwsh -NoLogo -Command"
+run = "cargo test -p common"
+
+[tasks.test-frontend]
+description = "Run the client Vitest suite. Pass a filter to run a part."
+dir = "client"
+depends = ["deps"]
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[filter]" help="Run only the test files whose path holds this text"'
+run = '''
+if ($env:usage_filter) { yarn test $env:usage_filter } else { yarn test }
+exit $LASTEXITCODE
+'''
+
+[tasks.test-e2e]
+description = "Drive the release build through the daily work flows, one line for each flow. Builds when sources changed."
+dir = "client"
+depends = ["deps"]
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[flow]" help="Run only the flows whose name holds this text"'
+run = '''
+node e2e/run.mjs $env:usage_flow
+exit $LASTEXITCODE
+'''
+
+[tasks.test-phone]
+description = "Drive the debug APK on the one emulator that runs, against a git server on this computer. Builds the APK first; FOLIUM_E2E_NO_BUILD=1 skips that."
+dir = "client"
+depends = ["deps"]
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[flow]" help="Run only the flows whose name holds this text"'
+run = '''
+node e2e/phone/run.mjs $env:usage_flow
+exit $LASTEXITCODE
+'''
+
+[tasks.build-android]
+description = "Build the Android debug APK. Pass --deploy to install it on the connected device, launch it, and tail its logs."
+dir = "client"
+depends = ["bindings"]
+shell = "pwsh -NoLogo -Command"
+# Declaring the flag here is what keeps it off the build command line. With no
+# usage spec mise appends every trailing argument to the run script, so
+# `mise run build-android --deploy` reaches the CLI as
+# `yarn tauri android build --debug --apk --target aarch64 --deploy`.
+# Declared, mise consumes it into $env:usage_deploy instead, and rejects an
+# undeclared flag before the build starts -- as clean-targets does for --force.
+usage = '''
+flag "--deploy" help="After the build, install the APK on the connected device, launch it, and stream its logcat until Ctrl+C."
+'''
+run = '''
+$deploy = ($env:usage_deploy -eq 'true' -or $env:usage_deploy -eq '1')
+$package = "com.alaydriem.folium"
+
+$buildStart = Get-Date
+
+yarn tauri android build --debug --apk --target aarch64
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Take the newest debug APK gradle wrote rather than composing a path. Under
+# --target aarch64 the artifact lands in the "universal" flavour directory, not
+# "arm64", and the arm64 directory keeps whatever was last built there --
+# which installs and launches without complaint. A composed path deploys that
+# stale copy, and the install, the launch and the log tail all still succeed.
+$outputs = Join-Path (Resolve-Path $env:MISE_PROJECT_ROOT) "client\src-tauri\gen\android\app\build\outputs\apk"
+$apk = (Get-ChildItem -Path $outputs -Recurse -Filter "*-debug.apk" -ErrorAction SilentlyContinue |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+
+if (-not $apk) {
+  Write-Host ""
+  Write-Host "FAIL  the build reported success but no debug APK is anywhere under"
+  Write-Host "      $outputs"
+  exit 1
+}
+
+if ($apk.LastWriteTime -lt $buildStart) {
+  Write-Host ""
+  Write-Host "note  gradle repackaged nothing; $($apk.Name) is from an earlier run."
+}
+
+$apk = $apk.FullName
+
+if (-not $deploy) {
+  Write-Host ""
+  Write-Host "ok    APK  $apk"
+  exit 0
+}
+
+if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
+  Write-Host ""
+  Write-Host "FAIL  adb is not on PATH. Install the Android SDK platform-tools and add it."
+  Write-Host "      The build succeeded; the APK is at:"
+  Write-Host "      $apk"
+  exit 1
+}
+
+# adb itself honours ANDROID_SERIAL, so an explicit --serial flag would only
+# duplicate it. The device check exists to name "no device" and "which device"
+# rather than let adb fail with its own one-line message.
+if (-not $env:ANDROID_SERIAL) {
+  $devices = @()
+  foreach ($line in (adb devices)) {
+    if ($line -match '^(\S+)\s+device$') { $devices += $matches[1] }
+  }
+
+  if ($devices.Count -eq 0) {
+    Write-Host ""
+    Write-Host "FAIL  no device is attached and authorised. Check the cable, then run 'adb devices'."
+    Write-Host "      An 'unauthorized' entry there means the USB debugging prompt on the"
+    Write-Host "      phone has not been accepted yet."
+    exit 1
+  }
+
+  if ($devices.Count -gt 1) {
+    Write-Host ""
+    Write-Host "FAIL  more than one device is attached. Set ANDROID_SERIAL to pick one:"
+    foreach ($d in $devices) { Write-Host "        $d" }
+    exit 1
+  }
+
+  Write-Host ""
+  Write-Host "ok    device  $($devices[0])"
+} else {
+  Write-Host ""
+  Write-Host "ok    device  $env:ANDROID_SERIAL (from ANDROID_SERIAL)"
+}
+
+Write-Host "      installing $apk"
+$install = adb install -r $apk 2>&1
+Write-Host ($install -join "`n")
+if ($LASTEXITCODE -ne 0 -or ($install -join "`n") -match 'INSTALL_FAILED') {
+  Write-Host ""
+  Write-Host "FAIL  the install did not complete."
+  if (($install -join "`n") -match 'SIGNATURES|UPDATE_INCOMPATIBLE') {
+    Write-Host "      The signature does not match the copy already on the device, which a"
+    Write-Host "      release build or another machine's debug key both cause. Remove it:"
+    Write-Host "        adb uninstall $package"
+  }
+  exit 1
+}
+
+# Clear first, start second, attach third. logcat reads the buffer from the
+# start rather than the tail, so the lines emitted between `am start` and the
+# attach below are still in it -- the clear is what keeps the earlier run's
+# output from being replayed with them.
+adb logcat -c 2>&1 | Out-Null
+
+$started = adb shell am start -n "$package/.MainActivity" 2>&1
+Write-Host ($started -join "`n")
+if (($started -join "`n") -match 'Error|Exception') {
+  Write-Host ""
+  Write-Host "FAIL  the activity did not start. The APK installed, so launch it from the"
+  Write-Host "      launcher and read the message above."
+  exit 1
+}
+
+$pid_ = $null
+foreach ($attempt in 1..40) {
+  $found = "$(adb shell pidof -s $package 2>&1)".Trim()
+  if ($found -match '^\d+$') { $pid_ = $found; break }
+  Start-Sleep -Milliseconds 250
+}
+
+if (-not $pid_) {
+  Write-Host ""
+  Write-Host "FAIL  the app started but no process survived to be tailed, which is a crash"
+  Write-Host "      during startup. The last of the log follows."
+  adb logcat -d -t 200
+  exit 1
+}
+
+# --pid rather than a tag filter: one filter then covers the Rust log crate, the
+# webview console and the Kotlin side, none of whose tags are stable.
+Write-Host "ok    pid $pid_ -- tailing logcat, Ctrl+C to stop"
+Write-Host ""
+adb logcat --pid=$pid_
+'''

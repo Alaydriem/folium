@@ -1,0 +1,355 @@
+name: Build macOS Client
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: 'Send nothing to Apple'
+        required: false
+        default: false
+        type: boolean
+      build_mode:
+        description: 'Build mode (debug or release)'
+        required: false
+        default: 'debug'
+        type: string
+      ref:
+        description: 'Git ref to checkout (tag, branch, or SHA)'
+        required: false
+        type: string
+      version:
+        description: 'Version to patch into config files (ensures correct version during dry-run)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Atomic build number from Redis (overrides bundleVersion)'
+        required: false
+        default: ''
+        type: string
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  build-macos:
+    name: Build macOS Client (${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }})
+    runs-on: macos-26
+    env:
+      APP_BUILD_NUMBER: ${{ inputs.build_number }}
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+      HAS_APPLE_DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 != '' }}
+      HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+      HAS_MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 != '' }}
+      HAS_APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
+      HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+      HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Patch version files
+        if: inputs.version != ''
+        run: |
+          node .github/scripts/patch-versions.js "${{ inputs.version }}"
+
+      - name: Apply build number
+        if: inputs.build_number != ''
+        run: |
+          node .github/scripts/set-build-number.js "${{ inputs.build_number }}"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'yarn'
+          cache-dependency-path: client/yarn.lock
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Ensure rustup shims win over Homebrew rustup-init
+        shell: bash
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+          echo "--- which cargo / rustc ---"
+          which -a cargo rustc rustup || true
+          echo "--- versions ---"
+          cargo --version
+          rustc --version
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Install JavaScript dependencies
+        working-directory: ./client
+        run: yarn install --frozen-lockfile
+
+      # Forced rather than trusted. ts-rs bindings are committed, so a client whose author
+      # skipped `mise run bindings` builds and ships a TypeScript type that no longer matches
+      # the Rust it was generated from — and it compiles, because the stale file is still valid
+      # TypeScript. Regenerating here makes the artifact correct regardless.
+      #
+      # Through mise rather than open-coded: the task owns the prune that deletes bindings ts-rs
+      # no longer emits, and a second copy of that logic in YAML is a second thing to drift.
+      - name: Install mise
+        uses: jdx/mise-action@v4
+        with:
+          version: 2026.8.2
+          # Installing here rather than letting the task do it: `mise run` installs a missing
+          # pinned tool on demand, so skipping this would move the node and yarn download into
+          # the build step itself, uncached, on every run. cargo is not mise's to install --
+          # rust-toolchain.toml owns it.
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Regenerate ts-rs bindings
+        run: mise run bindings
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Build macOS client (debug)
+        if: github.event_name == 'pull_request' || inputs.build_mode != 'release'
+        working-directory: ./client
+        run: yarn tauri build --debug --bundles app --no-sign
+
+      - name: Build macOS client (release)
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        working-directory: ./client
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: yarn tauri build --bundles app
+
+      - name: Build macOS client (release), no updater signature
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_TAURI_SIGNING_PRIVATE_KEY != 'true' || env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD != 'true')
+        working-directory: ./client
+        run: |
+          echo "::notice::TAURI_SIGNING_PRIVATE_KEY or its password is not set. Building with no updater signature."
+          yarn tauri build --bundles app --no-sign
+
+      - name: Patch macOS Apple versions
+        working-directory: ./client
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BUILD_MODE="debug"
+          elif [ "${{ inputs.build_mode }}" = "release" ]; then
+            BUILD_MODE="release"
+          else
+            BUILD_MODE="debug"
+          fi
+          node ../.github/scripts/patch-apple-plists.js \
+            --plist "../target/$BUILD_MODE/bundle/macos/Folium.app/Contents/Info.plist"
+
+      - name: Install the Developer ID certificate
+        if: github.event_name != 'pull_request' && env.HAS_APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true'
+        env:
+          APPLE_DEVELOPER_ID_CERTIFICATE_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          CERT_PATH=$RUNNER_TEMP/developer_id.p12
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+          KEYCHAIN_PASSWORD="${{ github.run_id }}"
+
+          printf '%s' "$APPLE_DEVELOPER_ID_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::The certificate holds no Developer ID Application identity"
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Skip Developer ID signing
+        if: github.event_name != 'pull_request' && (env.HAS_APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 != 'true' || env.HAS_APPLE_CERTIFICATE_PASSWORD != 'true')
+        run: echo "::notice::APPLE_DEVELOPER_ID_CERTIFICATE_BASE64 or APPLE_CERTIFICATE_PASSWORD is not set. The app is not signed and not notarized."
+
+      - name: Add the provisioning profile and entitlements
+        if: env.SIGN_IDENTITY != '' && env.HAS_APPLE_TEAM_ID == 'true' && env.HAS_MACOS_PROVISIONING_PROFILE_BASE64 == 'true'
+        env:
+          MACOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.MACOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ inputs.build_mode }}" = "release" ]; then BUILD_MODE="release"; else BUILD_MODE="debug"; fi
+          APP_DIR="./target/$BUILD_MODE/bundle/macos/Folium.app"
+          printf '%s' "$MACOS_PROVISIONING_PROFILE_BASE64" | base64 --decode -o "$APP_DIR/Contents/embedded.provisionprofile"
+          sed "s/__TEAM_ID__/$APPLE_TEAM_ID/g" client/src-tauri/Entitlements.macos.plist > "$RUNNER_TEMP/entitlements.plist"
+          echo "ENTITLEMENTS=$RUNNER_TEMP/entitlements.plist" >> "$GITHUB_ENV"
+
+      - name: Skip the entitlements
+        if: env.HAS_APPLE_TEAM_ID != 'true' || env.HAS_MACOS_PROVISIONING_PROFILE_BASE64 != 'true'
+        run: echo "::warning::The Developer ID provisioning profile or APPLE_TEAM_ID is missing. The app gets no keychain entitlements, so the keychain may not work."
+
+      - name: Sign macOS app
+        if: env.SIGN_IDENTITY != ''
+        working-directory: ./client
+        run: |
+          if [ "${{ inputs.build_mode }}" = "release" ]; then BUILD_MODE="release"; else BUILD_MODE="debug"; fi
+          APP_DIR="../target/$BUILD_MODE/bundle/macos/Folium.app"
+
+          # Inside-out, never --deep: nested code first, the app bundle last.
+          find "$APP_DIR/Contents/Frameworks" -type d -name "*.framework" 2>/dev/null | while read -r fw; do
+            codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$fw"
+          done
+          find "$APP_DIR" -type f \( -name "*.dylib" -o -name "*.so" \) | while read -r lib; do
+            codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" "$lib"
+          done
+
+          codesign --force --timestamp --options runtime --sign "$SIGN_IDENTITY" \
+            ${ENTITLEMENTS:+--entitlements "$ENTITLEMENTS"} "$APP_DIR"
+          codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+
+      - name: Skip notarization in a dry run
+        if: inputs.dry_run == true
+        run: echo "::notice::This is a dry run. The app is not sent to Apple for notarization."
+
+      - name: Notarize macOS app
+        if: env.SIGN_IDENTITY != '' && inputs.build_mode == 'release' && env.HAS_APPSTORE_ISSUER_ID == 'true' && inputs.dry_run != true && env.HAS_APPSTORE_API_KEY_ID == 'true' && env.HAS_APPSTORE_API_PRIVATE_KEY == 'true'
+        working-directory: ./client
+        env:
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+        run: |
+          APP_DIR="../target/release/bundle/macos/Folium.app"
+          KEY_PATH="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$APPSTORE_API_PRIVATE_KEY" > "$KEY_PATH"
+
+          ditto -c -k --keepParent "$APP_DIR" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait \
+            --key "$KEY_PATH" --key-id "$APPSTORE_API_KEY_ID" --issuer "$APPSTORE_ISSUER_ID"
+          # Fails when Apple did not accept the upload.
+          xcrun stapler staple "$APP_DIR"
+          rm -f "$KEY_PATH"
+
+      - name: Skip notarization
+        if: env.SIGN_IDENTITY != '' && inputs.build_mode == 'release' && (env.HAS_APPSTORE_ISSUER_ID != 'true' || env.HAS_APPSTORE_API_KEY_ID != 'true' || env.HAS_APPSTORE_API_PRIVATE_KEY != 'true')
+        run: echo "::notice::An APPSTORE_ secret is not set. The app is not notarized."
+
+      - name: Create updater artifact from the app
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        working-directory: ./client
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          tar czf folium-macos-updater.app.tar.gz -C ../target/release/bundle/macos Folium.app
+          yarn tauri signer sign folium-macos-updater.app.tar.gz
+
+      - name: Skip the updater artifact
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_TAURI_SIGNING_PRIVATE_KEY != 'true' || env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD != 'true')
+        run: echo "::notice::TAURI_SIGNING_PRIVATE_KEY or its password is not set. No updater artifact."
+
+      - name: Prepare macOS artifacts
+        working-directory: ./client
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BUILD_MODE="debug"
+          elif [ "${{ inputs.build_mode }}" = "release" ]; then
+            BUILD_MODE="release"
+          else
+            BUILD_MODE="debug"
+          fi
+          echo "Effective build mode: $BUILD_MODE"
+
+          APP_DIR="../target/$BUILD_MODE/bundle/macos/Folium.app"
+
+          if [ -d "$APP_DIR" ]; then
+            echo "Found .app bundle at: $APP_DIR"
+            cd "../target/$BUILD_MODE/bundle/macos"
+            zip -r -y "../../../../client/folium-macos-$BUILD_MODE.app.zip" "Folium.app"
+            cd "../../../../client"
+            echo "Zipped .app bundle:"
+            ls -la "folium-macos-$BUILD_MODE.app.zip"
+          else
+            echo "ERROR: .app bundle not found at $APP_DIR!"
+            echo "Listing bundle directory contents:"
+            ls -laR "../target/$BUILD_MODE/bundle/" || echo "Bundle directory does not exist"
+            exit 1
+          fi
+
+      - name: Upload macOS app.zip artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-macos-${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}
+          path: client/folium-macos-${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}.app.zip
+          retention-days: 30
+
+      - name: Upload macOS updater artifacts
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-macos-updater
+          path: |
+            client/folium-macos-updater.app.tar.gz
+            client/folium-macos-updater.app.tar.gz.sig
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Clean up keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/developer_id.p12" "$RUNNER_TEMP/notary.p8"
+
+      - name: Build summary
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BUILD_MODE="debug"
+          elif [ "${{ inputs.build_mode }}" = "release" ]; then
+            BUILD_MODE="release"
+          else
+            BUILD_MODE="debug"
+          fi
+          {
+            echo "## macOS Client Build Complete"
+            echo ""
+            echo "| Name | Value |"
+            echo "| ---- | ----- |"
+            echo "| Build Mode | $BUILD_MODE |"
+            echo "| Trigger | ${{ github.event_name }} |"
+            echo "| Target | aarch64-apple-darwin |"
+            echo "| Developer ID Signed | ${{ env.SIGN_IDENTITY != '' }} |"
+            echo "| Artifact (.app.zip) | folium-macos-$BUILD_MODE.app.zip |"
+          } >> "$GITHUB_STEP_SUMMARY"

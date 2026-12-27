@@ -1,0 +1,84 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { DryRunGuard } = require('../dry-run-guard');
+
+const release = (job) => ['on: workflow_dispatch', 'jobs:', ...job, ''].join('\n');
+
+const call = (inputs = []) => release([
+  '  build:',
+  '    uses: ./.github/workflows/build.yml',
+  '    with:',
+  '      build_mode: release',
+  ...inputs,
+]);
+
+const upload = (condition) => [
+  'on: workflow_call',
+  'jobs:',
+  '  build:',
+  '    steps:',
+  '      - name: Send',
+  ...condition,
+  '        uses: softprops/action-gh-release@v2',
+  '',
+].join('\n');
+
+const check = (main, build) => DryRunGuard.check({ 'release.yml': main, 'build.yml': build });
+
+test('an upload in a called workflow with no dry run guard fails', () => {
+  const problems = check(call(), upload([]));
+  assert.strictEqual(problems.length, 1);
+  assert.match(problems[0], /build\.yml.*Send/);
+});
+
+test('a guard on an input that the release does not pass fails', () => {
+  const problems = check(call(), upload(['        if: inputs.dry_run != true']));
+  assert.strictEqual(problems.length, 1);
+});
+
+test('a guard on an input that the release passes is accepted', () => {
+  const main = call(['      dry_run: ${{ inputs.dry_run }}']);
+  assert.deepStrictEqual(check(main, upload(['        if: inputs.dry_run != true'])), []);
+});
+
+test('a guard that another condition can bypass fails', () => {
+  const main = call(['      dry_run: ${{ inputs.dry_run }}']);
+  const problems = check(main, upload(['        if: inputs.dry_run != true || always()']));
+  assert.strictEqual(problems.length, 1);
+});
+
+test('a job that needs the success of a guarded job is guarded', () => {
+  const jobs = [
+    '  approve:',
+    '    if: always() && inputs.dry_run == false && (a || b)',
+    '    steps:',
+    '      - run: echo ok',
+    '  deploy:',
+    "    if: always() && needs.approve.result == 'success'",
+    '    steps:',
+    '      - run: git push origin gh-pages',
+  ];
+  assert.deepStrictEqual(DryRunGuard.check({ 'release.yml': release(jobs) }), []);
+});
+
+test('a release lock in a dry run fails', () => {
+  const jobs = [
+    '  prepare:',
+    '    steps:',
+    '      - name: Lock',
+    '        uses: ./.github/actions/release-lock',
+  ];
+  const problems = DryRunGuard.check({ 'release.yml': release(jobs) });
+  assert.strictEqual(problems.length, 1);
+  assert.match(problems[0], /Lock/);
+});
+
+test('the release and the workflows that it calls send nothing out in a dry run', () => {
+  const dir = path.join(__dirname, '..', '..', 'workflows');
+  const files = Object.fromEntries(
+    fs.readdirSync(dir).map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]),
+  );
+  assert.deepStrictEqual(DryRunGuard.check(files), []);
+});

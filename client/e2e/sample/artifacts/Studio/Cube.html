@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+/><style>
+    html,
+    body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font-family: Georgia, serif;
+        color: #f2eee4;
+    }
+    h1 {
+        margin: 0;
+        font-size: 34px;
+    }
+    p {
+        margin: 6px 0 0;
+        opacity: 0.75;
+        font-size: 15px;
+    }
+    header {
+        position: absolute;
+        left: 26px;
+        top: 22px;
+    }
+    canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
+</style>
+<style>
+    .s {
+        position: absolute;
+        left: 50%;
+        top: 56%;
+        transform-style: preserve-3d;
+        animation: t 14s linear infinite;
+        --a: min(17vw, 24vh);
+    }
+    .s div {
+        position: absolute;
+        width: calc(var(--a) * 2);
+        height: calc(var(--a) * 2);
+        left: calc(var(--a) * -1);
+        top: calc(var(--a) * -1);
+        border: 2px solid #fff8;
+        box-sizing: border-box;
+        border-radius: 10px;
+    }
+    @keyframes t {
+        from {
+            transform: rotateX(-24deg) rotateY(32deg);
+        }
+        to {
+            transform: rotateX(-24deg) rotateY(392deg);
+        }
+    }
+</style>
+<body style="background: linear-gradient(160deg, #1b2440, #3b2140); perspective: 900px">
+    <header>
+        <h1>Turning cube</h1>
+        <p>Six faces in pure CSS</p>
+    </header>
+    <div class="s">
+        <div style="background: #e07a5fcc; transform: translateZ(var(--a))"></div>
+        <div style="background: #81b29acc; transform: rotateY(90deg) translateZ(var(--a))"></div>
+        <div style="background: #f2cc8fcc; transform: rotateY(180deg) translateZ(var(--a))"></div>
+        <div style="background: #7f9cf5cc; transform: rotateY(-90deg) translateZ(var(--a))"></div>
+        <div style="background: #b393decc; transform: rotateX(90deg) translateZ(var(--a))"></div>
+        <div style="background: #5f9ea0cc; transform: rotateX(-90deg) translateZ(var(--a))"></div>
+    </div>
+</body>

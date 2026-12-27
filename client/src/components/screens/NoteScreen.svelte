@@ -1,0 +1,785 @@
+<script module lang="ts">
+    import { HeadingRequests } from "../../js/app/editor/HeadingRequests";
+    import { NoteHandOvers } from "../../js/app/editor/NoteHandOvers";
+    import { RemoteImages } from "../../js/app/editor/RemoteImages";
+    import type { Api } from "../../js/app/services/Api";
+
+    // Shared by all notes of the window: a heading asked for in one note is read by another, and
+    // web images load at most 4 at a time over all of them. A renamed note goes to a new screen.
+    const headingRequests = new HeadingRequests();
+    const handOvers = new NoteHandOvers();
+    const queues = new WeakMap<Api, RemoteImages>();
+</script>
+
+<script lang="ts">
+    import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
+    import { warn } from "@charlesportwoodii/tauri-plugin-curia";
+    import NoteGraphDock from "../graph/NoteGraphDock.svelte";
+    import FormatBar from "../editor/FormatBar.svelte";
+    import NoteCoverChooser from "../editor/NoteCoverChooser.svelte";
+    import NoteSide from "../editor/NoteSide.svelte";
+    import PickerList from "../editor/PickerList.svelte";
+    import NotePage from "../look/frames/NotePage.svelte";
+    import MetaLine from "../look/groups/MetaLine.svelte";
+    import NoteText from "../look/panels/NoteText.svelte";
+    import Cover from "../look/parts/Cover.svelte";
+    import Glyph from "../look/parts/Glyph.svelte";
+    import RoundButton from "../look/parts/RoundButton.svelte";
+    import PillButton from "../look/parts/PillButton.svelte";
+    import BottomSheet from "../look/panels/BottomSheet.svelte";
+    import { PhoneContext } from "../phone/PhoneContext";
+    import { PhoneEdit } from "../phone/PhoneEdit";
+    import MetaItem from "../look/rows/MetaItem.svelte";
+    import { ScreenContext } from "../shell/ScreenContext";
+    import { ShellContext } from "../shell/ShellContext";
+    import { SearchJumps } from "../search/SearchJumps";
+    import { SearchSeeds } from "../search/SearchSeeds";
+    import { CoverRequests } from "../../js/app/editor/CoverRequests";
+    import { DroppedFiles } from "../../js/app/files/DroppedFiles";
+    import { DropGuard } from "../../js/app/files/DropGuard";
+    import { FormatBarState } from "../../js/app/editor/FormatBarState";
+    import { FileActions } from "../../js/app/FileActions";
+    import { NoteCounts } from "../../js/app/editor/NoteCounts";
+    import { NoteCover } from "../../js/app/editor/NoteCover";
+    import { NoteDatesReader } from "../../js/app/editor/NoteDatesReader";
+    import { NoteDetails } from "../../js/app/editor/NoteDetails";
+    import { NoteHeading } from "../../js/app/editor/NoteHeading";
+    import { NotePanelChoice } from "../../js/app/editor/NotePanelChoice";
+    import { NoteRelations } from "../../js/app/editor/NoteRelations";
+    import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
+    import type { DropHint } from "../../js/app/editor/DropHint";
+    import { NoteDrop } from "../../js/app/editor/NoteDrop";
+    import { NoteEditor } from "../../js/app/editor/NoteEditor";
+    import type { NoteHandOver } from "../../js/app/editor/NoteHandOver";
+    import type { PickerState } from "../../js/app/editor/PickerState";
+    import { ShellHost } from "../../js/app/editor/ShellHost";
+    import type { Document, NoteLinks } from "../../js/bindings";
+
+    interface Props {
+        repoId: string;
+        path: string;
+        active: boolean;
+    }
+    let { repoId, path, active }: Props = $props();
+
+    const shell = ShellContext.use();
+    const { api, events, overlays, tabs } = shell;
+    const { showMarks: marksChosen } = shell.repos;
+    SearchSeeds.bind(() => shell.search());
+    let remote = queues.get(api);
+    if (!remote) queues.set(api, (remote = new RemoteImages(api)));
+
+    let parent = $state<HTMLElement>();
+    let layer = $state<HTMLElement>();
+    let body = $state<HTMLElement>();
+    let scroller = $state<HTMLElement>();
+    let failed = $state(false);
+    let unsaved = $state(false);
+    // The note was gone from the disk, and the save of its edits made it again.
+    let restored = $state(false);
+    let readOnly = $state<string | null>(null);
+    let opened = $state(false);
+    // Enter was pressed in the title, so the screen of the new name starts in the text.
+    let entered = false;
+    // The text starts with the title as its heading, so the title above it is left out.
+    let repeated = $state(false);
+    let picker = $state.raw<PickerState | null>(null);
+    let pickerAt = $state({ top: 0, left: 0 });
+    let list = $state<HTMLElement>();
+    let editor: NoteEditor | null = null;
+    // Set while something is dragged over the page that the note takes.
+    let dropping = $state<DropHint | null>(null);
+    // The drag is about files, and this note does not take it.
+    let refusing = $state(false);
+    let format = $state.raw<FormatBarState | null>(null);
+
+    let parts = $derived(path.split("/"));
+    let title = $derived(parts[parts.length - 1].replace(/\.md$/i, ""));
+    let folder = $derived(parts.slice(0, -1).join("/"));
+
+    const context = ScreenContext.use();
+    const actions = new FileActions(shell);
+    // The title can still ask for a rename when this screen is gone, and then no prop holds.
+    const own = untrack(() => ({ repoId, path }));
+
+    async function rename(name: string, withEnter: boolean): Promise<boolean> {
+        entered = withEnter;
+        try {
+            return await actions.renameTo(own.repoId, own.path, name);
+        } finally {
+            entered = false;
+        }
+    }
+
+    const { trees } = shell.tree;
+    const { looks } = shell.looks;
+    const graphs = NoteGraphRequests.shared;
+    const coverAsked = CoverRequests.shared.asked;
+    // How long the text rests before the details are worked out again, so that typing stays fast.
+    const REST = 600;
+
+    // The text as last read for the details.
+    let text = $state.raw("");
+    let links = $state.raw<NoteLinks>({ incoming: [], outgoing: [] });
+    let selected = $state.raw<string[]>([]);
+    const reader = new NoteDatesReader(api);
+    const { dates } = reader;
+    let coverUrl = $state<string | null>(null);
+    let choosing = $state(false);
+    let fits = $state(true);
+    let resting: ReturnType<typeof setTimeout> | null = null;
+
+    let files = $derived($trees[repoId]?.paths ?? new Set<string>());
+    let cover = $derived($looks[repoId]?.coverOf(path) ?? null);
+    let changed = $derived(
+        (($dates !== "failed" && $dates?.updated_ms) ||
+            $trees[repoId]?.entries.find((entry) => entry.path === path)?.modified_ms) ??
+            null,
+    );
+    let linked = $derived(NoteRelations.linkedNotes(links, path));
+    let counts = $derived(NoteCounts.of(text));
+    let selectedCounts = $derived(selected.length ? NoteCounts.sum(selected) : null);
+    // The graph of the note takes the place of the relations.
+    const openGraphs = graphs.open;
+    let graphShown = $derived($openGraphs.has(NoteGraphRequests.key(repoId, path)));
+    const choice = NotePanelChoice.shared;
+    const { open: panelOpen } = choice;
+    void choice.load().catch(() => warn("the choice of the note panel was not read"));
+    // Where the panel has no room beside the note, it opens over it and starts closed.
+    let peeking = $state(false);
+    let peeks = $derived(peeking && !fits && !graphShown);
+    context.rowEnd(panelButton);
+    // A phone shows the panel in a sheet from the bottom.
+    const phone = PhoneContext.find();
+    const asked = phone?.relations;
+    // There the format tools are in the bar above the keyboard.
+    const small = phone?.small;
+    const phoneState = phone?.state;
+    // The pages of a phone lie over the note, which stays the active one.
+    let away = $derived(!active || (!!$small && $phoneState?.place.view !== "screen"));
+    $effect(() => {
+        // No browser tells for sure that a field was left when its screen goes out of sight.
+        if (away) untrack(() => inTitle() && (document.activeElement as HTMLElement).blur());
+    });
+    let inSheet = $derived(!!phone && $asked === NoteGraphRequests.key(repoId, path));
+    $effect(() => {
+        if (inSheet && active) return phone!.over(() => phone!.closeRelations());
+    });
+    $effect(() => {
+        if (inSheet && !active) phone!.closeRelations();
+    });
+
+    const { menu: openMenu, question, panel } = overlays.store;
+    $effect(() => format?.block(!!picker || !!$openMenu || !!$question || !!$panel));
+    $effect(() => {
+        const shown = format;
+        if (!active || !shown) return;
+        FormatBarState.current.set(shown);
+        return () => FormatBarState.current.update((now) => (now === shown ? null : now));
+    });
+
+    function turn(): void {
+        if (fits) void choice.setOpen(!$panelOpen);
+        else peeking = !peeking;
+    }
+
+    function dragOver(event: DragEvent): void {
+        const drop = NoteDrop.concerns(event) ? editor?.drop : null;
+        const data = event.dataTransfer;
+        if (drop?.takes(event)) {
+            event.preventDefault();
+            if (data) data.dropEffect = DroppedFiles.has(data) ? "copy" : "link";
+            const hint = drop.hint(event);
+            const top = body?.getBoundingClientRect().top ?? 0;
+            const line = hint.line === null ? null : hint.line - top;
+            if (dropping?.line !== line) dropping = { line };
+            return;
+        }
+        dropping = null;
+        refusing = NoteDrop.concerns(event);
+        if (!refusing) return;
+        // The text can be written in, so the browser would show that a drop works here.
+        event.preventDefault();
+        if (data) data.dropEffect = "none";
+    }
+
+    function dragEnd(): void {
+        dropping = null;
+        refusing = false;
+        editor?.drop?.clear();
+    }
+
+    function dragLeave(event: DragEvent): void {
+        const to = event.relatedTarget as Node | null;
+        if (!to || !(event.currentTarget as Element).contains(to)) dragEnd();
+    }
+
+    function drop(event: DragEvent): void {
+        dragEnd();
+        if (!NoteDrop.concerns(event)) return;
+        event.preventDefault();
+        if (editor?.drop?.takes(event)) void editor.drop.drop(event);
+    }
+
+    onDestroy(DropGuard.onEnd(dragEnd));
+
+    function linkAnother(): void {
+        phone!.closeRelations();
+        if (!editor) return;
+        editor.view.focus();
+        PhoneEdit.link(editor.view);
+    }
+
+    $effect(() => {
+        if (fits || !active) peeking = false;
+    });
+
+    function rest(): void {
+        if (resting) clearTimeout(resting);
+        resting = setTimeout(() => (text = editor?.view.state.doc.toString() ?? text), REST);
+    }
+
+    async function readLinks(repo: string, note: string): Promise<void> {
+        try {
+            const found = await api.noteLinks(repo, note);
+            if (repo === repoId && note === path) links = found;
+        } catch {
+            await warn("the links of a note were not read", { repo_id: repo });
+        }
+    }
+
+    $effect(() => {
+        const [repo, wanted, known] = [repoId, cover, files];
+        let gone = false;
+        void NoteCover.address(api, repo, wanted, known).then((url) => {
+            if (!gone) coverUrl = url;
+        });
+        return () => (gone = true);
+    });
+
+    // Before the next effect, so that a picker that a menu asked for stays open.
+    $effect(() => {
+        void [repoId, path];
+        choosing = false;
+    });
+
+    $effect(() => {
+        if ($coverAsked !== CoverRequests.key(repoId, path)) return;
+        choosing = true;
+        CoverRequests.shared.done();
+    });
+
+    function save(): void {
+        // A failed save shows on the note, and the next edit tries again.
+        void editor?.flush().catch(() => {});
+    }
+
+    async function place(state: PickerState | null): Promise<void> {
+        picker = state;
+        await tick();
+        if (!state || !editor || !body) return;
+        const at = editor.view.coordsAtPos(state.from);
+        if (!at) return;
+        const base = body.getBoundingClientRect();
+        pickerAt = { top: at.bottom - base.top, left: Math.max(0, at.left - base.left) };
+        await tick();
+        // Near the lower edge the list would open out of sight.
+        list?.scrollIntoView?.({ block: "nearest" });
+    }
+
+    function open(repo: string, note: string): () => void {
+        let gone = false;
+        let made: NoteEditor | null = null;
+        let unjump: (() => void) | null = null;
+        let tools: FormatBarState | null = null;
+        let release: (() => void) | null = null;
+        // Set when the note has a new name, so that the screen of that name can go on from here.
+        let left: { focused: boolean; scrollTop: number } | null = null;
+        const holds = { edits: false, name: false, tree: false };
+        const hold = (part: Partial<typeof holds>) => {
+            Object.assign(holds, part);
+            context.busy.set(holds.edits || holds.name || holds.tree);
+        };
+        const close = () => {
+            gone = true;
+            if (resting) clearTimeout(resting);
+            unjump?.();
+            if (made && left) handOvers.leave(repo, made.handOver(left.focused, left.scrollTop));
+            tools?.destroy();
+            if (format === tools) format = null;
+            void made?.destroy().then(() => release?.());
+            if (editor === made) editor = null;
+        };
+        const show = (document: Document, showMarks: boolean, kept: NoteHandOver | null) => {
+            readOnly = document.read_only;
+            opened = true;
+            const next = new NoteEditor({
+                api,
+                importer: shell.importer,
+                repoId: repo,
+                host: new ShellHost(api, repo, tabs, headingRequests),
+                parent: parent!,
+                layer: layer!,
+                remote: remote!,
+                showMarks,
+                overlays,
+                picker: (state) => void place(state),
+                changed: rest,
+                selected: (parts) => (selected = parts),
+                format: (update) => tools?.update(update),
+                saved: (ok) => {
+                    unsaved = !ok;
+                    const first = made?.view.state.doc.line(1).text ?? "";
+                    repeated = NoteHeading.repeats(first, title);
+                },
+                waiting: (edits) => hold({ edits }),
+                restored: () => {
+                    if (gone) overlays.toast.show(`${title} is back, because you typed in it.`);
+                    restored = true;
+                    // In sight until the tree has the file again.
+                    hold({ tree: true });
+                    void shell.tree.load(repo).finally(() => hold({ tree: false }));
+                },
+                lost: (text) => void offer(text),
+                failed: (message) => overlays.toast.show(message),
+                heading: (name) =>
+                    overlays.toast.show(`Rename the file to ${name} too?`, {
+                        label: "Rename",
+                        run: () => void actions.renameTo(repo, next.path || note, name),
+                    }),
+            });
+            made = next;
+            next.open(document, kept?.queue);
+            format = tools = new FormatBarState(next.view, next.menu!);
+            repeated = NoteHeading.repeats(document.text, title);
+            text = document.text;
+            editor = next;
+            void readLinks(repo, note);
+            void reader.read(repo, note);
+            release = context.keep(
+                () => next.path || note,
+                () => next.flush(),
+                async (renamed) => {
+                    hold({ name: true });
+                    if (await next.follow(renamed)) {
+                        if (gone) return;
+                        const { hasFocus } = next.view;
+                        const focused = hasFocus || (entered && inTitle());
+                        left = { focused, scrollTop: scroller?.scrollTop ?? 0 };
+                    } else {
+                        hold({ name: false });
+                    }
+                },
+            );
+            unjump = SearchJumps.attach(repo, note, next.view);
+            if (kept) {
+                next.view.dispatch({ selection: { anchor: kept.anchor, head: kept.head } });
+                if (kept.focused) next.view.focus();
+                if (scroller) scroller.scrollTop = kept.scrollTop;
+            }
+            showHeading();
+        };
+        failed = false;
+        repeated = false;
+        unsaved = false;
+        restored = false;
+        picker = null;
+        text = "";
+        links = { incoming: [], outgoing: [] };
+        selected = [];
+        const kept = handOvers.take(repo, note);
+        if (kept) {
+            show(kept.document, kept.showMarks, kept);
+            return close;
+        }
+        void (async () => {
+            try {
+                const [document, settings] = await Promise.all([
+                    api.openDocument(repo, note),
+                    api.getAppSettings(),
+                ]);
+                if (!gone) show(document, $marksChosen ?? settings.show_marks, null);
+            } catch {
+                if (gone) return;
+                failed = true;
+                // The error can name a path, so only the repo is logged.
+                await warn("a note did not open", { repo_id: repo });
+            }
+        })();
+        return close;
+    }
+
+    // The note is closed and its text is not on disk, so this is the last place that has it.
+    async function offer(text: string): Promise<void> {
+        const copy = await overlays.confirm.ask({
+            title: `${title} was not saved`,
+            body: "Folium could not write the file. Copy the text now, or the last changes are lost.",
+            action: "Copy text",
+            cancel: "Leave it",
+        });
+        if (copy) await navigator.clipboard.writeText(text);
+    }
+
+    // Not when the person went on to another place while the rename ran.
+    function inTitle(): boolean {
+        return !!scroller?.querySelector("h1")?.contains(document.activeElement);
+    }
+
+    function showHeading(): void {
+        const heading = editor && headingRequests.take(repoId, path);
+        if (heading) editor!.focusHeading(heading);
+    }
+
+    $effect(() => {
+        const [repo, note] = [repoId, path];
+        if (!parent || !layer) return;
+        return untrack(() => open(repo, note));
+    });
+
+    $effect(() => {
+        if (active) {
+            untrack(() => {
+                editor?.measure();
+                showHeading();
+            });
+        } else {
+            untrack(save);
+        }
+    });
+
+    $effect(() => {
+        const chosen = $marksChosen;
+        if (chosen !== null) untrack(() => editor?.setShowMarks(chosen));
+    });
+
+    let unlisten: (() => void) | null = null;
+    let left = false;
+
+    onMount(async () => {
+        const escape = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && peeks) peeking = false;
+        };
+        window.addEventListener("keydown", escape);
+        const hidden = () => {
+            if (document.visibilityState === "hidden") save();
+        };
+        window.addEventListener("blur", save);
+        document.addEventListener("visibilitychange", hidden);
+        const stop = await events.onRepoChanged((changed) => {
+            if (changed.repo_id !== repoId) return;
+            if (editor) void readLinks(repoId, path);
+            if (editor && changed.paths.includes(path)) void reader.read(repoId, path);
+            void editor?.changedOnDisk(changed.paths, changed.source).catch(() => {
+                void warn("a changed note was not read again", { repo_id: repoId });
+            });
+        });
+        // A sync can commit the note, and then its dates are other ones.
+        const stopSync = await events.onSyncState((changed) => {
+            const ended = changed.repo_id === repoId && changed.state.kind !== "Running";
+            if (ended && editor) void reader.read(repoId, path);
+        });
+        const off = () => {
+            stop();
+            stopSync();
+            window.removeEventListener("keydown", escape);
+            window.removeEventListener("blur", save);
+            document.removeEventListener("visibilitychange", hidden);
+        };
+        if (left) off();
+        else unlisten = off;
+    });
+
+    onDestroy(() => {
+        left = true;
+        unlisten?.();
+    });
+</script>
+
+{#snippet coverPicture()}
+    <Cover image={coverUrl ?? ""} />
+{/snippet}
+
+{#snippet details()}
+    <MetaLine>
+        {#if changed}
+            <MetaItem label={NoteDetails.day(changed, new Date())} />
+        {/if}
+        <MetaItem label="{NoteCounts.minutes(counts.words)} min read">
+            {#snippet icon()}<Glyph name="clock" color="currentColor" />{/snippet}
+        </MetaItem>
+        {#if linked}
+            <MetaItem label="{linked} linked {linked === 1 ? 'note' : 'notes'}">
+                {#snippet icon()}<Glyph name="graph" color="currentColor" />{/snippet}
+            </MetaItem>
+        {/if}
+    </MetaLine>
+{/snippet}
+
+{#snippet side(onclose?: () => void, more?: Snippet)}
+    <NoteSide
+        {repoId}
+        {path}
+        {title}
+        {text}
+        {counts}
+        selected={selectedCounts}
+        dates={$dates}
+        {links}
+        {onclose}
+        {more}
+        onexpand={() => {
+            phone?.closeRelations();
+            graphs.toggle(repoId, path);
+        }}
+        onopen={(of) => void tabs.open({ kind: "note", repoId, path: of })}
+        onheading={(name) => editor?.focusHeading(name)}
+        onfollow={(target, event) => {
+            const newTab = event.ctrlKey || event.metaKey;
+            void editor?.followLink(target.raw, newTab, event, target.name);
+        }}
+    />
+{/snippet}
+
+{#snippet beside()}
+    {@render side(() => void choice.setOpen(false))}
+{/snippet}
+
+{#snippet panelButton()}
+    {#if !graphShown}
+        <RoundButton
+            aria-label="Note details"
+            title="Note details"
+            aria-expanded={fits ? $panelOpen : peeks}
+            onclick={turn}
+        >
+            {#snippet icon()}<Glyph name="info" color="var(--color-quiet)" />{/snippet}
+        </RoundButton>
+    {/if}
+{/snippet}
+
+{#snippet anotherLink()}
+    <div class="more-link">
+        <PillButton kind="quiet" on="lift" label="Link to another note" onclick={linkAnother} />
+    </div>
+{/snippet}
+
+{#snippet note()}
+    <NoteText
+        title={repeated ? "" : title}
+        onrename={opened && !readOnly ? rename : undefined}
+        ondone={() => editor?.view.focus()}
+        folder={parts.slice(0, -1).join(" / ")}
+        overCover={!!coverUrl}
+        meta={details}
+    >
+        {#if failed}
+            <p class="problem" role="alert">This note did not open.</p>
+        {/if}
+        {#if readOnly}
+            <p class="problem">{readOnly}</p>
+        {/if}
+        {#if unsaved}
+            <p class="problem unsaved" role="alert">This note was not saved.</p>
+        {/if}
+        {#if restored}
+            <p class="problem" role="status">
+                This note was deleted or moved away. It is back, because you typed in it.
+            </p>
+        {/if}
+        <div class="body" bind:this={body}>
+            <div bind:this={parent}></div>
+            <div class="pages" bind:this={layer}></div>
+            {#if dropping && dropping.line !== null}
+                <div class="drop-line" style:top="{dropping.line}px"></div>
+            {/if}
+            {#if format && body && !$small}
+                <FormatBar {format} {body} {scroller} mac={shell.platform.mac} />
+            {/if}
+            {#if picker}
+                <div
+                    class="picker"
+                    bind:this={list}
+                    style:top="{pickerAt.top}px"
+                    style:left="min({pickerAt.left}px, 100% - var(--width-picker))"
+                >
+                    <PickerList
+                        state={picker}
+                        {folder}
+                        onpick={(index) => editor?.picker?.accept(index)}
+                    />
+                </div>
+            {/if}
+        </div>
+    </NoteText>
+    <!-- A click under the text goes to its end. The keys for that are in the editor. -->
+    <div
+        class="rest"
+        role="presentation"
+        onmousedown={(event) => {
+            if (!editor) return;
+            event.preventDefault();
+            editor.view.dispatch({ selection: { anchor: editor.view.state.doc.length } });
+            editor.view.focus();
+        }}
+    ></div>
+{/snippet}
+
+<NoteGraphDock {repoId} {path} {active}>
+    <div
+        class={["page", { refusing, "with-line": dropping && dropping.line !== null }]}
+        role="presentation"
+        data-drop-target={dropping ? "" : undefined}
+        ondragover={dragOver}
+        ondragleave={dragLeave}
+        ondrop={drop}
+    >
+        <NotePage
+            withCover={!!coverUrl}
+            cover={coverPicture}
+            {note}
+            relations={active && !graphShown && $panelOpen ? beside : undefined}
+            onfit={(now) => (fits = now)}
+            bind:scroller
+        />
+        {#if peeks && active}
+            <!-- A press beside the panel closes it. -->
+            <div class="beside" role="presentation" onclick={() => (peeking = false)}></div>
+            <div class="peek">{@render side(() => (peeking = false))}</div>
+        {/if}
+        {#if inSheet && active}
+            <div class="sheet">
+                <BottomSheet title="Note details" onclose={() => phone!.closeRelations()}>
+                    {@render side(undefined, anotherLink)}
+                </BottomSheet>
+            </div>
+        {/if}
+        {#if !failed}
+            <NoteCoverChooser
+                {repoId}
+                {path}
+                cover={coverUrl ? cover : null}
+                open={choosing}
+                onopen={(open) => (choosing = open)}
+            />
+        {/if}
+    </div>
+</NoteGraphDock>
+
+<style>
+    .page {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+    }
+
+    /* The frame lies over the page, so that a cover does not hide it. */
+    :global(html[data-dragging]) .page[data-drop-target]::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: var(--layer-menu);
+        border-radius: var(--radius-control);
+        box-shadow: inset 0 0 0 var(--size-2) var(--color-accent);
+        pointer-events: none;
+    }
+
+    .refusing :global(.cm-dropCursor),
+    .with-line :global(.cm-dropCursor) {
+        display: none;
+    }
+
+    .drop-line {
+        position: absolute;
+        right: 0;
+        left: 0;
+        height: var(--size-2);
+        border-radius: var(--radius-round);
+        background: var(--color-accent);
+        pointer-events: none;
+    }
+
+    .beside {
+        position: absolute;
+        inset: 0;
+        z-index: var(--layer-menu);
+    }
+
+    .peek {
+        position: absolute;
+        top: var(--size-8);
+        right: var(--size-8);
+        z-index: var(--layer-menu);
+        max-width: calc(100% - var(--size-16));
+        max-height: calc(100% - var(--size-16));
+        padding: var(--size-16);
+        overflow: auto;
+        border-radius: var(--radius-card);
+        background: var(--color-surface);
+        box-shadow: var(--shadow-pop);
+    }
+
+    .sheet {
+        position: fixed;
+        inset: 0;
+        z-index: var(--layer-menu);
+    }
+
+    /* In the sheet the panel takes the whole width. */
+    .sheet {
+        --width-relations: 100%;
+        --graph-ground: var(--color-lift);
+    }
+
+    .sheet :global(.note-panel) {
+        padding: 0 var(--size-10);
+    }
+
+    .sheet :global(.relations > .head) {
+        --round-size: var(--size-touch);
+    }
+
+    .more-link {
+        display: flex;
+        flex: none;
+        justify-content: center;
+        padding-top: var(--size-12);
+    }
+
+    .problem {
+        margin: 0;
+        color: var(--color-soft);
+        font-size: var(--type-14);
+    }
+
+    .unsaved {
+        color: var(--color-sun);
+    }
+
+    .body {
+        position: relative;
+    }
+
+    .pages {
+        position: absolute;
+        top: 0;
+        left: 0;
+    }
+
+    .pages :global(.cm-page) {
+        position: absolute;
+        padding: var(--size-4) 0;
+    }
+
+    .picker {
+        position: absolute;
+        max-width: 100%;
+        z-index: var(--layer-menu);
+    }
+
+    .rest {
+        flex: 1;
+        min-height: var(--size-56);
+        cursor: text;
+    }
+</style>

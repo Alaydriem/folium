@@ -1,0 +1,21 @@
+// Mirrors src/services/sync/git/.
+mod checkout_safety;
+pub(crate) mod credentials;
+pub(crate) mod device;
+mod failures;
+mod file_history;
+mod filtered;
+mod hidden;
+mod history;
+pub(crate) mod http;
+mod item_merge;
+mod line_ends;
+mod merge;
+mod names;
+mod network;
+mod outgoing;
+mod read_only;
+pub(crate) mod sandbox;
+mod scan;
+mod states;
+mod write_order;

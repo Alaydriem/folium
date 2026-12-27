@@ -1,0 +1,391 @@
+import { syntaxTree } from "@codemirror/language";
+import type { Range } from "@codemirror/state";
+import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
+import { BulletWidget } from "./BulletWidget";
+import { CheckboxWidget } from "./CheckboxWidget";
+import { EmbedLine } from "./EmbedLine";
+import { EmbedSelection } from "./EmbedSelection";
+import { ImageWidget } from "./ImageWidget";
+import type { LinkCache } from "./LinkCache";
+import type { MediaSource } from "./MediaSource";
+import { TableRowWidget } from "./TableRowWidget";
+import { TextWidget } from "./TextWidget";
+
+/**
+ * The decorations of the visible lines. They only change how the text looks. The marks of bold,
+ * italic, strikethrough, inline code and headings are hidden all the time; other marks show where
+ * the cursor is.
+ */
+export class PreviewBuilder {
+    private static readonly HIDE = Decoration.replace({});
+    // The mark at the head of a callout, with a title after it.
+    private static readonly CALLOUT = /^(\s*>\s*)(\[!\w+\][+-]?[ \t]+)(?=\S)/;
+
+    private static readonly HEADING_LINE = /^#{1,6}[ \t]/;
+    private static readonly TASK_LINE = /^\s*[-*+][ \t]+\[[ xX]\]/;
+
+    #found: Range<Decoration>[] = [];
+    #hidden: Range<Decoration>[] = [];
+    // Ranges of code and addresses, where text is only text.
+    #plain: [number, number][] = [];
+
+    constructor(
+        private readonly view: EditorView,
+        private readonly links: LinkCache,
+        private readonly media: MediaSource,
+        private readonly showMarks: boolean,
+    ) {}
+
+    build(): { all: DecorationSet; atomic: DecorationSet } {
+        for (const { from, to } of this.view.visibleRanges) {
+            this.#tree(from, to);
+            this.#text(from, to);
+        }
+        return {
+            all: Decoration.set(this.#found, true),
+            atomic: Decoration.set(this.#hidden, true),
+        };
+    }
+
+    // True when the cursor or selection is at the range, so that its marks show.
+    #at(from: number, to: number): boolean {
+        if (!this.view.hasFocus) return false;
+        return this.view.state.selection.ranges.some(
+            (range) => range.from <= to && range.to >= from,
+        );
+    }
+
+    // A selected picture or page keeps its text out of sight.
+    #chosen(from: number): boolean {
+        return EmbedSelection.at(this.view.state)?.from === from;
+    }
+
+    #onLine(position: number): boolean {
+        const line = this.view.state.doc.lineAt(position);
+        return this.#at(line.from, line.to);
+    }
+
+    #hide(from: number, to: number): void {
+        if (from < to) this.#found.push(PreviewBuilder.HIDE.range(from, to));
+    }
+
+    // The line of an embed takes almost no room while the embed under it stands for it.
+    #hideSource(from: number, to: number): void {
+        this.#hide(from, to);
+        const line = this.view.state.doc.lineAt(from);
+        this.#found.push(Decoration.line({ class: "cm-embed-source" }).range(line.from));
+    }
+
+    #mark(name: string, from: number, to: number, attributes?: Record<string, string>): void {
+        if (from < to) {
+            this.#found.push(Decoration.mark({ class: name, attributes }).range(from, to));
+        }
+    }
+
+    #replace(from: number, to: number, widget: TextWidget | BulletWidget | CheckboxWidget): void {
+        this.#found.push(Decoration.replace({ widget }).range(from, to));
+    }
+
+    #lines(from: number, to: number, name: (first: boolean, last: boolean) => string): void {
+        const { doc } = this.view.state;
+        const first = doc.lineAt(from).number;
+        const last = doc.lineAt(to).number;
+        const visible = this.view.viewport;
+        const start = Math.max(first, doc.lineAt(visible.from).number);
+        const end = Math.min(last, doc.lineAt(visible.to).number);
+        for (let number = start; number <= end; number += 1) {
+            const line = Decoration.line({ class: name(number === first, number === last) });
+            this.#found.push(line.range(doc.line(number).from));
+        }
+    }
+
+    // A mark that stays hidden: the cursor steps over it.
+    #secret(from: number, to: number, parent: SyntaxNode): void {
+        if (this.showMarks && this.#at(parent.from, parent.to)) {
+            this.#mark("cm-mark", from, to);
+            return;
+        }
+        this.#hide(from, to);
+        if (from < to) this.#hidden.push(PreviewBuilder.HIDE.range(from, to));
+    }
+
+    // A mark that shows when the cursor is in its element.
+    #soft(from: number, to: number, start: number, end: number): void {
+        if (this.#at(start, end)) this.#mark("cm-mark", from, to);
+        else this.#hide(from, to);
+    }
+
+    #tree(from: number, to: number): void {
+        const { state } = this.view;
+        syntaxTree(state).iterate({
+            from,
+            to,
+            enter: (ref) => {
+                const node = ref.node;
+                const parent = node.parent;
+                const name = ref.name;
+                if (name.startsWith("ATXHeading")) {
+                    this.#lines(ref.from, ref.to, () => `cm-h cm-h${name.slice(10)}`);
+                } else if (name === "HeaderMark" && parent?.name.startsWith("ATXHeading")) {
+                    const spaced = state.sliceDoc(ref.to, ref.to + 1) === " ";
+                    this.#secret(ref.from, spaced ? ref.to + 1 : ref.to, parent);
+                } else if ((name === "EmphasisMark" || name === "StrikethroughMark") && parent) {
+                    this.#secret(ref.from, ref.to, parent);
+                } else if (name === "CodeMark" && parent?.name === "InlineCode") {
+                    this.#secret(ref.from, ref.to, parent);
+                } else if (name === "InlineCode") {
+                    this.#mark("cm-inline-code", ref.from, ref.to);
+                    this.#plain.push([ref.from, ref.to]);
+                } else if (name === "Link") {
+                    this.#link(node);
+                } else if (name === "Image") {
+                    this.#image(node);
+                    return false;
+                } else if (name === "URL" && parent?.name !== "Link") {
+                    this.#mark("cm-link", ref.from, ref.to);
+                    this.#plain.push([ref.from, ref.to]);
+                } else if (name === "Autolink") {
+                    this.#plain.push([ref.from, ref.to]);
+                } else if (name === "ListMark") {
+                    this.#listMark(node);
+                } else if (name === "TaskMarker") {
+                    const checked = state.sliceDoc(ref.from + 1, ref.from + 2) !== " ";
+                    const done = checked ? " cm-task-done" : "";
+                    this.#lines(ref.from, ref.from, () => `cm-task-line${done}`);
+                    if (checked && parent) this.#words(ref.to, parent.to);
+                    this.#task(ref.from, ref.to, checked);
+                } else if (name === "Blockquote") {
+                    this.#quote(ref.from, ref.to);
+                } else if (name === "QuoteMark") {
+                    if (!this.#onLine(ref.from)) {
+                        const spaced = state.sliceDoc(ref.to, ref.to + 1) === " ";
+                        this.#hide(ref.from, spaced ? ref.to + 1 : ref.to);
+                    }
+                } else if (name === "FencedCode" || name === "CodeBlock") {
+                    this.#code(node);
+                    this.#plain.push([ref.from, ref.to]);
+                } else if (name === "HorizontalRule") {
+                    if (!this.#onLine(ref.from)) {
+                        this.#replace(ref.from, ref.to, new TextWidget("", "cm-rule"));
+                    }
+                } else if (name === "Entity") {
+                    this.#entity(ref.from, ref.to);
+                } else if (name === "Table") {
+                    this.#table(ref.from, ref.to);
+                    this.#plain.push([ref.from, ref.to]);
+                    return false;
+                }
+                return true;
+            },
+        });
+    }
+
+    // The words of a task, without the space around them.
+    #words(from: number, to: number): void {
+        const text = this.view.state.sliceDoc(from, to);
+        const start = from + text.length - text.trimStart().length;
+        this.#mark("cm-task-words", start, from + text.trimEnd().length);
+    }
+
+    #quote(from: number, to: number): void {
+        this.#lines(from, to, (first, last) => {
+            return `cm-quote${first ? " cm-quote-first" : ""}${last ? " cm-quote-last" : ""}`;
+        });
+        const line = this.view.state.doc.lineAt(from);
+        const head = PreviewBuilder.CALLOUT.exec(line.text);
+        if (!head) return;
+        this.#lines(from, from, () => "cm-callout-head");
+        const mark = line.from + head[1].length;
+        if (!this.#onLine(from)) this.#hide(mark, mark + head[2].length);
+    }
+
+    #link(node: SyntaxNode): void {
+        const marks = node.getChildren("LinkMark");
+        const address = node.getChild("URL");
+        // `[[target]]` also parses as a link; it is read from the text.
+        if (marks.length < 2 || !address) return;
+        this.#plain.push([address.from, address.to]);
+        this.#mark("cm-link", marks[0].to, marks[1].from);
+        this.#soft(marks[0].from, marks[0].to, node.from, node.to);
+        this.#soft(marks[1].from, node.to, node.from, node.to);
+    }
+
+    #image(node: SyntaxNode): void {
+        const { state } = this.view;
+        const line = state.doc.lineAt(node.from);
+        const text = state.sliceDoc(node.from, node.to);
+        const embed = EmbedLine.parse(text);
+        if (!embed || node.to > line.to) return;
+        if (this.#at(node.from, node.to) && !this.#chosen(node.from)) return;
+        // Alone on its line, the image is under it; in running text it takes the place of the mark.
+        if (line.text.trim() === text) {
+            this.#hideSource(node.from, node.to);
+        } else if (embed.kind === "image") {
+            const widget = new ImageWidget(this.media, embed.target, embed.alt, false);
+            this.#found.push(Decoration.replace({ widget }).range(node.from, node.to));
+        }
+    }
+
+    // True where the marks of a list line are read as text.
+    #raw(from: number, to: number): boolean {
+        return this.showMarks && this.#at(from, to);
+    }
+
+    // The box stands for its mark also with the cursor on the line, so that no text moves.
+    #task(from: number, to: number, checked: boolean): void {
+        if (this.#raw(from, to)) return;
+        const end = this.view.state.sliceDoc(to, to + 1) === " " ? to + 1 : to;
+        this.#replace(from, end, new CheckboxWidget(checked));
+        this.#hidden.push(PreviewBuilder.HIDE.range(from, end));
+    }
+
+    #listMark(node: SyntaxNode): void {
+        const { state } = this.view;
+        const item = node.parent;
+        const bulleted = item?.parent?.name === "BulletList";
+        if (!bulleted && item?.parent?.name !== "OrderedList") return;
+        const line = state.doc.lineAt(node.from);
+        const lead = state.sliceDoc(line.from, node.from);
+        const spaced = state.sliceDoc(node.to, node.to + 1) === " ";
+        const end = spaced ? node.to + 1 : node.to;
+        const task = bulleted && !!item!.getChild("Task");
+        // A mark inside a quote keeps the layout of the quote.
+        if (spaced && lead.trim() === "") {
+            this.#hanging(line.from, lead, task ? "task" : bulleted ? "bullet" : "number");
+        }
+        if (!bulleted) {
+            if (spaced) this.#mark("cm-number", node.from, end);
+            return;
+        }
+        // A mark with no space after it may still become something else.
+        if (spaced ? this.#raw(node.from, node.to) : this.#at(node.from, node.to)) return;
+        if (task) this.#hide(node.from, end);
+        else this.#replace(node.from, end, new BulletWidget());
+        if (spaced) this.#hidden.push(PreviewBuilder.HIDE.range(node.from, end));
+    }
+
+    // The wrapped lines of a list item start under its first word.
+    #hanging(start: number, lead: string, kind: "task" | "bullet" | "number"): void {
+        const depth = lead.replaceAll("\t", "    ").length;
+        const style = `--list-indent: calc(${depth} * var(--size-8))`;
+        const line = { class: `cm-list-line cm-list-${kind}`, attributes: { style } };
+        this.#found.push(Decoration.line(line).range(start));
+        this.#mark("cm-list-indent", start, start + lead.length);
+    }
+
+    #code(node: SyntaxNode): void {
+        this.#lines(node.from, node.to, (first, last) => {
+            return `cm-codeblock${first ? " cm-codeblock-first" : ""}${last ? " cm-codeblock-last" : ""}`;
+        });
+        if (node.name !== "FencedCode" || this.#at(node.from, node.to)) return;
+        for (const mark of node.getChildren("CodeMark")) {
+            const line = this.view.state.doc.lineAt(mark.from);
+            this.#hide(mark.from, line.to);
+        }
+    }
+
+    #entity(from: number, to: number): void {
+        if (this.#at(from, to)) return;
+        // Only the entity itself is given to the parser, which never runs what it reads.
+        const source = this.view.state.sliceDoc(from, to);
+        const read = new DOMParser().parseFromString(source, "text/html").body.textContent;
+        if (read && read !== source) this.#replace(from, to, new TextWidget(read, "cm-entity"));
+    }
+
+    #table(from: number, to: number): void {
+        const { doc } = this.view.state;
+        if (this.#at(from, to)) {
+            this.#lines(from, to, () => "cm-table-source");
+            return;
+        }
+        const first = doc.lineAt(from).number;
+        const last = doc.lineAt(to).number;
+        for (let number = first; number <= last; number += 1) {
+            const line = doc.line(number);
+            if (line.from > this.view.viewport.to || line.to < this.view.viewport.from) continue;
+            const divider = number === first + 1;
+            const widget = divider
+                ? new TextWidget("", "cm-table-divider")
+                : new TableRowWidget(line.text, number === first);
+            this.#found.push(Decoration.replace({ widget }).range(line.from, line.to));
+            let name = divider ? "cm-table-divider-line" : "cm-table-line";
+            if (number === first) name += " cm-table-first";
+            if (number === last) name += " cm-table-last";
+            // Every second row under the head has its own ground.
+            if (number > first + 1 && (number - first) % 2 === 0) name += " cm-table-odd";
+            this.#found.push(Decoration.line({ class: name }).range(line.from));
+        }
+    }
+
+    // What the Markdown parser does not know: `[[links]]`, stage directions and blank lines.
+    #text(from: number, to: number): void {
+        const { doc } = this.view.state;
+        for (let at = from; at <= to;) {
+            const line = doc.lineAt(at);
+            if (line.length === 0) {
+                const name = this.#heads(line.number) ? "cm-blank cm-blank-tasks" : "cm-blank";
+                this.#found.push(Decoration.line({ class: name }).range(line.from));
+            }
+            if (line.text.includes("[[")) this.#wikiLinks(line.from, line.text);
+            // A link that is being typed shows as one.
+            const typed = /\[\[[^\[\]\n]*$/.exec(line.text);
+            if (typed) this.#mark("cm-typed-link", line.from + typed.index, line.to);
+            if (line.text.includes("<")) this.#stage(line.from, line.text);
+            at = line.to + 1;
+        }
+    }
+
+    // True for the empty line between a heading and its first task.
+    #heads(number: number): boolean {
+        const { doc } = this.view.state;
+        if (number === 1 || number === doc.lines) return false;
+        return (
+            PreviewBuilder.HEADING_LINE.test(doc.line(number - 1).text) &&
+            PreviewBuilder.TASK_LINE.test(doc.line(number + 1).text)
+        );
+    }
+
+    #isPlain(at: number): boolean {
+        return this.#plain.some(([from, to]) => at >= from && at < to);
+    }
+
+    #stage(start: number, text: string): void {
+        for (const match of text.matchAll(/<[^<>\n]+>/g)) {
+            const from = start + match.index;
+            if (!this.#isPlain(from)) this.#mark("cm-stage", from, from + match[0].length);
+        }
+    }
+
+    #wikiLinks(start: number, text: string): void {
+        for (const match of text.matchAll(/(!?)\[\[([^\[\]\n]+)\]\]/g)) {
+            const from = start + match.index;
+            const to = from + match[0].length;
+            if (this.#isPlain(from)) continue;
+            const alone = text.trim() === match[0];
+            if (alone && EmbedLine.parse(match[0])) {
+                if (this.#at(from, to) && !this.#chosen(start)) this.#mark("cm-mark", from, to);
+                else this.#hideSource(from, to);
+                continue;
+            }
+            const inner = from + match[1].length + 2;
+            const bar = match[2].indexOf("|");
+            const target = bar < 0 ? match[2] : match[2].slice(0, bar);
+            // What shows: the text after the bar, or else the last part of the target.
+            const label = bar < 0 ? inner + target.lastIndexOf("/") + 1 : inner + bar + 1;
+            const answer = this.links.peek(`[[${match[2]}]]`);
+            const missing = answer && !answer.path ? " cm-link-missing" : "";
+            const shown = this.#at(from, to);
+            this.#mark(`cm-link${missing}`, shown ? inner : label, to - 2, {
+                "data-link": `[[${match[2]}]]`,
+            });
+            if (shown) {
+                this.#mark("cm-mark", from, inner);
+                this.#mark("cm-mark", to - 2, to);
+            } else {
+                this.#hide(from, label);
+                this.#hide(to - 2, to);
+            }
+        }
+    }
+}

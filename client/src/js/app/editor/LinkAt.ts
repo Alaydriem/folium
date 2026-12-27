@@ -1,0 +1,42 @@
+import { syntaxTree } from "@codemirror/language";
+import type { EditorState } from "@codemirror/state";
+
+/** The link at a position of the text, if there is one. */
+export class LinkAt {
+    private constructor(
+        readonly from: number,
+        readonly to: number,
+        // The whole link, as Rust reads it, or a web address.
+        readonly raw: string,
+        readonly label: string,
+        readonly web: boolean,
+    ) {}
+
+    static find(state: EditorState, position: number): LinkAt | null {
+        const line = state.doc.lineAt(position);
+        for (const match of line.text.matchAll(/\[\[([^\[\]\n]+)\]\]/g)) {
+            const from = line.from + match.index;
+            const to = from + match[0].length;
+            if (position < from || position > to) continue;
+            const [target, label] = match[1].split("|");
+            const shown = label ?? target.slice(target.lastIndexOf("/") + 1);
+            return new LinkAt(from, to, match[0], shown, false);
+        }
+        for (let node = syntaxTree(state).resolveInner(position, 1); node.parent;) {
+            if (node.name === "Link" || node.name === "URL" || node.name === "Autolink") {
+                const address = node.name === "URL" ? node : node.getChild("URL");
+                if (address) {
+                    const whole = node.name === "URL" && node.parent.name === "Link";
+                    const outer = whole ? node.parent : node;
+                    const target = state.sliceDoc(address.from, address.to);
+                    const web = /^([a-z][a-z0-9+.-]+:|www\.)/i.test(target);
+                    const text = state.sliceDoc(outer.from, outer.to);
+                    const label = /^\[([^\]]*)\]/.exec(text)?.[1] ?? target;
+                    return new LinkAt(outer.from, outer.to, web ? target : text, label, web);
+                }
+            }
+            node = node.parent;
+        }
+        return null;
+    }
+}

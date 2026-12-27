@@ -1,0 +1,390 @@
+name: Build iOS Client
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      build_mode:
+        description: 'Build mode (debug or release)'
+        required: false
+        default: 'debug'
+        type: string
+      ref:
+        description: 'Git ref to checkout (tag, branch, or SHA)'
+        required: false
+        type: string
+      version:
+        description: 'Version to patch into config files (ensures correct bundleVersion during dry-run)'
+        required: false
+        default: ''
+        type: string
+      testflight_upload:
+        description: 'Upload signed IPA to TestFlight. Requires release build mode.'
+        required: false
+        default: false
+        type: boolean
+      build_number:
+        description: 'Atomic build number from Redis (overrides bundleVersion)'
+        required: false
+        default: ''
+        type: string
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+      testflight_upload:
+        description: 'Upload to TestFlight (release only)'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  build-ios:
+    name: Build iOS (${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }})
+    # App Store submissions require the iOS 27 SDK. GitHub ships Xcode 27 only on its own
+    # image (macOS 27, arm64), labelled by Xcode major version: macos-26 tops out at Xcode 26.x.
+    runs-on: xcode-27
+    env:
+      RELEASE_BUILD: ${{ github.event_name != 'pull_request' && inputs.build_mode == 'release' }}
+      APP_BUILD_NUMBER: ${{ inputs.build_number }}
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+      HAS_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+      HAS_IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' }}
+      HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+      HAS_APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
+      HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+      HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      # Fails before the build rather than after an App Store rejection, if the runner image
+      # ever selects an older Xcode by default.
+      - name: Verify iOS SDK
+        id: sdk
+        run: |
+          xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          XCODE_VERSION=$(xcodebuild -version | head -n1 | awk '{print $2}')
+          echo "iOS SDK: $SDK_VERSION"
+          echo "sdk_version=$SDK_VERSION" >> "$GITHUB_OUTPUT"
+          echo "xcode_version=$XCODE_VERSION" >> "$GITHUB_OUTPUT"
+          if [ "${SDK_VERSION%%.*}" -lt 27 ]; then
+            echo "::error::iOS SDK $SDK_VERSION is older than the required iOS 27 SDK"
+            exit 1
+          fi
+
+      - name: Patch version files
+        if: inputs.version != ''
+        run: |
+          node .github/scripts/patch-versions.js "${{ inputs.version }}"
+
+      - name: Apply build number
+        if: inputs.build_number != ''
+        run: |
+          node .github/scripts/set-build-number.js "${{ inputs.build_number }}"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'yarn'
+          cache-dependency-path: client/yarn.lock
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Install JavaScript dependencies
+        working-directory: ./client
+        run: yarn install --frozen-lockfile
+
+      - name: Initialize Tauri iOS project
+        working-directory: ./client
+        run: yarn tauri:ios:init
+
+      - name: Patch Apple version numbers
+        working-directory: ./client
+        run: |
+          echo "Patching generated iOS plists with correct version numbers..."
+          node ../.github/scripts/patch-apple-plists.js
+
+      - name: Install Apple certificate and provisioning profile
+        id: install-signing
+        if: env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        env:
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}
+        run: |
+          CERTIFICATE_PATH=$RUNNER_TEMP/build_certificate.p12
+          PP_PATH=$RUNNER_TEMP/build_pp.mobileprovision
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+
+          # Decode certificate and provisioning profile from secrets
+          echo -n "$APPLE_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          echo -n "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode -o "$PP_PATH"
+
+          # Create temporary keychain
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+
+          # Import certificate to keychain
+          security import "$CERTIFICATE_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          # Extract provisioning profile UUID and install with that name
+          PP_UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" /dev/stdin <<< \
+            "$(security cms -D -i "$PP_PATH")")
+          echo "Provisioning profile UUID: $PP_UUID"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"${PP_UUID}".mobileprovision
+
+          echo "pp_uuid=$PP_UUID" >> "$GITHUB_OUTPUT"
+          echo "Certificate and provisioning profile installed successfully"
+
+      - name: Configure code signing
+        if: env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        working-directory: ./client
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          PP_UUID: ${{ steps.install-signing.outputs.pp_uuid }}
+        run: |
+          echo "Configuring manual code signing..."
+          node -e "
+          const fs = require('fs');
+          const pbxPath = 'src-tauri/gen/apple/folium.xcodeproj/project.pbxproj';
+          let pbx = fs.readFileSync(pbxPath, 'utf8');
+
+          const teamId = process.env.APPLE_TEAM_ID;
+          const ppUuid = process.env.PP_UUID;
+
+          // 1. Switch ProvisioningStyle from Automatic to Manual in target attributes
+          pbx = pbx.replace(/ProvisioningStyle = Automatic;/g, 'ProvisioningStyle = Manual;');
+
+          // 2. Inject signing settings into every buildSettings block
+          //    Find each buildSettings = { ... }; and ensure our keys are present
+          pbx = pbx.replace(/buildSettings = \{([^}]*)\}/g, (match, inner) => {
+            let settings = inner;
+            if (!settings.includes('CODE_SIGN_STYLE'))
+              settings += '\n\t\t\t\tCODE_SIGN_STYLE = Manual;\n';
+            if (!settings.includes('DEVELOPMENT_TEAM'))
+              settings += '\t\t\t\tDEVELOPMENT_TEAM = \"' + teamId + '\";\n';
+            if (!settings.includes('CODE_SIGN_IDENTITY'))
+              settings += '\t\t\t\tCODE_SIGN_IDENTITY = \"Apple Distribution\";\n';
+            if (!settings.includes('PROVISIONING_PROFILE_SPECIFIER'))
+              settings += '\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = \"\";\n';
+            if (!/PROVISIONING_PROFILE\b/.test(settings))
+              settings += '\t\t\t\tPROVISIONING_PROFILE = \"' + ppUuid + '\";\n';
+
+            // Also replace existing values
+            settings = settings.replace(/CODE_SIGN_STYLE = [^;]*;/g, 'CODE_SIGN_STYLE = Manual;');
+            settings = settings.replace(/DEVELOPMENT_TEAM = \"[^\"]*\"/g, 'DEVELOPMENT_TEAM = \"' + teamId + '\"');
+            settings = settings.replace(/CODE_SIGN_IDENTITY = \"[^\"]*\"/g, 'CODE_SIGN_IDENTITY = \"Apple Distribution\"');
+            settings = settings.replace(/PROVISIONING_PROFILE_SPECIFIER = \"[^\"]*\"/g, 'PROVISIONING_PROFILE_SPECIFIER = \"\"');
+            settings = settings.replace(/PROVISIONING_PROFILE = \"[^\"]*\"/g, 'PROVISIONING_PROFILE = \"' + ppUuid + '\"');
+
+            return 'buildSettings = {' + settings + '}';
+          });
+
+          fs.writeFileSync(pbxPath, pbx);
+          console.log('Manual code signing configured:');
+          console.log('  Team:', teamId);
+          console.log('  Identity: Apple Distribution');
+          console.log('  Profile UUID:', ppUuid);
+
+          // Verify
+          const lines = pbx.split('\n');
+          lines.forEach((line, i) => {
+            if (/ProvisioningStyle|CODE_SIGN_STYLE|CODE_SIGN_IDENTITY|DEVELOPMENT_TEAM|PROVISIONING_PROFILE/.test(line))
+              console.log((i+1) + ': ' + line.trim());
+          });
+          "
+
+      - name: Prepare ExportOptions.plist
+        if: env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        working-directory: ./client
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cp src-tauri/ExportOptions.ios.plist src-tauri/gen/apple/ExportOptions.plist
+          sed -i '' "s/__TEAM_ID__/$APPLE_TEAM_ID/g" src-tauri/gen/apple/ExportOptions.plist
+          sed -i '' "s/__PP_UUID__/${{ steps.install-signing.outputs.pp_uuid }}/g" src-tauri/gen/apple/ExportOptions.plist
+          echo "ExportOptions.plist:"
+          cat src-tauri/gen/apple/ExportOptions.plist
+
+      # Forced rather than trusted. ts-rs bindings are committed, so a client whose author
+      # skipped `mise run bindings` builds and ships a TypeScript type that no longer matches
+      # the Rust it was generated from — and it compiles, because the stale file is still valid
+      # TypeScript. Regenerating here makes the artifact correct regardless.
+      #
+      # Through mise rather than open-coded: the task owns the prune that deletes bindings ts-rs
+      # no longer emits, and a second copy of that logic in YAML is a second thing to drift.
+      - name: Install mise
+        uses: jdx/mise-action@v4
+        with:
+          version: 2026.8.2
+          # Installing here rather than letting the task do it: `mise run` installs a missing
+          # pinned tool on demand, so skipping this would move the node and yarn download into
+          # the build step itself, uncached, on every run. cargo is not mise's to install --
+          # rust-toolchain.toml owns it.
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Regenerate ts-rs bindings
+        run: mise run bindings
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Build frontend
+        working-directory: ./client
+        run: yarn build
+
+      - name: Build iOS (debug)
+        if: env.RELEASE_BUILD != 'true' && env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        working-directory: ./client
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          echo "Building iOS in debug mode"
+          yarn tauri ios build --debug --export-method app-store-connect
+
+      - name: Build iOS (release)
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        working-directory: ./client
+        env:
+          APPLE_DEVELOPMENT_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          echo "Building iOS release..."
+          yarn tauri ios build --export-method app-store-connect
+
+      - name: Compile iOS with no signing
+        if: env.HAS_APPLE_CERTIFICATE_BASE64 != 'true' || env.HAS_APPLE_CERTIFICATE_PASSWORD != 'true' || env.HAS_IOS_PROVISIONING_PROFILE_BASE64 != 'true' || env.HAS_APPLE_TEAM_ID != 'true'
+        working-directory: ./client
+        run: |
+          echo "::notice::An Apple signing secret is not set. Compiling with no signing. No signed IPA and no TestFlight build."
+          yarn tauri ios build --debug --no-sign
+
+      - name: Prepare iOS artifacts
+        if: env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        working-directory: ./client
+        run: |
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          echo "Effective build mode: $BUILD_MODE"
+
+          # Search for the IPA generated by tauri ios build
+          echo "Searching for IPA files..."
+          find src-tauri/gen/apple/build -name "*.ipa" -type f 2>/dev/null || echo "No IPA files found in build directory"
+
+          IPA_PATH=$(find src-tauri/gen/apple/build -name "*.ipa" -type f 2>/dev/null | head -1)
+
+          if [ -n "$IPA_PATH" ]; then
+            echo "Found IPA at: $IPA_PATH"
+            cp "$IPA_PATH" "folium-ios-${BUILD_MODE}.ipa"
+            echo "=== Final IPA ==="
+            ls -la "folium-ios-${BUILD_MODE}.ipa"
+          else
+            echo "No IPA found, searching for .app bundles..."
+            find src-tauri/gen/apple/build -type d -name "*.app" 2>/dev/null || echo "No .app bundles found"
+
+            APP_PATH=$(find src-tauri/gen/apple/build -type d -name "*.app" 2>/dev/null | head -1)
+            if [ -n "$APP_PATH" ]; then
+              echo "Found .app bundle at: $APP_PATH, zipping..."
+              cd "$(dirname "$APP_PATH")"
+              zip -r -y "$OLDPWD/folium-ios-${BUILD_MODE}.app.zip" "$(basename "$APP_PATH")"
+              cd "$OLDPWD"
+              ls -la "folium-ios-${BUILD_MODE}.app.zip"
+            else
+              echo "WARNING: No IPA or .app bundle found"
+              echo "=== Full build directory listing ==="
+              find src-tauri/gen/apple/build -type f 2>/dev/null | head -50 || echo "Build directory does not exist"
+            fi
+          fi
+
+      - name: Upload signed iOS IPA artifact
+        if: >-
+          github.event_name != 'pull_request' &&
+          inputs.testflight_upload == true &&
+          inputs.build_mode == 'release' &&
+          env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-ios-release-signed-ipa
+          path: client/folium-ios-release.ipa
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload to TestFlight
+        if: >-
+          github.event_name != 'pull_request' &&
+          inputs.testflight_upload == true &&
+          inputs.build_mode == 'release' &&
+          env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true' &&
+          env.HAS_APPSTORE_ISSUER_ID == 'true' && env.HAS_APPSTORE_API_KEY_ID == 'true' && env.HAS_APPSTORE_API_PRIVATE_KEY == 'true'
+        uses: apple-actions/upload-testflight-build@v3
+        with:
+          app-path: client/folium-ios-release.ipa
+          issuer-id: ${{ secrets.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ secrets.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
+      - name: Skip the TestFlight upload
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.testflight_upload == true && (env.HAS_APPSTORE_ISSUER_ID != 'true' || env.HAS_APPSTORE_API_KEY_ID != 'true' || env.HAS_APPSTORE_API_PRIVATE_KEY != 'true')
+        run: echo "::notice::An APPSTORE_ secret is not set. No TestFlight upload."
+
+      - name: Clean up keychain and provisioning profile
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/build_certificate.p12" "$RUNNER_TEMP/build_pp.mobileprovision"
+          rm -f ~/Library/MobileDevice/Provisioning\ Profiles/build_pp.mobileprovision 2>/dev/null || true
+
+      - name: Build summary
+        run: |
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          {
+            echo "## iOS Build Complete"
+            echo ""
+            echo "| Name | Value |"
+            echo "| ---- | ----- |"
+            echo "| Build Mode | $BUILD_MODE |"
+            echo "| Trigger | ${{ github.event_name }} |"
+            echo "| Target | aarch64-apple-ios |"
+            echo "| Xcode | ${{ steps.sdk.outputs.xcode_version }} |"
+            echo "| iOS SDK | ${{ steps.sdk.outputs.sdk_version }} |"
+            echo "| Signed and built | ${{ steps.install-signing.outputs.pp_uuid != '' }} |"
+            echo "| TestFlight Upload | ${{ inputs.testflight_upload || false }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

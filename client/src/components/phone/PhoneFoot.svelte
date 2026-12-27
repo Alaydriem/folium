@@ -1,0 +1,64 @@
+<script lang="ts">
+    import { onDestroy, untrack } from "svelte";
+    import { ShellContext } from "../shell/ShellContext";
+    import { PhoneWords } from "./PhoneWords";
+
+    interface Props {
+        repoId: string;
+        path: string;
+    }
+    let { repoId, path }: Props = $props();
+
+    const { api, events } = ShellContext.use();
+    let words = $state("");
+
+    async function read(repo: string, note: string): Promise<void> {
+        try {
+            const document = await api.openDocument(repo, note);
+            if (repo === repoId && note === path) words = PhoneWords.label(document.text);
+        } catch {
+            words = "";
+        }
+    }
+
+    $effect(() => {
+        const [repo, note] = [repoId, path];
+        untrack(() => void read(repo, note));
+    });
+
+    let unlisten: (() => void) | null = null;
+    let gone = false;
+    void events
+        .onRepoChanged((changed) => {
+            if (changed.repo_id === repoId && changed.paths.includes(path)) {
+                void read(repoId, path);
+            }
+        })
+        .then((stop) => {
+            if (gone) stop();
+            else unlisten = stop;
+        });
+    onDestroy(() => {
+        gone = true;
+        unlisten?.();
+    });
+</script>
+
+<footer class="foot">
+    <span>Tap the text to edit</span>
+    <span>{words}</span>
+</footer>
+
+<style>
+    .foot {
+        display: flex;
+        flex: none;
+        justify-content: space-between;
+        gap: var(--size-10);
+        padding: var(--size-10) var(--size-18) max(var(--size-14), var(--inset-bottom));
+        background: var(--color-surface);
+        color: var(--color-quiet);
+        font-size: var(--type-12);
+        line-height: var(--leading-18);
+    }
+</style>

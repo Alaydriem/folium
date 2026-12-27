@@ -1,0 +1,669 @@
+name: Build Android Client
+permissions:
+  contents: write
+
+on:
+  workflow_call:
+    inputs:
+      build_mode:
+        description: 'Build mode (debug or release)'
+        required: false
+        default: 'debug'
+        type: string
+      ref:
+        description: 'Git ref to checkout (tag, branch, or SHA)'
+        required: false
+        type: string
+      version:
+        description: 'Version to patch into config files (ensures correct versionCode during dry-run)'
+        required: false
+        default: ''
+        type: string
+      build_number:
+        description: 'Atomic build number from Redis (overrides versionCode)'
+        required: false
+        default: ''
+        type: string
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - debug
+          - release
+      variant:
+        description: 'Version channel for the encoded display version'
+        required: true
+        default: 'internal'
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+          - rc
+          - stable
+      variant_iteration:
+        description: 'Prerelease number N (blank = derive from current repo version)'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  build-android:
+    name: Build Android Client (${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }})
+    runs-on: ubuntu-latest
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      HAS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+      HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+      HAS_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL != '' }}
+      HAS_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN != '' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Compose manual variant version
+        id: manualver
+        if: github.event_name == 'workflow_dispatch' && inputs.variant != ''
+        run: |
+          CORE=$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+).*"/\1/')
+          CURPRE=$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*-(alpha|internal|beta|rc)\.?([0-9]+).*/\2/')
+          N="${{ inputs.variant_iteration }}"
+          if [ -z "$N" ]; then N="$CURPRE"; fi
+          if ! echo "$N" | grep -qE '^[0-9]+$'; then N=1; fi
+          VARIANT="${{ inputs.variant }}"
+          if [ "$VARIANT" = "stable" ]; then
+            COMPOSED="$CORE"
+          else
+            COMPOSED="$CORE-$VARIANT.$N"
+          fi
+          echo "Composed manual version: $COMPOSED"
+          echo "version=$COMPOSED" >> "$GITHUB_OUTPUT"
+
+      - name: Patch version files
+        if: inputs.version != '' || steps.manualver.outputs.version != ''
+        run: |
+          node .github/scripts/patch-versions.js "${{ inputs.version != '' && inputs.version || steps.manualver.outputs.version }}"
+
+      - name: Apply build number
+        if: inputs.build_number != ''
+        run: |
+          node .github/scripts/set-build-number.js "${{ inputs.build_number }}"
+
+      - name: Fetch build number (manual dispatch)
+        id: dispatch-build-number
+        if: github.event_name == 'workflow_dispatch' && inputs.build_mode == 'release' && inputs.build_number == '' && inputs.version == '' && env.HAS_UPSTASH_REDIS_REST_URL == 'true' && env.HAS_UPSTASH_REDIS_REST_TOKEN == 'true'
+        uses: ./.github/actions/get-build-number
+        with:
+          redis_url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis_token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          sha: ${{ github.sha }}
+          branch: ${{ github.ref_name }}
+          ref: ${{ github.ref }}
+          version: ${{ steps.manualver.outputs.version }}
+          track: 'manual'
+          run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip the build number
+        if: github.event_name == 'workflow_dispatch' && inputs.build_mode == 'release' && inputs.build_number == '' && inputs.version == '' && (env.HAS_UPSTASH_REDIS_REST_URL != 'true' || env.HAS_UPSTASH_REDIS_REST_TOKEN != 'true')
+        run: echo "::notice::An UPSTASH_ secret is not set. The build number stays as it is."
+
+      - name: Apply manual build number
+        if: steps.dispatch-build-number.outputs.build_number != ''
+        run: |
+          node .github/scripts/set-build-number.js "${{ steps.dispatch-build-number.outputs.build_number }}"
+
+      - name: Read display version
+        id: version
+        run: |
+          echo "display_version=$(node -p "require('./client/src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'yarn'
+          cache-dependency-path: client/yarn.lock
+
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          add-to-path: false
+
+      - name: Set up Android SDK and build tools
+        run: |
+          # Install Android SDK components via sdkmanager
+          echo "Installing Android SDK build tools and CMake..."
+
+          # Accept licenses
+          yes | "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+          # Install required SDK components
+          "$ANDROID_HOME"/cmdline-tools/latest/bin/sdkmanager \
+            "build-tools;36.1.0" \
+            "cmake;3.22.1" \
+            "platform-tools" \
+            "platforms;android-36"
+
+          echo "Android SDK components installed"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: |
+            aarch64-linux-android
+            armv7-linux-androideabi
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          prefix-key: "20260123-160000"
+          cache-on-failure: true
+
+      - name: Install system dependencies
+        run: |
+          # The packages.microsoft.com source on the ubuntu-26.04 image answers 403, which fails
+          # apt-get update. Nothing below installs from it.
+          { sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libssl-dev \
+            cmake \
+            ninja-build \
+            build-essential \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /usr/local/share/boost
+          sudo rm -rf /usr/local/lib/android/sdk/system-images
+          sudo apt-get clean
+          df -h
+
+      - name: Configure git to use HTTPS instead of SSH
+        run: |
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git config --global url."https://github.com/".insteadOf "git+ssh://git@github.com/"
+
+      - name: Install JavaScript dependencies
+        working-directory: ./client
+        run: yarn install --frozen-lockfile
+
+      - name: Set up Android environment and CMake
+        run: |
+          # The setup-ndk action sets ANDROID_NDK_ROOT, but we need to ensure all common NDK env vars are set
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_ROOT"
+            echo "ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
+            echo "NDK_HOME=$ANDROID_NDK_ROOT"
+          } >> "$GITHUB_ENV"
+
+          # Set up Android SDK CMake
+          CMAKE_VERSION="3.22.1"
+          ANDROID_CMAKE_PATH="$ANDROID_HOME/cmake/$CMAKE_VERSION/bin"
+          if [ -d "$ANDROID_CMAKE_PATH" ]; then
+            echo "ANDROID_CMAKE_PATH=$ANDROID_CMAKE_PATH" >> "$GITHUB_ENV"
+            echo "CMAKE=$ANDROID_CMAKE_PATH/cmake" >> "$GITHUB_ENV"
+            echo "Adding Android CMake to PATH: $ANDROID_CMAKE_PATH"
+            echo "$ANDROID_CMAKE_PATH" >> "$GITHUB_PATH"
+          else
+            echo "Android CMake not found at $ANDROID_CMAKE_PATH, using system CMake"
+            echo "CMAKE=cmake" >> "$GITHUB_ENV"
+          fi
+
+          # Set up Ninja (prefer system ninja)
+          echo "CMAKE_GENERATOR=Ninja" >> "$GITHUB_ENV"
+
+          # Debug: Show what NDK variables are available
+          echo "Available NDK environment variables:"
+          echo "ANDROID_NDK_ROOT: $ANDROID_NDK_ROOT"
+          echo "ANDROID_NDK_HOME: $ANDROID_NDK_HOME"
+          echo "NDK_HOME: $NDK_HOME"
+
+          {
+            echo "CARGO_NDK_PLATFORM=35"
+            echo "ANDROID_PLATFORM=android-35"
+            echo "CMAKE_ANDROID_API=35"
+            echo "ANDROID_MIN_SDK_VERSION=35"
+          } >> "$GITHUB_ENV"
+
+          # Debug: Show build tools
+          echo "Build tools verification:"
+          cmake --version || echo "CMake not found"
+          ninja --version || echo "Ninja not found"
+
+      - name: Initialize Tauri Android project
+        working-directory: ./client
+        run: |
+          echo "Initializing Tauri Android project..."
+          yarn tauri android init
+          # Groovy
+          sed -i 's/minSdkVersion[[:space:]]\+[0-9]\+/minSdkVersion 30/' src-tauri/gen/android/app/build.gradle || true
+          # Kotlin DSL
+          sed -i 's/minSdk[[:space:]]*=[[:space:]]*[0-9]\+/minSdk = 30/' src-tauri/gen/android/app/build.gradle.kts || true
+
+          # Optional: also raise compileSdk/targetSdk if present (must be integers, not floats)
+          sed -i 's/compileSdk[[:space:]]*=[[:space:]]*[0-9]\+/compileSdk = 36/' src-tauri/gen/android/app/build.gradle.kts || true
+          sed -i 's/targetSdk[[:space:]]*=[[:space:]]*[0-9]\+/targetSdk = 36/' src-tauri/gen/android/app/build.gradle.kts || true
+
+          grep -Rn "minSdk" src-tauri/gen/android || true
+
+          # Embed native debug symbols (SYMBOL_TABLE) into the release AAB. gen/android is
+          # regenerated by `tauri android init`, so this is applied post-init. Appending a
+          # second android {} block merges into the same extension.
+          cat >> src-tauri/gen/android/app/build.gradle.kts <<'EOF'
+
+          android {
+              buildTypes {
+                  getByName("release") {
+                      ndk {
+                          debugSymbolLevel = "SYMBOL_TABLE"
+                      }
+                  }
+              }
+          }
+          EOF
+
+          echo "Android project initialized successfully"
+
+      - name: Build Icons
+        working-directory: ./client
+        run: |
+          echo "Copying custom Android icons..."
+
+          SOURCE_ICONS="src-tauri/icons/android"
+          TARGET_RES="src-tauri/gen/android/app/src/main/res"
+
+          if [ ! -d "$SOURCE_ICONS" ]; then
+            echo "::warning::No Android icons at $SOURCE_ICONS. Keeping the default icons."
+            exit 0
+          fi
+
+          if [ ! -d "$TARGET_RES" ]; then
+            echo "Warning: Target Android resources path not found: $TARGET_RES"
+            exit 1
+          fi
+
+          # Copy each mipmap directory (excluding mipmap-anydpi-v26 to use regular PNG icons instead of adaptive)
+          for MIPMAP_DIR in mipmap-hdpi mipmap-mdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            SOURCE_PATH="$SOURCE_ICONS/$MIPMAP_DIR"
+            TARGET_PATH="$TARGET_RES/$MIPMAP_DIR"
+
+            if [ -d "$SOURCE_PATH" ]; then
+              mkdir -p "$TARGET_PATH"
+
+              # Copy PNG icon files
+              for ICON_FILE in ic_launcher.png ic_launcher_round.png ic_launcher_foreground.png; do
+                SOURCE_ICON="$SOURCE_PATH/$ICON_FILE"
+                TARGET_ICON="$TARGET_PATH/$ICON_FILE"
+
+                if [ -f "$SOURCE_ICON" ]; then
+                  cp "$SOURCE_ICON" "$TARGET_ICON"
+                  echo "Copied $MIPMAP_DIR/$ICON_FILE"
+                fi
+              done
+            else
+              echo "Missing source directory: $SOURCE_PATH"
+              exit 1
+            fi
+          done
+
+          # Remove mipmap-anydpi-v26 to disable adaptive icons (use regular PNGs instead)
+          ANYDPI_PATH="$TARGET_RES/mipmap-anydpi-v26"
+          if [ -d "$ANYDPI_PATH" ]; then
+            rm -rf "$ANYDPI_PATH"
+            echo "Removed mipmap-anydpi-v26 (using regular PNG icons)"
+          fi
+
+          echo "Android icon copying completed."
+
+          # Verify icons were copied
+          echo "Verifying copied icons:"
+          find "$TARGET_RES" -name "ic_launcher*" -exec ls -la {} \;
+
+      # Forced rather than trusted. ts-rs bindings are committed, so a client whose author
+      # skipped `mise run bindings` builds and ships a TypeScript type that no longer matches
+      # the Rust it was generated from — and it compiles, because the stale file is still valid
+      # TypeScript. Regenerating here makes the artifact correct regardless.
+      #
+      # Through mise rather than open-coded: the task owns the prune that deletes bindings ts-rs
+      # no longer emits, and a second copy of that logic in YAML is a second thing to drift.
+      - name: Install mise
+        uses: jdx/mise-action@v4
+        with:
+          version: 2026.8.2
+          # Installing here rather than letting the task do it: `mise run` installs a missing
+          # pinned tool on demand, so skipping this would move the node and yarn download into
+          # the build step itself, uncached, on every run. cargo is not mise's to install --
+          # rust-toolchain.toml owns it.
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Export the build number
+        run: echo "APP_BUILD_NUMBER=${{ inputs.build_number != '' && inputs.build_number || steps.dispatch-build-number.outputs.build_number }}" >> "$GITHUB_ENV"
+
+      - name: Regenerate ts-rs bindings
+        run: mise run bindings
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Build Android
+        working-directory: ./client
+        env:
+          # Gradle optimization
+          GRADLE_OPTS: "-Xmx4g -Dorg.gradle.parallel=true -Dorg.gradle.caching=true"
+
+          # Retain the symbol table in the Rust .so so AGP can extract native debug
+          # symbols into the AAB (Play "missing debug symbols" warning). Scoped to this
+          # job via a cargo profile override so desktop release binaries and the
+          # auto-updater downloads stay stripped. AGP still strips the runtime .so.
+          CARGO_PROFILE_RELEASE_STRIP: "false"
+
+          # NDK env
+          ANDROID_NDK_HOME: "$ANDROID_NDK_ROOT"
+
+          # Toolchain
+          CMAKE_GENERATOR: "Ninja"
+          CMAKE: "cmake"
+          # Android NDK toolchain setup (API 35)
+          CC_aarch64_linux_android: "aarch64-linux-android35-clang"
+          CXX_aarch64_linux_android: "aarch64-linux-android35-clang++"
+          AR_aarch64_linux_android: "llvm-ar"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: "aarch64-linux-android35-clang"
+
+          CC_armv7_linux_androideabi: "armv7a-linux-androideabi35-clang"
+          CXX_armv7_linux_androideabi: "armv7a-linux-androideabi35-clang++"
+          AR_armv7_linux_androideabi: "llvm-ar"
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER: "armv7a-linux-androideabi35-clang"
+
+          # max-page-size is explicit rather than inherited from the NDK linker
+          # default, which was 4 KB before r28. 64-bit only: the 32-bit ABIs run
+          # solely on devices with 4 KB memory pages.
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS: >-
+            -Clinker=aarch64-linux-android35-clang
+            -C link-arg=-lc++_shared
+            -C link-arg=-Wl,-z,max-page-size=16384
+            -L $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/35
+
+          # ARMv7
+          CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS: >-
+            -Clinker=armv7a-linux-androideabi35-clang
+            -C link-arg=-lc++_shared
+            -L $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/35
+
+          ANDROID_PLATFORM: "android-36"
+          CMAKE_ANDROID_API: "35"
+        run: |
+          export PATH="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          yarn tauri info
+          # Force debug mode for PR builds, otherwise use input parameter
+          # CI profile overrides applied via CARGO_PROFILE_* env vars above
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "PR detected - building in debug mode"
+            yarn tauri android build --debug --target aarch64 armv7
+          elif [ "${{ inputs.build_mode || 'debug' }}" = "release" ]; then
+            echo "Building in release mode"
+            yarn tauri android build --target aarch64 armv7
+          else
+            echo "Building in debug mode"
+            yarn tauri android build --debug --target aarch64 armv7
+          fi
+
+      - name: Prepare Android artifacts
+        working-directory: ./client
+        run: |
+          # Determine actual build mode used
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          echo "Effective build mode: $BUILD_MODE"
+
+          # Use the correct path structure for APK
+          # Debug builds produce: app-universal-debug.apk
+          # Release builds produce: app-universal-release-unsigned.apk
+          if [ "$BUILD_MODE" = "release" ]; then
+            APK_PATH="src-tauri/gen/android/app/build/outputs/apk/universal/$BUILD_MODE/app-universal-$BUILD_MODE-unsigned.apk"
+          else
+            APK_PATH="src-tauri/gen/android/app/build/outputs/apk/universal/$BUILD_MODE/app-universal-$BUILD_MODE.apk"
+          fi
+
+          if [ -f "$APK_PATH" ]; then
+            echo "Found APK at: $APK_PATH"
+            cp "$APK_PATH" "folium-android-$BUILD_MODE.apk"
+            echo "=== Final APK ==="
+            ls -la "folium-android-$BUILD_MODE.apk"
+          else
+            echo "ERROR: APK not found at expected path: $APK_PATH"
+            echo "=== Searching for any APK files ==="
+            find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -type f 2>/dev/null || echo "No APK files found"
+            exit 1
+          fi
+
+          # For release builds, also copy the AAB (Android App Bundle)
+          if [ "$BUILD_MODE" = "release" ]; then
+            AAB_PATH="src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab"
+            if [ -f "$AAB_PATH" ]; then
+              echo "Found AAB at: $AAB_PATH"
+              cp "$AAB_PATH" "folium-android-$BUILD_MODE.aab"
+              echo "=== Final AAB ==="
+              ls -la "folium-android-$BUILD_MODE.aab"
+            else
+              echo "WARNING: AAB not found at expected path: $AAB_PATH"
+              echo "=== Searching for any AAB files ==="
+              find src-tauri/gen/android/app/build/outputs/bundle -name "*.aab" -type f 2>/dev/null || echo "No AAB files found"
+            fi
+          fi
+
+      # The APK and the AAB package the same stripped libraries, so checking the APK
+      # covers what Play receives, and it runs on pull requests where the AAB does not
+      # exist. Alignment comes from the NDK linker default plus the explicit
+      # max-page-size link arg, and a change to either drops it back to 4 KB with no
+      # other symptom than a rejected bundle.
+      - name: Verify 16 KB native library alignment
+        working-directory: ./client
+        run: |
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          APK="folium-android-$BUILD_MODE.apk"
+          READELF="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+
+          if [ ! -x "$READELF" ]; then
+            echo "ERROR: llvm-readelf not found at $READELF"
+            exit 1
+          fi
+
+          rm -rf alignment-check
+          mkdir -p alignment-check
+          unzip -q -o "$APK" 'lib/*' -d alignment-check
+
+          CHECKED=0
+          FAILED=0
+          # 64-bit ABIs only. armeabi-v7a and x86 run solely on 4 KB page devices.
+          for ABI in arm64-v8a x86_64; do
+            for SO in alignment-check/lib/"$ABI"/*.so; do
+              [ -e "$SO" ] || continue
+              CHECKED=$((CHECKED + 1))
+              "$READELF" -l "$SO" > "$SO.segments.txt"
+              LOADS=$(awk '$1 == "LOAD" { print $NF }' "$SO.segments.txt")
+              if [ -z "$LOADS" ]; then
+                echo "FAIL  $SO reported no LOAD segments"
+                FAILED=1
+                continue
+              fi
+              BAD=""
+              for ALIGN in $LOADS; do
+                if [ "$((ALIGN))" -lt 16384 ]; then
+                  BAD="$BAD $ALIGN"
+                fi
+              done
+              if [ -n "$BAD" ]; then
+                echo "FAIL  $SO has LOAD segments aligned below 16 KB:$BAD"
+                FAILED=1
+              else
+                echo "ok    $SO"
+              fi
+            done
+          done
+
+          if [ "$CHECKED" -eq 0 ]; then
+            echo "ERROR: no 64-bit native libraries found in $APK. This check verified nothing."
+            exit 1
+          fi
+          if [ "$FAILED" -ne 0 ]; then
+            echo "ERROR: build with NDK r28 or later and -Wl,-z,max-page-size=16384 on the 64-bit targets."
+            exit 1
+          fi
+          echo "OK: $CHECKED 64-bit native libraries are 16 KB aligned"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v5
+        id: upload-android
+        with:
+          name: folium-android-${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}-apk
+          path: client/folium-android-${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}.apk
+          retention-days: 30
+
+      - name: Upload Android AAB artifact (unsigned)
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release'
+        uses: actions/upload-artifact@v5
+        id: upload-android-aab
+        with:
+          name: folium-android-release-aab
+          path: client/folium-android-release.aab
+          retention-days: 30
+
+      - name: Skip Android signing
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_ANDROID_KEYSTORE_BASE64 != 'true' || env.HAS_ANDROID_KEY_ALIAS != 'true' || env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD != 'true')
+        run: echo "::notice::An Android signing secret is not set. The APK and AAB are not signed."
+
+      - name: Sign Android APK
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_ANDROID_KEYSTORE_BASE64 == 'true' && env.HAS_ANDROID_KEY_ALIAS == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        working-directory: ./client
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          echo "Decoding keystore..."
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
+
+          # -P 16 rather than -p: -p aligns .so entries to 4 KB, which a device with
+          # 16 KB memory pages cannot map. The two flags are mutually exclusive.
+          echo "Zipaligning APK..."
+          "$ANDROID_HOME"/build-tools/36.1.0/zipalign -v -P 16 4 \
+            folium-android-release.apk \
+            folium-android-release-aligned.apk
+
+          echo "Signing APK..."
+          "$ANDROID_HOME"/build-tools/36.1.0/apksigner sign \
+            --ks upload-keystore.jks \
+            --ks-pass env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --key-pass env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            --out folium-android-release-signed.apk \
+            folium-android-release-aligned.apk
+
+          echo "Verifying APK signature..."
+          "$ANDROID_HOME"/build-tools/36.1.0/apksigner verify --verbose folium-android-release-signed.apk
+
+          echo "Verifying 16 KB zip alignment..."
+          if ! "$ANDROID_HOME"/build-tools/36.1.0/zipalign -c -P 16 4 folium-android-release-signed.apk; then
+            echo "ERROR: folium-android-release-signed.apk is not 16 KB aligned. Sideloaded installs fail on devices with 16 KB memory pages."
+            exit 1
+          fi
+
+          echo "=== Signed APK ==="
+          ls -la folium-android-release-signed.apk
+
+      - name: Sign Android AAB
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_ANDROID_KEYSTORE_BASE64 == 'true' && env.HAS_ANDROID_KEY_ALIAS == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        working-directory: ./client
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          echo "Decoding keystore..."
+          if [ ! -f upload-keystore.jks ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > upload-keystore.jks
+          fi
+
+          echo "Signing AAB..."
+          jarsigner -verbose -sigalg SHA256withRSA -digestalg SHA-256 \
+            -keystore upload-keystore.jks \
+            -storepass:env TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            -keypass:env TAURI_SIGNING_PRIVATE_KEY_PASSWORD \
+            folium-android-release.aab \
+            "$ANDROID_KEY_ALIAS"
+
+          mv folium-android-release.aab folium-android-release-signed.aab
+
+          echo "Verifying AAB signature..."
+          jarsigner -verify -verbose folium-android-release-signed.aab
+
+          echo "=== Signed AAB ==="
+          ls -la folium-android-release-signed.aab
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f client/upload-keystore.jks
+
+      - name: Upload signed APK artifact
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_ANDROID_KEYSTORE_BASE64 == 'true' && env.HAS_ANDROID_KEY_ALIAS == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-android-release-signed-apk
+          path: client/folium-android-release-signed.apk
+          retention-days: 90
+
+      - name: Upload signed AAB artifact
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_ANDROID_KEYSTORE_BASE64 == 'true' && env.HAS_ANDROID_KEY_ALIAS == 'true' && env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-android-release-signed-aab
+          path: client/folium-android-release-signed.aab
+          retention-days: 90
+
+      - name: Output artifact information
+        run: |
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          {
+            echo "## Android Build Complete"
+            echo ""
+            echo "| Name | Value |"
+            echo "| ---- | ----- |"
+            echo "| Build Mode | $BUILD_MODE |"
+            echo "| Trigger | ${{ github.event_name }} |"
+            echo "| Artifact | folium-android-$BUILD_MODE.apk |"
+            echo "| Artifact URL | [View Run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) |"
+            echo "| Retention | 30 days |"
+          } >> "$GITHUB_STEP_SUMMARY"

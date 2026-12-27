@@ -1,0 +1,142 @@
+use std::sync::Arc;
+
+use tauri::{App, AppHandle, Manager};
+use tauri_plugin_curia::curia;
+
+use crate::BuildNumber;
+use crate::app_paths::AppPaths;
+use crate::app_state::AppState;
+use crate::core_setup::CoreSetup;
+use crate::events::EventForwarder;
+#[cfg(windows)]
+use crate::services::artifacts::BrowserArguments;
+use crate::sync_core::SyncCore;
+use crate::system_opener::SystemOpener;
+
+pub(crate) struct AppSetup {
+    handle: AppHandle,
+}
+
+impl AppSetup {
+    pub(crate) fn new(handle: AppHandle) -> Self {
+        Self { handle }
+    }
+
+    pub(crate) fn run(&self, app: &mut App) -> Result<(), anyhow::Error> {
+        let paths = AppPaths::new(app.path().app_data_dir()?, app.path().app_cache_dir()?);
+        // The keyring plugin has set the store of the system by now.
+        let service = CoreSetup::keyring_service(&self.handle.config().identifier);
+        let setup = CoreSetup::new(paths, app.path().app_log_dir()?, service);
+        let core = setup.core()?;
+
+        #[cfg(target_os = "android")]
+        crate::host::android::AndroidBridge::compare(&setup);
+        #[cfg(target_os = "ios")]
+        self.prepare_retry(&setup, &core);
+
+        curia::info!("app starting", {
+            "version": env!("CARGO_PKG_VERSION"),
+            "commit": env!("BUILD_COMMIT"),
+            "build": BuildNumber::new(option_env!("APP_BUILD_NUMBER")).label(),
+        });
+
+        let git = git2::Version::get();
+        let (major, minor, patch) = git.libgit2_version();
+        curia::info!("git library", {
+            "version": format!("{major}.{minor}.{patch}"),
+            "https": git.https(),
+            "ssh": git.ssh(),
+        });
+
+        #[cfg(desktop)]
+        app.handle()
+            .plugin(tauri_plugin_updater::Builder::new().build())?;
+
+        #[cfg(target_os = "ios")]
+        self.disable_content_inset(app)?;
+
+        self.manage_state(app, core)
+    }
+
+    fn manage_state(&self, app: &mut App, core: Arc<SyncCore>) -> Result<(), anyhow::Error> {
+        // Before the window, which a page of the app cannot change on Windows.
+        let external = core.repos.external_content();
+        #[cfg(windows)]
+        self.open_window(app, external)?;
+
+        let forwarder = EventForwarder::new(self.handle.clone(), core.events.subscribe());
+        let state = AppState::new(
+            self.handle.clone(),
+            core,
+            SystemOpener::new(self.handle.clone()),
+        );
+
+        state.artifacts.made_window(external);
+        if let Some(window) = app.get_webview_window("main") {
+            state.artifacts.apply_platform_block(&window, external);
+        }
+        app.manage(state);
+
+        #[cfg(target_os = "ios")]
+        {
+            let handle = self.handle.clone();
+            crate::host::ios::ScreenWatch::on_leave(move || {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    state.left();
+                }
+            });
+        }
+
+        tauri::async_runtime::spawn(forwarder.run());
+        let handle = self.handle.clone();
+        tauri::async_runtime::spawn(async move { handle.state::<AppState>().start().await });
+
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn open_window(&self, app: &mut App, external: bool) -> Result<(), anyhow::Error> {
+        for config in &self.handle.config().app.windows {
+            let mut config = config.clone();
+            config.create = true;
+            config.additional_browser_args = config
+                .additional_browser_args
+                .map(|written| BrowserArguments::of(&written, external));
+            tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "ios")]
+    fn prepare_retry(&self, setup: &CoreSetup, core: &SyncCore) {
+        use crate::host::ios::{IosHost, RetryTask};
+
+        RetryTask::report();
+        match CoreSetup::of_bundle() {
+            Ok(own) => own.compare(setup),
+            Err(e) => curia::error!("a retry has no folders", { "error": e.to_string() }),
+        }
+        // Else the start would count as the person who came back.
+        if IosHost::started_unseen() {
+            core.sync.leave();
+        }
+    }
+
+    // The page places its own safe areas, so UIKit must not add a second inset.
+    #[cfg(target_os = "ios")]
+    fn disable_content_inset(&self, app: &mut App) -> Result<(), anyhow::Error> {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+
+        if let Some(window) = app.get_webview_window("main") {
+            window.with_webview(|webview| unsafe {
+                let view = webview.inner() as *mut AnyObject;
+                let scroll: *mut AnyObject = msg_send![view, scrollView];
+                // UIScrollViewContentInsetAdjustmentNever
+                let _: () = msg_send![scroll, setContentInsetAdjustmentBehavior: 2isize];
+            })?;
+        }
+
+        Ok(())
+    }
+}

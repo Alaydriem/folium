@@ -1,0 +1,56 @@
+import { syntaxTree } from "@codemirror/language";
+import { StateEffect, type Extension } from "@codemirror/state";
+import {
+    Decoration,
+    EditorView,
+    ViewPlugin,
+    type DecorationSet,
+    type ViewUpdate,
+} from "@codemirror/view";
+import type { LinkCache } from "./LinkCache";
+import type { MediaSource } from "./MediaSource";
+import { PreviewBuilder } from "./PreviewBuilder";
+
+/** Live formatting of the text that is on the screen. */
+export class LivePreview {
+    // Sent when something outside the text changes how it looks, such as a resolved link.
+    static readonly redraw = StateEffect.define<null>();
+
+    static extension(links: LinkCache, media: MediaSource, showMarks: () => boolean): Extension {
+        const plugin = ViewPlugin.define(
+            (view) => {
+                const build = (of: EditorView) =>
+                    new PreviewBuilder(of, links, media, showMarks()).build();
+                let built = build(view);
+                return {
+                    get decorations(): DecorationSet {
+                        return built.all;
+                    },
+                    get atomic(): DecorationSet {
+                        return built.atomic;
+                    },
+                    update(update: ViewUpdate) {
+                        const redrawn = update.transactions.some((transaction) =>
+                            transaction.effects.some((effect) => effect.is(LivePreview.redraw)),
+                        );
+                        if (
+                            redrawn ||
+                            update.docChanged ||
+                            update.selectionSet ||
+                            update.focusChanged ||
+                            update.viewportChanged ||
+                            syntaxTree(update.startState) !== syntaxTree(update.state)
+                        ) {
+                            built = build(update.view);
+                        }
+                    },
+                };
+            },
+            { decorations: (value) => value.decorations },
+        );
+        return [
+            plugin,
+            EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atomic ?? Decoration.none),
+        ];
+    }
+}

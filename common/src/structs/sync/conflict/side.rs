@@ -1,0 +1,11 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "./../../client/src/js/bindings/")]
+pub struct ConflictSide {
+    pub device: String,
+    #[ts(type = "number")]
+    pub at_ms: u64,
+    pub text: String,
+}

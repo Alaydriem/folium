@@ -1,0 +1,187 @@
+import { warn } from "@charlesportwoodii/tauri-plugin-curia";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { get, writable, type Readable, type Writable } from "svelte/store";
+import type { FlushRegistry } from "../../components/shell/FlushRegistry";
+import type { RepoTree } from "../../components/shell/RepoTree";
+import type { TreeLine } from "../../components/shell/TreeLine";
+import type { TreeEntry } from "../bindings";
+import type { Api } from "./services/Api";
+import type { ApiEvents } from "./services/ApiEvents";
+import { AppStore } from "./services/AppStore";
+import type { TabManager } from "./TabManager";
+
+/** The files of each repo that was shown, and which of its folders are open. */
+export class TreeManager {
+    private static readonly KEY = "tree-open";
+
+    private readonly treeStore: Writable<Record<string, RepoTree>> = writable({});
+    private readonly openStore: Writable<Record<string, string[]>> = writable({});
+    public readonly trees: Readable<Record<string, RepoTree>> = {
+        subscribe: this.treeStore.subscribe,
+    };
+    public readonly openFolders: Readable<Record<string, string[]>> = {
+        subscribe: this.openStore.subscribe,
+    };
+
+    // A row that the file list brings into view when it has it, and then sets back to `null`.
+    readonly brought: Writable<{ repoId: string; path: string } | null> = writable(null);
+
+    private readonly reading = new Map<string, Promise<void>>();
+    private readonly stale = new Set<string>();
+    private restoring: Promise<void> | null = null;
+    private writes: Promise<unknown> = Promise.resolve();
+    private unlisten: UnlistenFn | null = null;
+
+    constructor(
+        private readonly api: Api,
+        private readonly events: ApiEvents,
+        private readonly tabs: TabManager,
+        private readonly flushes: FlushRegistry,
+    ) {}
+
+    async start(): Promise<void> {
+        this.cleanup();
+        this.unlisten = await this.events.onRepoChanged(({ repo_id }) => {
+            if (get(this.treeStore)[repo_id]) void this.load(repo_id);
+        });
+    }
+
+    cleanup(): void {
+        this.unlisten?.();
+        this.unlisten = null;
+    }
+
+    // Reads the tree. A call while a read runs asks for one more read after it.
+    load(repoId: string): Promise<void> {
+        const running = this.reading.get(repoId);
+        if (running) {
+            this.stale.add(repoId);
+            return running;
+        }
+        const read = this.read(repoId).finally(() => this.reading.delete(repoId));
+        this.reading.set(repoId, read);
+        return read;
+    }
+
+    toggle(repoId: string, path: string, open?: boolean): void {
+        const folders = new Set(get(this.openStore)[repoId]);
+        const next = open ?? !folders.has(path);
+        if (next === folders.has(path)) return;
+        if (next) folders.add(path);
+        else folders.delete(path);
+        this.keep(repoId, [...folders]);
+    }
+
+    // Opens every folder above the path.
+    expandTo(repoId: string, path: string): void {
+        const parts = path.split("/").slice(0, -1);
+        parts.forEach((_, at) => this.toggle(repoId, parts.slice(0, at + 1).join("/"), true));
+    }
+
+    // The rows that show: every entry whose folders are all open. A folder counts the notes and
+    // the artifacts below it.
+    static lines(entries: TreeEntry[], open: Iterable<string>): TreeLine[] {
+        const folders = new Set(open);
+        const children = new Map<string, TreeEntry[]>();
+        for (const entry of entries) {
+            const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+            const list = children.get(parent);
+            if (list) list.push(entry);
+            else children.set(parent, [entry]);
+        }
+        const counts = TreeManager.counts(entries);
+        const lines: TreeLine[] = [];
+        const add = (parent: string, depth: number) => {
+            const list = children.get(parent) ?? [];
+            list.forEach((entry, at) => {
+                const isOpen = entry.kind === "Folder" && folders.has(entry.path);
+                lines.push({
+                    entry:
+                        entry.kind === "Folder"
+                            ? { ...entry, note_count: counts.get(entry.path) ?? 0 }
+                            : entry,
+                    depth,
+                    open: isOpen,
+                    position: at + 1,
+                    size: list.length,
+                });
+                if (isOpen) add(entry.path, depth + 1);
+            });
+        };
+        add("", 0);
+        return lines;
+    }
+
+    private static counts(entries: TreeEntry[]): Map<string, number> {
+        const counts = new Map<string, number>();
+        for (const { path, kind } of entries) {
+            if (kind !== "Note" && kind !== "Artifact") continue;
+            for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+                const folder = path.slice(0, end);
+                counts.set(folder, (counts.get(folder) ?? 0) + 1);
+            }
+        }
+        return counts;
+    }
+
+    // Renames or moves the files, and the tabs and the open folders with them. A tab changes its
+    // screen last, when the tree has the new name.
+    async relocate(repoId: string, from: string, to: string, unread: string[]): Promise<void> {
+        await this.flushes.rename(repoId, from, to, () =>
+            this.api.renameEntry(repoId, from, to, unread),
+        );
+        const open = get(this.openStore)[repoId] ?? [];
+        await this.load(repoId);
+        for (const path of open) {
+            if (path === from || path.startsWith(`${from}/`)) {
+                this.toggle(repoId, to + path.slice(from.length), true);
+            }
+        }
+        await this.tabs.rename(repoId, from, to);
+    }
+
+    // Settles when the open folders are in the store.
+    async saved(): Promise<void> {
+        await this.writes;
+    }
+
+    private async read(repoId: string): Promise<void> {
+        await this.restore();
+        do {
+            this.stale.delete(repoId);
+            let tree: RepoTree;
+            try {
+                const entries = await this.api.listTree(repoId);
+                const paths = new Set(entries.map((entry) => entry.path));
+                tree = { entries, paths, failed: false };
+            } catch (error) {
+                tree = { entries: [], paths: new Set(), failed: true };
+                await warn("the files of a repo were not read", { repo_id: repoId });
+            }
+            this.treeStore.update((all) => ({ ...all, [repoId]: tree }));
+        } while (this.stale.has(repoId));
+    }
+
+    private restore(): Promise<void> {
+        this.restoring ??= (async () => {
+            const store = await AppStore.load();
+            const kept = await store.get<Record<string, string[]>>(TreeManager.KEY);
+            if (kept) this.openStore.update((all) => ({ ...kept, ...all }));
+        })();
+        return this.restoring;
+    }
+
+    private keep(repoId: string, folders: string[]): void {
+        this.openStore.update((all) => ({ ...all, [repoId]: folders }));
+        const all = get(this.openStore);
+        this.writes = this.writes.then(async () => {
+            try {
+                const store = await AppStore.load();
+                await store.set(TreeManager.KEY, all);
+                await store.save();
+            } catch (error) {
+                await warn("the open folders were not saved", { error: String(error) });
+            }
+        });
+    }
+}

@@ -1,0 +1,38 @@
+import type { ViewUpdate } from "@codemirror/view";
+import type { FileImporter } from "../files/FileImporter";
+import type { Overlays } from "../overlay/Overlays";
+import type { Api } from "../services/Api";
+import type { EditorHost } from "./EditorHost";
+import type { PickerState } from "./PickerState";
+import type { RemoteImages } from "./RemoteImages";
+
+export interface NoteEditorOptions {
+    api: Api;
+    importer: FileImporter;
+    repoId: string;
+    host: EditorHost;
+    // Where the editor goes, and the layer over it that holds the live pages.
+    parent: HTMLElement;
+    layer: HTMLElement;
+    remote: RemoteImages;
+    showMarks?: boolean;
+    overlays?: Overlays;
+    picker?: (state: PickerState | null) => void;
+    // The text changed, by typing or from the disk.
+    changed?: () => void;
+    // The parts of the text that are selected. Empty when the last one goes.
+    selected?: (parts: string[]) => void;
+    // The text, the selection or the layout changed.
+    format?: (update: ViewUpdate) => void;
+    // False when a save failed, true when one worked.
+    saved?: (ok: boolean) => void;
+    // True while the note holds edits that are not on disk.
+    waiting?: (waiting: boolean) => void;
+    // The note was gone, and the edits brought it back.
+    restored?: () => void;
+    // The text of a closed note whose last save failed. Nothing else holds it any more.
+    lost?: (text: string) => void;
+    failed?: (message: string) => void;
+    // The first heading was the name of the file, and the person gave it these words.
+    heading?: (name: string) => void;
+}

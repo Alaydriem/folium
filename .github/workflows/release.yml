@@ -1,0 +1,513 @@
+name: Create Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (no actual release)'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Create as draft release (tag created, GH release is draft)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: read
+
+env:
+  NODE_VERSION: '25'
+
+jobs:
+  # Determine if there's a release and get the version
+  prepare-release:
+    name: Prepare Release
+    runs-on: ubuntu-latest
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL != '' }}
+      HAS_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN != '' }}
+    outputs:
+      new_release: ${{ steps.semantic.outputs.new_release_published }}
+      new_version: ${{ steps.semantic.outputs.new_release_version }}
+      new_tag: ${{ steps.semantic.outputs.new_release_git_tag }}
+      build_number: ${{ steps.build-number.outputs.build_number }}
+    steps:
+      - name: Generate GitHub App token
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        id: generate-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip the GitHub App token
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Using the workflow token."
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ steps.generate-token.outputs.token || github.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Configure draft release
+        if: inputs.draft == true
+        run: |
+          # Update .releaserc.json to create draft release
+          node -e "
+            const fs = require('fs');
+            const config = JSON.parse(fs.readFileSync('.releaserc.json', 'utf8'));
+            // Find and update @semantic-release/github plugin
+            config.plugins = config.plugins.map(plugin => {
+              if (Array.isArray(plugin) && plugin[0] === '@semantic-release/github') {
+                plugin[1] = { ...plugin[1], draftRelease: true };
+              } else if (plugin === '@semantic-release/github') {
+                return ['@semantic-release/github', { draftRelease: true }];
+              }
+              return plugin;
+            });
+            fs.writeFileSync('.releaserc.json', JSON.stringify(config, null, 2));
+            console.log('Updated .releaserc.json for draft release');
+          "
+
+      - name: Acquire release lock
+        if: inputs.dry_run != true && env.HAS_UPSTASH_REDIS_REST_URL == 'true' && env.HAS_UPSTASH_REDIS_REST_TOKEN == 'true'
+        uses: ./.github/actions/release-lock
+        with:
+          operation: acquire
+          redis_url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis_token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+
+      - name: Run semantic-release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v4
+        with:
+          dry_run: ${{ inputs.dry_run }}
+          extra_plugins: |
+            @semantic-release/changelog
+            @semantic-release/exec
+            @semantic-release/git
+        env:
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token || github.token }}
+
+      - name: Skip the release lock and build number
+        if: env.HAS_UPSTASH_REDIS_REST_URL != 'true' || env.HAS_UPSTASH_REDIS_REST_TOKEN != 'true'
+        run: echo "::notice::An UPSTASH_ secret is not set. No release lock and no build number."
+
+      - name: Get build number
+        id: build-number
+        if: inputs.dry_run != true && env.HAS_UPSTASH_REDIS_REST_URL == 'true' && env.HAS_UPSTASH_REDIS_REST_TOKEN == 'true'
+        uses: ./.github/actions/get-build-number
+        with:
+          redis_url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis_token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          sha: ${{ github.sha }}
+          branch: ${{ github.ref_name }}
+          ref: ${{ github.ref }}
+          version: ${{ steps.semantic.outputs.new_release_version }}
+          track: ${{ github.ref == 'refs/heads/beta' && 'Beta Early Access' || 'production' }}
+          run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Release summary
+        run: |
+          {
+            echo "## Semantic Release Summary"
+            echo ""
+            if [ "${{ steps.semantic.outputs.new_release_published }}" = "true" ]; then
+              echo "New release: **v${{ steps.semantic.outputs.new_release_version }}**"
+              echo ""
+              echo "Tag: \`${{ steps.semantic.outputs.new_release_git_tag }}\`"
+            else
+              echo "No new release needed based on commits."
+            fi
+            echo ""
+            echo "Dry run: ${{ inputs.dry_run }}"
+            echo "Draft: ${{ inputs.draft }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Workspace tests (common + client) at the release ref. A red test, also a red
+  # artifact probe, stops the upload of the release files.
+  tests:
+    name: Tests
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/tests.yml
+    with:
+      dry_run: ${{ inputs.dry_run }}
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+    secrets: inherit
+
+  # Build Android (release mode, includes signing)
+  build-android:
+    name: Build Android (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-android.yml
+    with:
+      build_mode: release
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      build_number: ${{ needs.prepare-release.outputs.build_number }}
+    secrets: inherit
+
+  # Build iOS client (release mode, signed + TestFlight upload)
+  build-ios:
+    name: Build iOS (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      build_mode: release
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      build_number: ${{ needs.prepare-release.outputs.build_number }}
+      testflight_upload: ${{ !inputs.dry_run }}
+    secrets: inherit
+
+  # Build Windows client (release mode)
+  build-client:
+    name: Build Windows (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-client.yml
+    with:
+      build_mode: release
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      build_number: ${{ needs.prepare-release.outputs.build_number }}
+    secrets: inherit
+
+  # Build macOS client (release mode, signed and notarized)
+  build-macos-client:
+    name: Build macOS (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-macos-client.yml
+    with:
+      dry_run: ${{ inputs.dry_run }}
+      build_mode: release
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      build_number: ${{ needs.prepare-release.outputs.build_number }}
+    secrets: inherit
+
+  # Build Linux client (release mode, x86_64 + aarch64)
+  build-linux-client:
+    name: Build Linux (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-linux-client.yml
+    with:
+      build_mode: release
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      build_number: ${{ needs.prepare-release.outputs.build_number }}
+    secrets: inherit
+
+  # Upload the client release assets to GitHub
+  upload-assets:
+    name: Upload Release Assets
+    needs: [prepare-release, tests, build-android, build-ios, build-client, build-macos-client, build-linux-client]
+    if: >-
+      !cancelled() && needs.tests.result == 'success' && needs.prepare-release.outputs.new_release == 'true' && inputs.dry_run == false && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success')
+    runs-on: ubuntu-latest
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Generate GitHub App token
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        id: generate-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip the GitHub App token
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Using the workflow token."
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v5
+        with:
+          path: ./artifacts
+          pattern: folium-*
+          merge-multiple: false
+
+      - name: List all artifacts
+        run: |
+          echo "=== All downloaded artifacts ==="
+          find ./artifacts -type f -ls
+
+      - name: Prepare release files
+        run: |
+          mkdir -p release-files
+          VERSION="${{ needs.prepare-release.outputs.new_version }}"
+
+          # Windows client
+          if [ -f "./artifacts/folium-windows-release/folium-windows-release.exe" ]; then
+            cp "./artifacts/folium-windows-release/folium-windows-release.exe" ./release-files/folium-client-windows-x64.exe
+          fi
+
+          # Signed Android artifacts (from build-android.yml)
+          if [ -f "./artifacts/folium-android-release-signed-apk/folium-android-release-signed.apk" ]; then
+            cp "./artifacts/folium-android-release-signed-apk/folium-android-release-signed.apk" ./release-files/folium-android-${VERSION}.apk
+          fi
+
+          # iOS signed IPA
+          if [ -f "./artifacts/folium-ios-release-signed-ipa/folium-ios-release.ipa" ]; then
+            cp "./artifacts/folium-ios-release-signed-ipa/folium-ios-release.ipa" ./release-files/folium-ios-${VERSION}.ipa
+          fi
+
+          # macOS client (.app.zip for direct download)
+          if [ -f "./artifacts/folium-macos-release/folium-macos-release.app.zip" ]; then
+            cp "./artifacts/folium-macos-release/folium-macos-release.app.zip" ./release-files/folium-client-macos-arm64.app.zip
+          fi
+
+          # macOS updater bundle + signature (for auto-updater)
+          if [ -f "./artifacts/folium-macos-updater/folium-macos-updater.app.tar.gz" ]; then
+            cp "./artifacts/folium-macos-updater/folium-macos-updater.app.tar.gz" ./release-files/folium-client-macos-arm64-updater.app.tar.gz
+          fi
+          if [ -f "./artifacts/folium-macos-updater/folium-macos-updater.app.tar.gz.sig" ]; then
+            cp "./artifacts/folium-macos-updater/folium-macos-updater.app.tar.gz.sig" ./release-files/folium-client-macos-arm64-updater.app.tar.gz.sig
+          fi
+
+          # Linux AppImage clients (self-updating, one per arch)
+          if [ -f "./artifacts/folium-linux-x86_64-appimage/folium-client-linux-x86_64.AppImage" ]; then
+            cp "./artifacts/folium-linux-x86_64-appimage/folium-client-linux-x86_64.AppImage" ./release-files/folium-client-linux-x86_64.AppImage
+          fi
+          if [ -f "./artifacts/folium-linux-aarch64-appimage/folium-client-linux-aarch64.AppImage" ]; then
+            cp "./artifacts/folium-linux-aarch64-appimage/folium-client-linux-aarch64.AppImage" ./release-files/folium-client-linux-aarch64.AppImage
+          fi
+
+          # Linux .deb packages (install-only, no auto-update)
+          if [ -f "./artifacts/folium-linux-x86_64-deb/folium-client-linux-x86_64.deb" ]; then
+            cp "./artifacts/folium-linux-x86_64-deb/folium-client-linux-x86_64.deb" ./release-files/folium-client-linux-x86_64.deb
+          fi
+          if [ -f "./artifacts/folium-linux-aarch64-deb/folium-client-linux-aarch64.deb" ]; then
+            cp "./artifacts/folium-linux-aarch64-deb/folium-client-linux-aarch64.deb" ./release-files/folium-client-linux-aarch64.deb
+          fi
+
+          # Windows NSIS installer (for manual download)
+          if [ -f "./artifacts/folium-windows-nsis-setup/folium-windows-nsis-setup.exe" ]; then
+            cp "./artifacts/folium-windows-nsis-setup/folium-windows-nsis-setup.exe" ./release-files/folium-client-windows-x64-setup.exe
+          fi
+
+          # Windows updater exe + signature (for auto-updater)
+          if [ -f "./artifacts/folium-windows-updater/folium-windows-updater.exe" ]; then
+            cp "./artifacts/folium-windows-updater/folium-windows-updater.exe" ./release-files/folium-client-windows-x64-updater.exe
+          fi
+          if [ -f "./artifacts/folium-windows-updater/folium-windows-updater.exe.sig" ]; then
+            cp "./artifacts/folium-windows-updater/folium-windows-updater.exe.sig" ./release-files/folium-client-windows-x64-updater.exe.sig
+          fi
+
+          echo "=== Release files prepared ==="
+          ls -la ./release-files/
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.prepare-release.outputs.new_version }}
+          files: ./release-files/*
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ contains(needs.prepare-release.outputs.new_version, '-') }}
+        env:
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token || github.token }}
+
+      - name: Release summary
+        run: |
+          VERSION="${{ needs.prepare-release.outputs.new_version }}"
+          {
+            echo "## Release Assets Uploaded"
+            echo ""
+            echo "Version: **v${VERSION}**"
+            echo ""
+            echo "### Uploaded Files"
+            echo ""
+            for file in ./release-files/*; do
+              if [ -f "$file" ]; then
+                echo "- \`$(basename "$file")\`"
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Release the Redis lock held for the duration of the release
+  release-lock:
+    name: Release Build Lock
+    needs: [prepare-release, upload-assets]
+    if: always() && inputs.dry_run != true
+    runs-on: ubuntu-latest
+    env:
+      HAS_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL != '' }}
+      HAS_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare-release.outputs.new_tag || github.ref }}
+
+      - name: Release lock
+        if: env.HAS_UPSTASH_REDIS_REST_URL == 'true' && env.HAS_UPSTASH_REDIS_REST_TOKEN == 'true'
+        uses: ./.github/actions/release-lock
+        with:
+          operation: release
+          redis_url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis_token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+
+      - name: Skip the release lock
+        if: env.HAS_UPSTASH_REDIS_REST_URL != 'true' || env.HAS_UPSTASH_REDIS_REST_TOKEN != 'true'
+        run: echo "::notice::An UPSTASH_ secret is not set. There is no release lock to remove."
+
+  # Gate: Approval required before publishing to external services
+  approve-publish:
+    name: Approve Release Publish
+    needs: [prepare-release, upload-assets, release-lock]
+    if: >-
+      !cancelled() && needs.prepare-release.outputs.new_release == 'true' && inputs.dry_run == false && needs.upload-assets.result == 'success'
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Approve
+        run: echo "Release publish approved for v${{ needs.prepare-release.outputs.new_version }}"
+
+  # Post-approval: Deploy updater manifest to GitHub Pages
+  deploy-updater-manifest:
+    name: Deploy Updater Manifest
+    needs: [prepare-release, approve-publish]
+    if: >-
+      !cancelled() && needs.prepare-release.result == 'success' && needs.approve-publish.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      # The public address of the manifests. The updater is off without it.
+      UPDATER_URL: ${{ vars.FOLIUM_UPDATER_URL }}
+    concurrency:
+      # Publishers to the gh-pages root share this group: two pushes at once
+      # lose one to a non-fast-forward.
+      group: gh-pages-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Updater is off
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY != 'true' || env.UPDATER_URL == ''
+        run: echo "::notice::The updater is off. It needs TAURI_SIGNING_PRIVATE_KEY and the FOLIUM_UPDATER_URL variable."
+
+      - name: Checkout code
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare-release.outputs.new_tag }}
+
+      - name: Download Windows updater artifacts
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: folium-windows-updater
+          path: ./artifacts/windows
+
+      - name: Download macOS updater artifacts
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: folium-macos-updater
+          path: ./artifacts/macos
+
+      - name: Download Linux x86_64 updater artifacts
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: folium-linux-x86_64-updater
+          path: ./artifacts/linux-x86_64
+
+      - name: Download Linux aarch64 updater artifacts
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          name: folium-linux-aarch64-updater
+          path: ./artifacts/linux-aarch64
+
+      - name: Prepare sig files for script
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        run: |
+          mkdir -p release-files
+          if [ -f "./artifacts/windows/folium-windows-updater.exe.sig" ]; then
+            cp "./artifacts/windows/folium-windows-updater.exe.sig" "./release-files/folium-client-windows-x64-updater.exe.sig"
+          fi
+          if [ -f "./artifacts/macos/folium-macos-updater.app.tar.gz.sig" ]; then
+            cp "./artifacts/macos/folium-macos-updater.app.tar.gz.sig" "./release-files/folium-client-macos-arm64-updater.app.tar.gz.sig"
+          fi
+          if [ -f "./artifacts/linux-x86_64/folium-client-linux-x86_64.AppImage.sig" ]; then
+            cp "./artifacts/linux-x86_64/folium-client-linux-x86_64.AppImage.sig" "./release-files/folium-client-linux-x86_64.AppImage.sig"
+          fi
+          if [ -f "./artifacts/linux-aarch64/folium-client-linux-aarch64.AppImage.sig" ]; then
+            cp "./artifacts/linux-aarch64/folium-client-linux-aarch64.AppImage.sig" "./release-files/folium-client-linux-aarch64.AppImage.sig"
+          fi
+
+      - name: Generate updater JSON
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        env:
+          RELEASE_FILES_DIR: ./release-files
+        run: |
+          VERSION="${{ needs.prepare-release.outputs.new_version }}"
+          TAG="${{ needs.prepare-release.outputs.new_tag }}"
+          REPO="${{ github.repository }}"
+          IS_PRERELEASE="${{ contains(needs.prepare-release.outputs.new_version, '-') }}"
+
+          mkdir -p updater-pages
+
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            OUTPUT_PATH=updater-pages/beta.json node .github/scripts/generate-updater-json.js "$VERSION" "$REPO" "$TAG"
+          else
+            OUTPUT_PATH=updater-pages/latest.json node .github/scripts/generate-updater-json.js "$VERSION" "$REPO" "$TAG"
+          fi
+
+          echo "=== Generated updater JSON ==="
+          cat updater-pages/*.json
+
+      - name: Deploy to GitHub Pages
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./updater-pages
+          destination_dir: updater
+          keep_files: true
+
+      - name: Updater manifest summary
+        if: env.HAS_TAURI_SIGNING_PRIVATE_KEY == 'true' && env.UPDATER_URL != ''
+        run: |
+          VERSION="${{ needs.prepare-release.outputs.new_version }}"
+          IS_PRERELEASE="${{ contains(needs.prepare-release.outputs.new_version, '-') }}"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            FILENAME="beta.json"
+          else
+            FILENAME="latest.json"
+          fi
+          {
+            echo "## Updater Manifest Deployed"
+            echo ""
+            echo "| Name | Value |"
+            echo "| ---- | ----- |"
+            echo "| Version | ${VERSION} |"
+            echo "| Manifest | [\`${FILENAME}\`](${UPDATER_URL}/${FILENAME}) |"
+            echo "| Channel | $([ "$IS_PRERELEASE" = "true" ] && echo "prerelease" || echo "stable") |"
+          } >> "$GITHUB_STEP_SUMMARY"

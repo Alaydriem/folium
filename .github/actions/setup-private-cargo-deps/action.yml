@@ -1,0 +1,58 @@
+name: Setup Private Cargo Deps
+description: >-
+  Mints a GitHub App installation token and configures git + cargo so that
+  cargo can fetch private GitHub git dependencies during the build. Does
+  nothing when the App id or key is empty.
+
+inputs:
+  app-id:
+    description: GitHub App ID
+    required: false
+    default: ''
+  private-key:
+    description: GitHub App private key (PEM)
+    required: false
+    default: ''
+  owner:
+    description: Owner/org the App is installed on, used to scope the token
+    required: false
+    default: ${{ github.repository_owner }}
+  repositories:
+    description: >-
+      Newline-separated list of repository names (no owner prefix) the token
+      should grant access to. Must match the repos the App is installed on.
+    required: false
+    default: ${{ github.event.repository.name }}
+
+outputs:
+  token:
+    description: The minted GitHub App installation token. Empty when skipped.
+    value: ${{ steps.app-token.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Skip when there is no App
+      if: inputs.app-id == '' || inputs.private-key == ''
+      shell: bash
+      run: echo "::notice::No GitHub App id and key. Cargo reads public repositories only."
+
+    - name: Generate GitHub App token
+      if: inputs.app-id != '' && inputs.private-key != ''
+      id: app-token
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ inputs.owner }}
+        repositories: ${{ inputs.repositories }}
+
+    - name: Configure git + cargo for private GitHub deps
+      if: inputs.app-id != '' && inputs.private-key != ''
+      shell: bash
+      env:
+        GH_APP_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        git config --global --replace-all url."https://x-access-token:${GH_APP_TOKEN}@github.com/".insteadOf "https://github.com/"
+        git config --global --add url."https://x-access-token:${GH_APP_TOKEN}@github.com/".insteadOf "git@github.com:"
+        echo "CARGO_NET_GIT_FETCH_WITH_CLI=true" >> "$GITHUB_ENV"

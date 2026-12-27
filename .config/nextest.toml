@@ -1,0 +1,9 @@
+[profile.default]
+# Per test, not per run: a test is flagged slow after `period`, and killed after
+# `period * terminate-after`, so one deadlocked test cannot block the run.
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# This test passes without a network when no address is given, and must say so.
+[[profile.default.overrides]]
+filter = 'test(a_public_repo_clones_over_https)'
+success-output = "immediate"

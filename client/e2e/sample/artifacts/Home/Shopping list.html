@@ -1,0 +1,108 @@
+<!doctype html><meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+/><style>
+    html,
+    body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font-family: Georgia, serif;
+        color: #f2eee4;
+    }
+    h1 {
+        margin: 0;
+        font-size: 34px;
+    }
+    p {
+        margin: 6px 0 0;
+        opacity: 0.75;
+        font-size: 15px;
+    }
+    header {
+        position: absolute;
+        left: 26px;
+        top: 22px;
+    }
+    canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
+</style>
+<style>
+    main {
+        position: absolute;
+        inset: 110px 26px 20px;
+        max-width: 560px;
+    }
+    input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px;
+        border-radius: 8px;
+        border: 0;
+        font: 17px Georgia;
+        background: #fff1;
+        color: inherit;
+    }
+    li {
+        list-style: none;
+        padding: 11px 14px;
+        margin-top: 8px;
+        background: #0003;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 18px;
+    }
+    ul {
+        padding: 0;
+    }
+    .d {
+        text-decoration: line-through;
+        opacity: 0.45;
+    }
+</style>
+<body style="background: linear-gradient(#5a3a2e, #2c1f1c)">
+    <header>
+        <h1>Shopping list</h1>
+        <p>Kept between visits</p>
+    </header>
+    <main>
+        <input id="i" placeholder="Add an item, then press Enter" />
+        <ul id="u"></ul>
+    </main>
+    <script>
+        let l = JSON.parse(
+            localStorage.getItem("list") ||
+                '[["Oats",0],["Lemons",0],["Coffee",1],["Olive oil",0],["Basil",0]]',
+        );
+        const u = document.getElementById("u"),
+            i = document.getElementById("i");
+        function show() {
+            u.textContent = "";
+            l.forEach((e) => {
+                const li = document.createElement("li");
+                li.textContent = e[0];
+                li.className = e[1] ? "d" : "";
+                li.onclick = () => {
+                    e[1] ^= 1;
+                    save();
+                };
+                u.append(li);
+            });
+        }
+        function save() {
+            localStorage.setItem("list", JSON.stringify(l));
+            show();
+        }
+        i.onkeydown = (e) => {
+            if (e.key === "Enter" && i.value) {
+                l.push([i.value, 0]);
+                i.value = "";
+                save();
+            }
+        };
+        show();
+    </script>
+</body>

@@ -1,0 +1,19 @@
+{
+  "app": {
+    "windows": [
+      {
+        "title": "Folium",
+        "width": 1440,
+        "height": 900,
+        "backgroundColor": "#171A19",
+        "zoomHotkeysEnabled": true,
+        "dragDropEnabled": false,
+        "decorations": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --force-webrtc-ip-handling-policy=disable_non_proxied_udp --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=<-loopback>;localhost:1420;localhost:1421"
+      }
+    ],
+    "security": {
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://artifact.localhost artifact:; font-src 'self'; frame-src http://artifact.localhost artifact:; connect-src ipc: http://ipc.localhost ws://localhost:1420 ws://localhost:1421"
+    }
+  }
+}

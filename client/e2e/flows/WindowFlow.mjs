@@ -1,0 +1,83 @@
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { Paths } from "../lib/Paths.mjs";
+import { Screen } from "../lib/Screen.mjs";
+
+export class WindowFlow {
+    name = "window buttons and a restart with open tabs";
+
+    // Minimized and maximized, as Windows says it of the app window of the process of this run.
+    state(s, name, wanted) {
+        const script = path.join(Paths.client, "e2e/lib/window.ps1");
+        const args = ["-Id", String(s.app.child.pid), "-Name", name, "-Wanted", String(+wanted)];
+        const done = spawnSync("pwsh", ["-NoProfile", "-File", script, ...args], {
+            encoding: "utf8",
+        });
+        if (done.status !== 0) throw new Error("no app window of the process");
+        const [minimized, maximized, after] = done.stdout.trim().split(/\s+/);
+        return { minimized: minimized === "True", maximized: maximized === "True", after };
+    }
+
+    button(s, name) {
+        return s.page.getByRole("button", { name, exact: true });
+    }
+
+    async tabs(s) {
+        const names = await s.tabs().allInnerTexts();
+        const chosen = await s.tabs().and(s.page.locator('[aria-selected="true"]')).innerText();
+        return JSON.stringify([names.map((name) => name.trim()), chosen.trim()]);
+    }
+
+    async run(s) {
+        await this.button(s, "Maximize").click();
+        const big = this.state(s, "maximized", true);
+        s.check(big.maximized, "Maximize did not maximize the window");
+        await this.button(s, "Maximize").click();
+        const back = this.state(s, "maximized", false);
+        s.check(!back.maximized, "Maximize did not bring the window back");
+        await this.button(s, "Minimize").click();
+        const small = this.state(s, "minimized", true);
+        s.check(small.minimized, "Minimize did not minimize the window in 3 s");
+        s.note(`minimized ${small.after} ms after the look began`);
+        await s.page.waitForTimeout(700);
+
+        await s.openNote("garden", "Plants/Bean.md");
+        await s.view("Graph");
+        await (await s.row("Artifacts/Home/Clock.html")).click({ modifiers: ["Control"] });
+        await (await s.row("Welcome.md")).click({ modifiers: ["Control"] });
+        await s.editor().waitFor();
+        await s.page.waitForTimeout(800);
+        const before = await this.tabs(s);
+        // A letter that is not saved yet, then the close button at once.
+        await s.editor().click();
+        await s.page.keyboard.press("Control+End");
+        await s.page.keyboard.type(" Closing now.");
+        const ended = new Promise((done) => s.app.child.once("exit", () => done(true)));
+        await this.button(s, "Close window").click();
+        const closed = await Promise.race([ended, s.sleep(8000).then(() => false)]);
+        s.check(closed, "the close button did not end the app");
+        s.check(
+            s.read("garden", "Welcome.md").includes("Closing now."),
+            "the text that was typed before the close is not in the file",
+        );
+        await s.stop();
+        await s.start();
+        const screen = new Screen(s);
+        await s.until("the same tabs", async () => (await this.tabs(s)) === before, 8000);
+        let fault = "";
+        await s
+            .until("the chosen screen", async () => !(fault = await screen.fault()), 8000)
+            .catch(() => {
+                throw new Error(`after the restart: ${fault}`);
+            });
+        for (let at = 0; at < 4; at++) {
+            await s.page.keyboard.press("Control+Tab");
+            await s
+                .until("a whole screen", async () => !(fault = await screen.fault()), 3000)
+                .catch(() => {
+                    throw new Error(`after the restart: ${fault}`);
+                });
+        }
+        await s.shot("restart-tabs");
+    }
+}

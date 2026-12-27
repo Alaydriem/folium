@@ -1,0 +1,310 @@
+name: Tests
+
+permissions:
+  contents: read
+
+# Suites run as parallel jobs:
+#   - `scripts`    (Linux)   - the release scripts and the workflow secret rule.
+#   - `common`     (Linux)   - platform-agnostic crate.
+#   - `client-lib` (Windows) - the client crate's `unit` and `integration` targets.
+#   - `frontend`   (Linux)   - vitest against happy-dom.
+#   - `e2e`        (Windows) - the artifact probe and the end-to-end suite against
+#                              the built app.
+#
+# Coverage never gates a merge (see codecov.yml).
+#
+# Reusable workflow: invoked by build-all.yml and release.yml, plus
+# workflow_dispatch.
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: 'Send no coverage out'
+        required: false
+        default: false
+        type: boolean
+      ref:
+        description: 'Git ref to checkout (tag, branch, or SHA)'
+        required: false
+        type: string
+  workflow_dispatch:
+
+jobs:
+  scripts:
+    name: Release script tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - name: Script tests
+        run: node --test .github/scripts/
+
+  common:
+    name: Common tests (Linux)
+    runs-on: ubuntu-latest
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Instrumented builds must not share a cache entry with other builds.
+          shared-key: test-common-cov
+
+      - name: Install Linux dependencies
+        run: |
+          # The packages.microsoft.com source on some runner images answers 403, which fails
+          # apt-get update. Nothing below installs from it.
+          { sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y pkg-config cmake build-essential
+
+      - name: Common workspace tests (instrumented)
+        run: >
+          cargo llvm-cov nextest -p common --no-fail-fast
+          --remap-path-prefix
+          --lcov --output-path lcov-common.info
+
+      - name: Upload coverage to Codecov
+        if: env.HAS_CODECOV_TOKEN == 'true' && inputs.dry_run != true
+        uses: codecov/codecov-action@v5
+        with:
+          files: lcov-common.info
+          flags: common
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+      - name: Skip the coverage upload
+        if: env.HAS_CODECOV_TOKEN != 'true'
+        run: echo "::notice::CODECOV_TOKEN is not set. No coverage upload."
+
+  client-lib:
+    name: Client tests (Windows)
+    runs-on: windows-2022
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'yarn'
+          cache-dependency-path: client/yarn.lock
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: llvm-tools-preview
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test-client-lib-cov
+
+      - name: Install JavaScript dependencies
+        working-directory: ./client
+        run: yarn install --frozen-lockfile
+
+      # mise-action extracts mise with `unzip`, which the windows-2022 image does not put on
+      # PATH. Git's usr\bin has it, but that directory also holds a link.exe that would shadow
+      # the MSVC linker, so install unzip on its own instead.
+      - name: Install unzip
+        shell: powershell
+        run: choco install unzip -y --no-progress
+
+      - name: Install mise
+        uses: jdx/mise-action@v4
+        with:
+          version: 2026.8.2
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Regenerate ts-rs bindings
+        run: mise run bindings
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Build frontend dist
+        working-directory: ./client
+        # tauri-build fails without the built frontend.
+        run: yarn build
+
+      - name: Client tests (instrumented)
+        shell: bash
+        run: >
+          cargo llvm-cov nextest -p folium --no-fail-fast
+          --remap-path-prefix
+          --lcov --output-path lcov-client.info
+
+      - name: Normalize Windows path separators
+        shell: bash
+        # Codecov matches coverage records against git paths, which use forward slashes.
+        run: |
+          sed 's#\\#/#g' lcov-client.info > lcov-client.norm.info
+          mv lcov-client.norm.info lcov-client.info
+
+      - name: Upload coverage to Codecov
+        if: env.HAS_CODECOV_TOKEN == 'true' && inputs.dry_run != true
+        uses: codecov/codecov-action@v5
+        with:
+          files: lcov-client.info
+          flags: client
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+      - name: Skip the coverage upload
+        if: env.HAS_CODECOV_TOKEN != 'true'
+        run: echo "::notice::CODECOV_TOKEN is not set. No coverage upload."
+
+  frontend:
+    name: Frontend tests (Linux)
+    runs-on: ubuntu-latest
+    env:
+      HAS_CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'yarn'
+          cache-dependency-path: client/yarn.lock
+
+      - name: Install JavaScript dependencies
+        working-directory: ./client
+        # `prepare` runs svelte-kit sync, which client/tsconfig.json needs.
+        run: yarn install --frozen-lockfile
+
+      - name: Component and unit tests (instrumented)
+        working-directory: ./client
+        run: yarn test:coverage
+
+      - name: Rebase frontend paths onto the repo root
+        working-directory: ./client
+        run: sed -i -E 's|^SF:|SF:client/|' coverage/lcov.info
+
+      - name: Upload coverage to Codecov
+        if: env.HAS_CODECOV_TOKEN == 'true' && inputs.dry_run != true
+        uses: codecov/codecov-action@v5
+        with:
+          files: ./client/coverage/lcov.info
+          flags: frontend
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+      - name: Skip the coverage upload
+        if: env.HAS_CODECOV_TOKEN != 'true'
+        run: echo "::notice::CODECOV_TOKEN is not set. No coverage upload."
+
+  e2e:
+    name: Artifact probe and end-to-end (Windows)
+    runs-on: windows-2022
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test-e2e
+
+      - name: Install unzip
+        shell: powershell
+        run: choco install unzip -y --no-progress
+
+      - name: Install mise
+        uses: jdx/mise-action@v4
+        with:
+          version: 2026.8.2
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      - name: Artifact probe and end-to-end suite
+        run: mise run test-e2e
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

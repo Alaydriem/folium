@@ -1,0 +1,88 @@
+<!doctype html><meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+/><style>
+    html,
+    body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font-family: Georgia, serif;
+        color: #f2eee4;
+    }
+    h1 {
+        margin: 0;
+        font-size: 34px;
+    }
+    p {
+        margin: 6px 0 0;
+        opacity: 0.75;
+        font-size: 15px;
+    }
+    header {
+        position: absolute;
+        left: 26px;
+        top: 22px;
+    }
+    canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+    }
+</style>
+<body style="background: #22301f">
+    <header>
+        <h1>Vegetable beds</h1>
+        <p>Point at a bed to see what grows there</p>
+    </header>
+    <svg viewBox="0 0 800 500" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+        <g id="g" font-size="18" fill="#f2eee4" text-anchor="middle"></g>
+    </svg>
+    <script>
+        const beds = [
+            [90, 140, 190, 130, "#8a5a3b", "Beans"],
+            [310, 140, 190, 130, "#5d7d3a", "Lettuce"],
+            [530, 140, 190, 130, "#9b4a43", "Tomatoes"],
+            [90, 300, 190, 130, "#c08a3e", "Squash"],
+            [310, 300, 190, 130, "#6b5b86", "Cabbage"],
+            [530, 300, 190, 130, "#4f7c6b", "Herbs"],
+        ];
+        const g = document.getElementById("g");
+        for (const [x, y, w, h, c, n] of beds) {
+            let s =
+                '<rect x="' +
+                x +
+                '" y="' +
+                y +
+                '" width="' +
+                w +
+                '" height="' +
+                h +
+                '" rx="14" fill="' +
+                c +
+                '"/>';
+            for (let i = 0; i < 4; i++)
+                for (let j = 0; j < 6; j++)
+                    s +=
+                        '<circle cx="' +
+                        (x + 24 + j * 28) +
+                        '" cy="' +
+                        (y + 22 + i * 24) +
+                        '" r="6" fill="#ffffff33"/>';
+            g.insertAdjacentHTML(
+                "beforeend",
+                "<g>" +
+                    s +
+                    '<text x="' +
+                    (x + w / 2) +
+                    '" y="' +
+                    (y + h - 12) +
+                    '">' +
+                    n +
+                    "</text><title>" +
+                    n +
+                    "</title></g>",
+            );
+        }
+    </script>
+</body>

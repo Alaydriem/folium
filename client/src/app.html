@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta
+            name="viewport"
+            content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+        />
+
+        <title>Folium</title>
+
+        <link rel="icon" href="%sveltekit.assets%/images/folium-mark.svg" />
+
+        %sveltekit.head%
+    </head>
+
+    <body data-sveltekit-preload-data="tap">
+        <!-- An old Android System WebView reads neither the styles nor new JavaScript. -->
+        <script>
+            (function () {
+                var layers = typeof window.CSSLayerBlockRule !== "undefined";
+                var containers = CSS.supports("container-type", "inline-size");
+                if (layers && containers) return;
+                var note = document.createElement("div");
+                note.setAttribute("role", "alert");
+                note.style.cssText =
+                    "position:fixed;top:0;right:0;bottom:0;left:0;padding:96px 24px 24px;" +
+                    "background:#171a19;color:#e6e4dc;font:18px/1.5 sans-serif";
+                note.appendChild(
+                    document.createTextNode(
+                        "Folium needs a newer Android System WebView. " +
+                            "Update it in the Play Store, then open Folium again.",
+                    ),
+                );
+                document.documentElement.appendChild(note);
+                document.body.style.display = "none";
+            })();
+        </script>
+        <div style="display: contents">%sveltekit.body%</div>
+    </body>
+</html>

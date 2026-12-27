@@ -1,0 +1,336 @@
+/* The fonts, the tokens and the base of every control. */
+
+@font-face {
+    font-family: "iA Writer Quattro S";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/fonts/ia-writer-quattro/iAWriterQuattroS-Regular.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Quattro S";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/fonts/ia-writer-quattro/iAWriterQuattroS-Italic.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Quattro S";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("/fonts/ia-writer-quattro/iAWriterQuattroS-Bold.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Quattro S";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("/fonts/ia-writer-quattro/iAWriterQuattroS-BoldItalic.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Mono S";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/fonts/ia-writer-mono/iAWriterMonoS-Regular.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Mono S";
+    font-style: italic;
+    font-weight: 400;
+    font-display: swap;
+    src: url("/fonts/ia-writer-mono/iAWriterMonoS-Italic.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Mono S";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url("/fonts/ia-writer-mono/iAWriterMonoS-Bold.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "iA Writer Mono S";
+    font-style: italic;
+    font-weight: 700;
+    font-display: swap;
+    src: url("/fonts/ia-writer-mono/iAWriterMonoS-BoldItalic.ttf") format("truetype");
+}
+
+/* Nordwand Mono is used only when it is installed on the device. Folium does not ship it. */
+@font-face {
+    font-family: "Folium Local Mono";
+    font-weight: 400;
+    src: local("Nordwand Mono"), local("Nordwand Mono Regular"), local("NordwandMono-Regular");
+}
+
+@font-face {
+    font-family: "Folium Local Mono";
+    font-weight: 700;
+    src: local("Nordwand Mono Bold"), local("NordwandMono-Bold");
+}
+
+:root {
+    --color-base: #171a19;
+    --color-surface: #1f2322;
+    --color-lift: #2b302e;
+    --color-hair: #343a37;
+    --color-press: color-mix(in srgb, var(--color-ink) 8%, var(--color-hair));
+    --color-group: #262b2a;
+    --color-thread: #434b47;
+    --color-ink: #e6e4dc;
+    --color-soft: #b5bab4;
+    --color-quiet: #929993;
+    --color-accent: #e2a878;
+    --color-accent-hover: color-mix(in srgb, var(--color-accent) 92%, white);
+    --color-accent-press: color-mix(in srgb, var(--color-accent) 84%, white);
+    --color-accent-wash: #33291f;
+    --color-on-accent: #1c1713;
+    --color-leaf: #93c39a;
+    --color-sun: #e6c07a;
+    --color-water: #86b8c4;
+    --color-clay: #d99a9a;
+    --color-plum: #b7a3d0;
+
+    --color-raised-on-picture: rgba(23, 26, 25, 0.78);
+    --shadow-main: 0 10px 28px rgba(0, 0, 0, 0.42);
+    --color-halo: color-mix(in srgb, var(--color-accent) 14%, transparent);
+
+    /* The made-up pictures of artifacts. */
+    --preview-chart: #171a19;
+    --preview-beds: #24352c;
+    --preview-clock: #2a2433;
+    --preview-moon: #1b2433;
+    --preview-list: #ece4d2;
+    --preview-bed-1: #6f9a74;
+    --preview-bed-2: #a4b56e;
+    --preview-bed-3: #c98a6b;
+    --preview-bed-4: #86b8c4;
+    --preview-face: #efe9dc;
+    --preview-moonlight: #e9dfc3;
+    --preview-line: #8b7f68;
+
+    /* How a cover fades: only the strength of each stop counts, not its color. */
+    --cover-fade: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.95) 0%,
+        rgba(0, 0, 0, 0.8) 30%,
+        rgba(0, 0, 0, 0) 96%
+    );
+
+    /* The sky and the hills of a picture that is not there yet. */
+    --cover-sky-high: #23415c;
+    --cover-sky-middle: #c98a6b;
+    --cover-sky-low: #f2cf97;
+    --cover-sun: #fff0cf;
+    --cover-hill-far: #77657a;
+    --cover-hill-middle: #40545a;
+    --cover-hill-near: #2a4f43;
+
+    --font-writer: "iA Writer Quattro S", system-ui, sans-serif;
+    --font-mono: "Folium Local Mono", "iA Writer Mono S", monospace;
+
+    --type-11: 11px;
+    --type-12: 12px;
+    --type-13: 13px;
+    --type-14: 14px;
+    --type-15: 15px;
+    --type-16: 16px;
+    --type-17: 17px;
+    --type-24: 24px;
+    --leading-14: 14px;
+    --leading-22: 22px;
+    --leading-25: 25px;
+    --leading-32: 32px;
+    --tracking-head: -0.02em;
+
+    --radius-row: 9px;
+    --radius-menu: 11px;
+    --radius-row-large: 14px;
+    --radius-control: 9px;
+    --radius-card: 18px;
+    --radius-pane: 22px;
+    --radius-round: 40px;
+
+    --size-19: 19px;
+    --size-27: 27px;
+    --size-29: 29px;
+    --size-46: 46px;
+    --size-62: 62px;
+    --size-66: 66px;
+    --size-200: 200px;
+    --size-130: 130px;
+    --size-300: 300px;
+    --size-touch: 44px;
+
+    /* Widths and heights of the groups, panels and frames. */
+    --width-side: 252px;
+    --width-pop: 268px;
+    --width-picker: 340px;
+    --width-icons: 292px;
+    --width-relations: 280px;
+    --width-ask: 420px;
+    --width-cover-picker: 420px;
+    --width-search: 660px;
+    --width-note: 680px;
+    --height-mini: 176px;
+    --height-card: 240px;
+    --height-card-small: 124px;
+    --height-cover-tile: 92px;
+    --height-idea-text: 150px;
+    --inset-note: 96px;
+    --inset-note-tablet: 48px;
+    --inset-note-phone: 18px;
+    --top-note: 52px;
+    --top-note-cover: 164px;
+    --top-note-cover-phone: 120px;
+
+    --type-19: 19px;
+    --type-21: 21px;
+    --type-32: 32px;
+    --type-38: 38px;
+    --leading-29: 29px;
+    --leading-38: 38px;
+    --leading-44: 44px;
+    --tracking-title: -0.03em;
+    --tracking-section: -0.015em;
+
+    --radius-result: 13px;
+    --radius-group: 20px;
+    --radius-ask: 24px;
+    --radius-search: 26px;
+    --radius-sheet-look: 28px;
+    --radius-dock: 32px;
+
+    --color-scrim-look: rgba(12, 14, 13, 0.62);
+    --shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.45);
+    --shadow-near: 0 2px 8px rgba(0, 0, 0, 0.4);
+    --shadow-ask: 0 24px 70px rgba(0, 0, 0, 0.55);
+    --shadow-dock: 0 10px 30px rgba(0, 0, 0, 0.45);
+    --shadow-sheet-look: 0 -18px 50px rgba(0, 0, 0, 0.4);
+    /* The soft light at the top of a note without a cover. */
+    --glow-note: radial-gradient(
+        70% 55% at 15% -10%,
+        rgba(134, 184, 196, 0.17) 0%,
+        rgba(134, 184, 196, 0) 100%
+    );
+
+    --focus-ring: 2px solid var(--color-accent);
+    --focus-space: 2px;
+    --opacity-disabled: 0.45;
+    --opacity-far: 0.6;
+
+    /* Sizes, layers and movement. */
+    --text-ui: 16px;
+    --leading-18: 18px;
+    --leading-20: 20px;
+    --leading-24: 24px;
+    --leading-28: 28px;
+    --radius-panel: 9px;
+    --radius-line: 2px;
+    --size-1: 1px;
+    --size-2: 2px;
+    --size-4: 4px;
+    --size-5: 5px;
+    --size-6: 6px;
+    --size-7: 7px;
+    --size-8: 8px;
+    --size-10: 10px;
+    --size-11: 11px;
+    --size-12: 12px;
+    --size-14: 14px;
+    --size-15: 15px;
+    --size-16: 16px;
+    --size-17: 17px;
+    --size-18: 18px;
+    --size-20: 20px;
+    --size-21: 21px;
+    --size-22: 22px;
+    --size-23: 23px;
+    --size-24: 24px;
+    --size-25: 25px;
+    --size-26: 26px;
+    --size-30: 30px;
+    --size-32: 32px;
+    --size-34: 34px;
+    --size-36: 36px;
+    --size-38: 38px;
+    --size-40: 40px;
+    --size-42: 42px;
+    --size-44: 44px;
+    --size-48: 48px;
+    --size-50: 50px;
+    --size-52: 52px;
+    --size-56: 56px;
+    --width-tab: 230px;
+    --line-width: 1px;
+    /* The handle of a sheet lies over what scrolls under it. */
+    --layer-handle: 1;
+    --layer-menu: 40;
+    --layer-dialog: 50;
+    --layer-toast: 60;
+    --motion-fast: 120ms;
+    --motion-panel: 200ms;
+    --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+    --width-panel: 720px;
+    --width-clone: 560px;
+    --panel-top: 92px;
+    --shadow-float: 0 24px 60px rgba(12, 10, 16, 0.6);
+    --size-3: 3px;
+    --size-9: 9px;
+    --size-13: 13px;
+    --size-28: 28px;
+    --size-76: 76px;
+    --text-section: 25px;
+    --leading-36: 36px;
+    --width-page: 860px;
+    --width-setting: 380px;
+    --inset-top: env(safe-area-inset-top, 0px);
+    --inset-bottom: env(safe-area-inset-bottom, 0px);
+    --inset-left: env(safe-area-inset-left, 0px);
+
+    color: var(--color-ink);
+    font-family: var(--font-writer);
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* The base of every part. Zero specificity, so the style of a component always wins. */
+:where(button, a, input) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+}
+
+:where(button, a) {
+    cursor: pointer;
+}
+
+:where(button:disabled) {
+    opacity: var(--opacity-disabled);
+    cursor: default;
+}
+
+:where(button, a, input):focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-space);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --motion-fast: 0ms;
+        --motion-panel: 0ms;
+    }
+}

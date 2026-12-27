@@ -1,0 +1,218 @@
+name: Build All Platforms
+permissions:
+  contents: write
+  actions: read
+  pull-requests: write
+
+on:
+  push:
+    branches: [ master, beta ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode'
+        required: false
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  # Determine which components have changed to optimize builds
+  changes:
+    name: Detect Changes
+    runs-on: ubuntu-latest
+    env:
+      HAS_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL != '' }}
+      HAS_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN != '' }}
+    outputs:
+      client: ${{ steps.changes.outputs.client }}
+      common: ${{ steps.changes.outputs.common }}
+      android: ${{ steps.changes.outputs.android }}
+      ios: ${{ steps.changes.outputs.ios }}
+      macos: ${{ steps.changes.outputs.macos }}
+      linux: ${{ steps.changes.outputs.linux }}
+      build_mode: ${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}
+      is_release_branch: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/beta') }}
+      build_number: ${{ steps.build-number.outputs.build_number }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Extract version from Cargo.toml
+        id: version
+        run: |
+          VERSION=$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Extracted version: $VERSION"
+
+      - name: Detect changes
+        uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            client:
+              - 'client/**'
+              - 'common/**'
+              - '.github/workflows/build-client.yml'
+              - '.github/workflows/build-all.yml'
+            android:
+              - 'client/**'
+              - 'common/**'
+              - '.github/workflows/build-android.yml'
+              - '.github/workflows/build-all.yml'
+            ios:
+              - 'client/**'
+              - 'common/**'
+              - '.github/workflows/build-ios.yml'
+              - '.github/workflows/build-all.yml'
+            macos:
+              - 'client/**'
+              - 'common/**'
+              - '.github/workflows/build-macos-client.yml'
+              - '.github/workflows/build-all.yml'
+            linux:
+              - 'client/**'
+              - 'common/**'
+              - '.github/workflows/build-linux-client.yml'
+              - '.github/workflows/build-all.yml'
+            common:
+              - 'common/**'
+
+      - name: Debug change detection
+        run: |
+          echo "Change detection results:"
+          echo "Client: ${{ steps.changes.outputs.client }}"
+          echo "Android: ${{ steps.changes.outputs.android }}"
+          echo "iOS: ${{ steps.changes.outputs.ios }}"
+          echo "macOS: ${{ steps.changes.outputs.macos }}"
+          echo "Linux: ${{ steps.changes.outputs.linux }}"
+          echo "Common: ${{ steps.changes.outputs.common }}"
+
+          # Determine build mode
+          BUILD_MODE="${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}"
+          echo "Build mode: $BUILD_MODE"
+          echo "Trigger: ${{ github.event_name }}"
+
+      - name: Get build number
+        if: >-
+          github.event_name == 'push' &&
+          contains(fromJSON('["refs/heads/master","refs/heads/beta"]'), github.ref) &&
+          env.HAS_UPSTASH_REDIS_REST_URL == 'true' && env.HAS_UPSTASH_REDIS_REST_TOKEN == 'true'
+        id: build-number
+        uses: ./.github/actions/get-build-number
+        with:
+          redis_url: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          redis_token: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+          sha: ${{ github.sha }}
+          branch: ${{ github.ref_name }}
+          ref: ${{ github.ref }}
+          version: ${{ steps.version.outputs.version }}
+          track: ${{ github.ref == 'refs/heads/beta' && 'alpha' || github.ref == 'refs/heads/master' && 'production' || '' }}
+          run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip the build number
+        if: env.HAS_UPSTASH_REDIS_REST_URL != 'true' || env.HAS_UPSTASH_REDIS_REST_TOKEN != 'true'
+        run: echo "::notice::An UPSTASH_ secret is not set. No build number."
+
+  # Script, common, client, frontend, probe and end-to-end tests. Runs in parallel
+  # with the builds and gates the overall result through collect-artifacts.
+  tests:
+    name: Tests
+    uses: ./.github/workflows/tests.yml
+    secrets: inherit
+
+  # Build Android client
+  build-android:
+    name: Build Android Client (${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }})
+    needs: changes
+    if: needs.changes.outputs.android == 'true' || needs.changes.outputs.client == 'true' || needs.changes.outputs.common == 'true'
+    uses: ./.github/workflows/build-android.yml
+    with:
+      build_mode: ${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }}
+      build_number: ${{ needs.changes.outputs.build_number }}
+    secrets: inherit
+
+  # Build iOS client
+  build-ios:
+    name: Build iOS Client (${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }})
+    needs: changes
+    if: needs.changes.outputs.ios == 'true' || needs.changes.outputs.client == 'true' || needs.changes.outputs.common == 'true'
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      build_mode: ${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }}
+      build_number: ${{ needs.changes.outputs.build_number }}
+      testflight_upload: ${{ needs.changes.outputs.is_release_branch == 'true' }}
+    secrets: inherit
+
+  # Build Windows client
+  build-client:
+    name: Build Windows Client (${{ needs.changes.outputs.build_mode }})
+    needs: changes
+    if: needs.changes.outputs.client == 'true' || needs.changes.outputs.common == 'true'
+    uses: ./.github/workflows/build-client.yml
+    with:
+      build_mode: ${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }}
+      build_number: ${{ needs.changes.outputs.build_number }}
+    secrets: inherit
+
+  # Build macOS client
+  build-macos-client:
+    name: Build macOS Client (${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }})
+    needs: changes
+    if: needs.changes.outputs.macos == 'true' || needs.changes.outputs.client == 'true' || needs.changes.outputs.common == 'true'
+    uses: ./.github/workflows/build-macos-client.yml
+    with:
+      build_mode: ${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }}
+      build_number: ${{ needs.changes.outputs.build_number }}
+    secrets: inherit
+
+  # Build Linux client
+  build-linux-client:
+    name: Build Linux Client (${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }})
+    needs: changes
+    if: needs.changes.outputs.linux == 'true' || needs.changes.outputs.client == 'true' || needs.changes.outputs.common == 'true'
+    uses: ./.github/workflows/build-linux-client.yml
+    with:
+      build_mode: ${{ needs.changes.outputs.is_release_branch == 'true' && 'release' || needs.changes.outputs.build_mode }}
+      build_number: ${{ needs.changes.outputs.build_number }}
+    secrets: inherit
+
+  # One summary of every build in the run
+  collect-artifacts:
+    name: Collect All Artifacts
+    runs-on: ubuntu-latest
+    needs: [tests, build-android, build-ios, build-client, build-macos-client, build-linux-client]
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.tests.result == 'success' &&
+      (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success')
+    steps:
+      - name: Create build summary
+        run: |
+          {
+            echo "# Folium build summary"
+            echo ""
+            echo "**Workflow run:** [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo ""
+            echo "- **Android:** ${{ needs.build-android.result || 'skipped' }}"
+            echo "- **iOS:** ${{ needs.build-ios.result || 'skipped' }}"
+            echo "- **Windows:** ${{ needs.build-client.result || 'skipped' }}"
+            echo "- **macOS:** ${{ needs.build-macos-client.result || 'skipped' }}"
+            echo "- **Linux:** ${{ needs.build-linux-client.result || 'skipped' }}"
+            echo ""
+            echo "Artifacts are kept for 30 days."
+          } > build-summary.md
+          cat build-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build summary
+        uses: actions/upload-artifact@v5
+        with:
+          name: build-summary
+          path: build-summary.md
+          retention-days: 30

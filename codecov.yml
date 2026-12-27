@@ -1,0 +1,54 @@
+# Coverage here is REPORTED, never gated.
+#
+# This repo does not write zero-value tests, so a low project number is not a
+# defect. The signal is patch coverage: of the lines a pull request changed, how
+# many does a test execute. It is informational and never blocks a merge.
+
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+comment:
+  # diff  -> the patch-coverage summary: of the lines this PR touched, how many
+  #          are executed by a test. This is the number to read first.
+  # flags -> per-area rollup. The flags map 1:1 onto
+  #          common/client/frontend, so this answers "which area did this
+  #          PR move" without a second tool. (Codecov "Components" would
+  #          duplicate this; flags already align.)
+  # files -> the per-changed-file table — which specific files need tests.
+  layout: "condensed_header, diff, flags, files, condensed_footer"
+  behavior: default
+  require_changes: false
+  # One upload for each job in tests.yml that reports coverage. A higher number
+  # than the uploads stops the comment.
+  after_n_builds: 3
+
+flag_management:
+  default_rules:
+    carryforward: true
+  individual_flags:
+    - name: common
+      paths:
+        - common/
+    # The client is two codebases behind one directory, measured by two different
+    # tools. Splitting them keeps the flags non-overlapping, so the rollup answers
+    # "Rust or TypeScript" rather than counting the same PR twice.
+    - name: client
+      paths:
+        - client/src-tauri/
+    - name: frontend
+      paths:
+        - client/src/
+
+ignore:
+  # ts-rs generated from the Rust types in common/; the generator is what is
+  # under test, not the output.
+  - client/src/js/bindings/**
+  - "**/tests/**"
+  # Vitest harness and the SvelteKit module stubs it needs.
+  - client/src/test/**
