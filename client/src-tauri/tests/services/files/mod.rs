@@ -12,3 +12,4 @@ mod text_merger;
 mod text_model;
 mod text_random;
 mod tree_builder;
+mod version_diff;

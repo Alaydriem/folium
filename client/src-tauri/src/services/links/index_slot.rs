@@ -70,18 +70,14 @@ impl IndexSlot {
 
     // Puts the text that waits into the search index, a little at a time beside the questions. It
     // must run inside the async runtime.
-    fn fill(self: &Arc<Self>) {
+    pub(super) fn fill(self: &Arc<Self>) {
         if self.filling.swap(true, Ordering::SeqCst) {
             return;
         }
         let slot = self.clone();
         tokio::spawn(async move {
             loop {
-                let index = slot.index.clone().read_owned().await;
-                let more = tokio::task::spawn_blocking(move || {
-                    index.as_ref().is_some_and(RepoIndex::index_text)
-                });
-                if more.await.unwrap_or(false) {
+                if slot.fill_step().await {
                     continue;
                 }
                 slot.filling.store(false, Ordering::SeqCst);
@@ -93,6 +89,35 @@ impl IndexSlot {
                 }
             }
         });
+    }
+
+    // One part of the text. False when nothing waits. The index is free while the files are read
+    // and scanned.
+    async fn fill_step(&self) -> bool {
+        let step = self
+            .index
+            .read()
+            .await
+            .as_ref()
+            .and_then(RepoIndex::next_text);
+        let Some(mut step) = step else {
+            return false;
+        };
+        let read = tokio::task::spawn_blocking(move || {
+            let count = step.read();
+            (step, count)
+        });
+        let Ok((step, count)) = read.await else {
+            return false;
+        };
+        let index = self.index.clone().read_owned().await;
+        let taken = tokio::task::spawn_blocking(move || {
+            if let Some(index) = index.as_ref() {
+                index.count_reads(count);
+                index.take_text(step);
+            }
+        });
+        taken.await.is_ok()
     }
 
     // Reads again, outside the index, the notes that could not be read for a passing reason.
@@ -155,7 +180,7 @@ impl IndexSlot {
             }
         };
         OwnedRwLockReadGuard::try_map(guard, Option::as_ref)
-            .map_err(|_| anyhow::anyhow!("the repo could not be read for links and search"))
+            .map_err(|_| anyhow::anyhow!("the notebook could not be read for links and search"))
     }
 
     // As `read`, after the large note `path` is in, or every large note when `path` is None.

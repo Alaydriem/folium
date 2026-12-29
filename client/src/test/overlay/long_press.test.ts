@@ -78,6 +78,18 @@ describe("long press", () => {
         expect(pressed).not.toHaveBeenCalled();
     });
 
+    it("keeps the text of the row from being selected while a finger is on it", () => {
+        const select = () => row.style.getPropertyValue("user-select");
+        row.dispatchEvent(Pointer.event("pointerdown", 10, 10, { pointerType: "mouse" }));
+        expect(select()).toBe("");
+        row.dispatchEvent(Pointer.event("pointerdown", 10, 10));
+        expect(select()).toBe("none");
+        vi.advanceTimersByTime(500);
+        expect(select()).toBe("none");
+        row.dispatchEvent(Pointer.event("pointerup", 10, 10));
+        expect(select()).toBe("");
+    });
+
     it("leaves no listener after destroy", () => {
         press.destroy();
         row.dispatchEvent(Pointer.event("pointerdown", 10, 10));

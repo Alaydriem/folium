@@ -9,6 +9,8 @@ use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
 use windows_core::{HSTRING, Interface};
 
+use super::ArtifactProtocol;
+
 // One preview window, from its start to its end. Dropping it closes the window, also after a
 // hang, a crash or a caller that stopped waiting.
 pub(super) struct PreviewCapture {
@@ -26,8 +28,21 @@ impl PreviewCapture {
 
     // The page is pictured when it is loaded and has had a moment to draw, or after this long.
     const IDLE: Duration = Duration::from_secs(4);
+    // The page of one picture is pictured only with its picture, however long a large file takes.
+    const WHOLE: Duration = Duration::from_secs(20);
     const DRAW: Duration = Duration::from_millis(800);
     const ANSWER: Duration = Duration::from_secs(5);
+
+    // Ends a preview window. Closing a webview waits on another process and takes the messages of
+    // other programs meanwhile. Left to the end of the window, it closes while the runtime holds
+    // its list of windows, and a message that asks for that list ends the app. So the webview is
+    // closed first: the close at the end of the window then has nothing to do.
+    pub(super) fn end(window: &WebviewWindow) {
+        let _ = window.with_webview(|webview| {
+            let _ = unsafe { webview.controller().Close() };
+        });
+        let _ = window.destroy();
+    }
 
     pub(super) fn open(
         handle: &AppHandle,
@@ -98,11 +113,12 @@ impl PreviewCapture {
         .await?;
         self.window.navigate(self.page.clone())?;
         let started = tokio::time::Instant::now();
-        if tokio::time::timeout(Self::IDLE, self.loaded.recv())
-            .await
-            .is_ok()
-        {
-            tokio::time::sleep(Self::DRAW.min(Self::IDLE.saturating_sub(started.elapsed()))).await;
+        let whole = self.page.path().ends_with(ArtifactProtocol::COPY_PAGE);
+        let wait = if whole { Self::WHOLE } else { Self::IDLE };
+        if tokio::time::timeout(wait, self.loaded.recv()).await.is_ok() {
+            tokio::time::sleep(Self::DRAW.min(wait.saturating_sub(started.elapsed()))).await;
+        } else if whole {
+            anyhow::bail!("the picture did not load");
         }
         let answer = self
             .call(
@@ -178,6 +194,6 @@ impl PreviewCapture {
 
 impl Drop for PreviewCapture {
     fn drop(&mut self) {
-        let _ = self.window.destroy();
+        Self::end(&self.window);
     }
 }

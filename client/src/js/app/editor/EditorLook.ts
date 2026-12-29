@@ -37,7 +37,8 @@ export class EditorLook {
                     fontSize: "var(--type-16)",
                     lineHeight: "var(--leading-28)",
                 },
-                ".cm-content": { padding: "0", caretColor: "var(--color-accent)" },
+                // With no least width, a wide table would widen the note with it.
+                ".cm-content": { padding: "0", minWidth: "0", caretColor: "var(--color-accent)" },
                 // Hidden marks leave empty elements, after which `break-spaces` of the editor
                 // lets a space start the next line.
                 ".cm-content.cm-lineWrapping": { whiteSpace: "pre-wrap" },
@@ -60,6 +61,7 @@ export class EditorLook {
                 ".cm-embed-source": { lineHeight: "var(--size-4)", fontSize: "var(--size-4)" },
                 ".cm-typed-link": { color: "var(--color-accent)" },
                 ".cm-mark": { color: "var(--color-quiet)" },
+                ".cm-placeholder": { color: "var(--color-quiet)" },
                 ".cm-stage": { color: "var(--color-quiet)" },
                 ".cm-h": {
                     color: "var(--color-ink)",
@@ -216,6 +218,175 @@ export class EditorLook {
                 ".cm-table-source": {
                     fontFamily: "var(--font-mono)",
                     fontSize: "var(--type-13)",
+                },
+                ".cm-table-block": {
+                    position: "relative",
+                    // The handle of a column and the strip that adds a row lie in this room.
+                    padding: "var(--size-24) 0 var(--size-28)",
+                    // The words of a table never widen the note.
+                    contain: "inline-size",
+                },
+                // A wide table scrolls here, and never the page.
+                ".cm-table-scroll": {
+                    overflowX: "auto",
+                    borderRadius: "var(--radius-card)",
+                    backgroundColor: "var(--color-base)",
+                },
+                // The editor breaks words anywhere, which would let a column get too narrow.
+                ".cm-table": {
+                    width: "100%",
+                    borderCollapse: "collapse",
+                    color: "var(--color-soft)",
+                    fontSize: "var(--type-14)",
+                    lineHeight: "var(--leading-28)",
+                    textAlign: "left",
+                    whiteSpace: "normal",
+                    wordBreak: "normal",
+                    overflowWrap: "normal",
+                },
+                ".cm-table th, .cm-table td": {
+                    padding: "var(--size-7) var(--size-18)",
+                    verticalAlign: "top",
+                    textAlign: "left",
+                    cursor: "text",
+                },
+                ".cm-table th": {
+                    color: "var(--color-quiet)",
+                    fontSize: "var(--type-12)",
+                    fontWeight: "700",
+                },
+                ".cm-table th.cm-cell-column": { color: "var(--color-accent)" },
+                ".cm-table td:first-child": { color: "var(--color-ink)", fontWeight: "700" },
+                ".cm-table tr:nth-child(even) td": { backgroundColor: "var(--color-surface)" },
+                ".cm-table .cm-cell-found": { backgroundColor: "var(--color-accent-wash)" },
+                // A column is as wide as its longest text on one line, and only longer text wraps.
+                ".cm-cell-text, .cm-cell-sizer": {
+                    width: "max-content",
+                    maxWidth: "calc(var(--size-300) + var(--size-20))",
+                    minHeight: "var(--leading-28)",
+                    overflowWrap: "break-word",
+                },
+                // The box of the field lies in the padding of the cell, so that the words do not
+                // move. Its line goes around the whole cell, which can be higher than the text.
+                ".cm-table .cm-cell-open": { position: "relative" },
+                ".cm-table .cm-cell-open::after": {
+                    content: '""',
+                    position: "absolute",
+                    inset: "var(--size-1) var(--size-5)",
+                    border: "var(--line-width) solid var(--color-accent)",
+                    borderRadius: "var(--radius-control)",
+                    pointerEvents: "none",
+                },
+                ".cm-cell-edit": {
+                    position: "relative",
+                    margin: "calc(-1 * (var(--size-5) + var(--line-width))) calc(-1 * (var(--size-12) + var(--line-width)))",
+                    padding: "var(--size-5) var(--size-12)",
+                    border: "var(--line-width) solid transparent",
+                    color: "var(--color-ink)",
+                },
+                ".cm-cell-sizer": {
+                    visibility: "hidden",
+                    whiteSpace: "pre-wrap",
+                    minWidth: "var(--size-26)",
+                },
+                ".cm-cell-edit textarea, .cm-cell-edit textarea:focus-visible": {
+                    position: "absolute",
+                    top: "var(--size-5)",
+                    left: "var(--size-12)",
+                    width: "calc(100% - 2 * var(--size-12))",
+                    height: "calc(100% - 2 * var(--size-5))",
+                    margin: "0",
+                    padding: "0",
+                    border: "0",
+                    outline: "none",
+                    resize: "none",
+                    overflow: "hidden",
+                    background: "transparent",
+                    color: "inherit",
+                    caretColor: "var(--color-accent)",
+                    font: "inherit",
+                    letterSpacing: "inherit",
+                    whiteSpace: "pre-wrap",
+                    overflowWrap: "break-word",
+                },
+                ".cm-table-handle, .cm-table-strip": {
+                    position: "absolute",
+                    zIndex: "var(--layer-handle)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    margin: "0",
+                    padding: "0",
+                    border: "0",
+                    borderRadius: "var(--radius-panel)",
+                    background: "var(--color-group)",
+                    color: "var(--color-quiet)",
+                    cursor: "pointer",
+                },
+                ".cm-table-handle[hidden], .cm-table-strip[hidden]": { display: "none" },
+                ".cm-table-handle:hover, .cm-table-strip:hover": {
+                    background: "var(--color-hair)",
+                    color: "var(--color-ink)",
+                },
+                ".cm-table-handle svg, .cm-table-strip svg": {
+                    width: "var(--size-16)",
+                    height: "var(--size-16)",
+                    fill: "none",
+                    stroke: "currentColor",
+                    strokeWidth: "13",
+                    strokeLinecap: "round",
+                    strokeLinejoin: "round",
+                },
+                // What takes a touch is at least 44 px each way, and reaches into the table
+                // where there is no room, so that the page never gets wider.
+                ".cm-table-handle::before, .cm-table-strip::before": {
+                    content: '""',
+                    position: "absolute",
+                },
+                ".cm-table-column-handle": {
+                    top: "0",
+                    width: "var(--size-38)",
+                    height: "var(--size-20)",
+                    transform: "translateX(-50%)",
+                },
+                ".cm-table-column-handle::before": {
+                    inset: "calc(-1 * var(--size-20)) calc(-1 * var(--size-3)) calc(-1 * var(--size-4))",
+                },
+                ".cm-table-row-handle": {
+                    right: "calc(100% + var(--size-6))",
+                    width: "var(--size-20)",
+                    height: "var(--size-34)",
+                    transform: "translateY(-50%)",
+                },
+                ".cm-table-row-handle::before": {
+                    inset: "calc(-1 * var(--size-5)) calc(-1 * var(--size-18)) calc(-1 * var(--size-5)) calc(-1 * var(--size-6))",
+                },
+                ".cm-table-add-column": {
+                    top: "var(--size-24)",
+                    bottom: "var(--size-28)",
+                    left: "calc(100% + var(--size-8))",
+                    width: "var(--size-28)",
+                },
+                ".cm-table-add-column::before": {
+                    inset: "0 0 0 calc(-1 * var(--size-16))",
+                },
+                ".cm-table-add-row": {
+                    bottom: "0",
+                    left: "0",
+                    right: "0",
+                    height: "var(--size-24)",
+                },
+                ".cm-table-add-row::before": { inset: "0 0 calc(-1 * var(--size-20))" },
+                // A narrow note has a narrow edge on both sides.
+                "@container folium (max-width: 559.98px)": {
+                    ".cm-table-row-handle": { right: "100%", width: "var(--size-18)" },
+                    ".cm-table-row-handle::before": {
+                        inset: "calc(-1 * var(--size-5)) calc(-1 * var(--size-18)) calc(-1 * var(--size-5)) calc(-1 * var(--size-8))",
+                    },
+                    ".cm-table-add-column": { left: "100%", width: "var(--size-18)" },
+                    ".cm-table-add-column::before": {
+                        inset: "0 0 0 calc(-1 * var(--size-26))",
+                    },
                 },
                 ".cm-strong": { fontWeight: "700" },
                 ".cm-em": { fontStyle: "italic" },

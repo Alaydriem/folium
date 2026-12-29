@@ -89,7 +89,7 @@ async fn a_lock_outside_the_own_folder_or_on_a_computer_stays() {
         let state = app.sync().await;
 
         assert!(
-            EngineApp::paused(&state).starts_with("Another program is using this repo."),
+            EngineApp::paused(&state).starts_with("Another program is using this notebook."),
             "{folder}: {state:?}"
         );
         assert!(locks.iter().all(|lock| lock.exists()), "{folder}");

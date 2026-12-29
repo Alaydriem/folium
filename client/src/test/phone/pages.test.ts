@@ -4,12 +4,9 @@ import { get } from "svelte/store";
 import { beforeEach, describe, expect, it } from "vitest";
 import PhoneBottom from "../../components/phone/PhoneBottom.svelte";
 import PhonePages from "../../components/phone/PhonePages.svelte";
-import PhoneFolder from "../../components/phone/PhoneFolder.svelte";
-import PhoneHome from "../../components/phone/PhoneHome.svelte";
 import PhoneInbox from "../../components/phone/PhoneInbox.svelte";
 import { PhoneInboxList } from "../../components/phone/PhoneInboxList";
 import { PhoneShell } from "../../components/phone/PhoneShell";
-import { Menu } from "../../js/app/overlay/Menu";
 import type { TreeEntry } from "../../js/bindings/TreeEntry";
 import { FakeApi } from "../fake_api";
 import { World } from "../shell/world";
@@ -38,55 +35,15 @@ describe("phone pages", () => {
             },
         });
     const place = () => get(phone.state).place;
-    const names = () => {
-        const entries = get(world.services.overlays.store.menu)?.entries ?? [];
-        return entries.filter((entry) => Menu.isItem(entry)).map((entry) => entry.label);
-    };
-
-    it("lists the folders of the repo and goes into the one that is tapped", async () => {
-        show(PhoneHome);
-
-        await fireEvent.click(screen.getByRole("button", { name: "Kitchen" }));
-
-        expect(place()).toEqual({ view: "folder", repoId, path: "Kitchen" });
-        expect(screen.queryByRole("button", { name: "Bread" })).toBeNull();
-    });
-
-    it("opens the menu of a folder with pin and icon entries", async () => {
-        show(PhoneHome);
-
-        await fireEvent.contextMenu(screen.getByRole("button", { name: "Kitchen" }));
-
-        expect(names()).toContain("Icon and color");
-        expect(names()).not.toContain("Open in a new tab");
-    });
-
-    it("opens the menu of a note with a pin entry", async () => {
-        show(PhoneFolder, { repoId, path: "Kitchen" });
-
-        await fireEvent.contextMenu(screen.getByRole("button", { name: "Bread" }));
-
-        expect(names()).toContain("Pin");
-    });
-
-    it("shows the notes of one folder and opens the one that is tapped", async () => {
-        show(PhoneFolder, { repoId, path: "Kitchen" });
-
-        expect(screen.queryByRole("button", { name: "Tomatoes" })).toBeNull();
-        await fireEvent.click(screen.getByRole("button", { name: "Bread" }));
-
-        await waitFor(() => expect(world.services.tabs.activeTab()).toBeDefined());
-        expect(screen.getByRole("heading", { name: "Kitchen" })).toBeInTheDocument();
-    });
 
     it("shows the place under a new idea, and the dock of the files", async () => {
         show(PhonePages);
-        expect(screen.getByRole("button", { name: "Kitchen" })).toBeInTheDocument();
+        expect(screen.getByRole("heading", { name: "Notebooks" })).toBeInTheDocument();
 
         phone.idea();
 
         expect(await screen.findByRole("textbox", { name: "Idea" })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Kitchen" })).toBeInTheDocument();
+        expect(screen.getByRole("heading", { name: "Notebooks" })).toBeInTheDocument();
     });
 
     it("goes to the inbox from the dock", async () => {

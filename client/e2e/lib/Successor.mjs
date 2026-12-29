@@ -1,25 +1,39 @@
-import { spawnSync } from "node:child_process";
-import path from "node:path";
+import { Held } from "./Held.mjs";
 import { Paths } from "./Paths.mjs";
 
-// The process that a process of this run started to take its place. It is found by its parent, so
-// no other process is ever taken. It stands where a child process stands.
+// The process that a process of this run started to take its place. It is found by its parent, and
+// known from then on by its id, its program and its start time together. It stands where a child
+// process stands.
 export class Successor {
-    constructor(pid) {
+    constructor(pid, program, created) {
         this.pid = pid;
+        this.program = program;
+        this.created = created;
+        this.gone = false;
+    }
+
+    claims() {
+        // Its own start time, to the millisecond that two readings of it can differ by.
+        return [{ pid: this.pid, from: this.created - 5, to: this.created + 5, until: null }];
     }
 
     get exitCode() {
+        if (!this.gone) this.gone = !this.runs();
+        return this.gone ? 0 : null;
+    }
+
+    runs() {
         try {
             process.kill(this.pid, 0);
-            return null;
         } catch {
-            return 0;
+            return false;
         }
+        // Something has the id. It counts only when it is still the same process.
+        return Held.find([this.program], this.claims()).length > 0;
     }
 
     kill() {
-        if (this.exitCode === null) process.kill(this.pid);
+        if (!this.gone) Held.end([this.program], this.claims());
     }
 
     once(_, done) {
@@ -27,17 +41,15 @@ export class Successor {
         look();
     }
 
-    // Waits for `before` to end, then gives the process that it started.
-    static async of(before) {
-        const query =
-            `Get-CimInstance Win32_Process -Filter "ParentProcessId = ${before.pid} AND ` +
-            `Name = '${path.basename(Paths.exe)}'" | ForEach-Object { $_.ProcessId }`;
+    // Waits for `before` to end, then gives the process that it started. `from` is a time before
+    // `before` was created.
+    static async of(before, from) {
         for (let tries = 0; tries < 60; tries++) {
-            const found = spawnSync("pwsh", ["-NoProfile", "-Command", query], {
-                encoding: "utf8",
-            });
-            const pid = Number(found.stdout.trim().split(/\s+/)[0]);
-            if (pid && before.exitCode !== null) return new Successor(pid);
+            const claim = { pid: before.pid, from, to: null, until: Date.now() };
+            const next = Held.find([Paths.exe], [claim]).find((one) => one.parent === before.pid);
+            if (next && before.exitCode !== null) {
+                return new Successor(next.pid, next.program, next.created);
+            }
             await new Promise((done) => setTimeout(done, 250));
         }
         throw new Error("the app did not start again");

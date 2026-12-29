@@ -35,7 +35,7 @@ impl RootPlace {
         let root = self.data_dir.join(path.components().collect::<PathBuf>());
         // On Windows a drive inside the path is a normal part, but a join with it starts again there.
         if stored.is_empty() || !inside || !root.starts_with(&self.data_dir) {
-            anyhow::bail!("the folder of a repo leaves the app data");
+            anyhow::bail!("the folder of a notebook leaves the app data");
         }
         Ok(root)
     }

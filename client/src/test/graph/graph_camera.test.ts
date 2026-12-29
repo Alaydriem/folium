@@ -16,6 +16,18 @@ describe("graph camera", () => {
 
         expect(camera.scale).toBe(0.5);
     });
+
+    it("puts a point of the graph at a place on the screen, at the scale that it has", () => {
+        const camera = new GraphCamera();
+        camera.width = 400;
+        camera.height = 300;
+        camera.scale = 0.5;
+
+        camera.hold({ x: 120, y: -40 }, { x: 50, y: 260 });
+
+        expect(camera.toScreen({ x: 120, y: -40 })).toEqual({ x: 50, y: 260 });
+        expect(camera.scale).toBe(0.5);
+    });
 });
 
 describe("graph camera with a frame", () => {

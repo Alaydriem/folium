@@ -60,6 +60,7 @@
         .search-sheet {
             width: 100%;
             height: 100%;
+            padding-inline: var(--inset-phone);
             border-radius: 0;
             box-shadow: none;
         }

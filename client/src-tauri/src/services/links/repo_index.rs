@@ -3,23 +3,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::UNIX_EPOCH;
 
-use common::structs::{GraphData, Link, LinkChoice, NoteLinks, RepoPath, ResolvedLink};
+use common::structs::{GraphData, Link, NoteLinks, RepoPath, ResolvedLink};
 use rayon::prelude::*;
 use walkdir::{DirEntry, WalkDir};
 
-use super::{ChoiceFinder, FileSet, IndexedNote, LinkResolver, NoteParser, StoredLink, Unread};
+use super::{
+    FileSet, IndexedNote, LinkResolver, NoteParser, StoredLink, TextFeed, TextStep, Unread,
+};
 use crate::services::files::{FileRetry, PathGuard, SourceText};
 use crate::services::graph::GraphBuilder;
 use crate::services::index_store::{IndexStore, NoteStamp};
-use crate::services::search::TextFold;
+use crate::services::search::backend::SearchBackendType;
 
-// The links and the search text of one repo. The names of the files are in memory, the rest is in
-// a database, and no text of a note stays in memory. It can always be built again from the disk.
+// The links of the notes of one repo, and the search text of its notes and HTML artifacts. The
+// names of the files are in memory, the rest is in two databases, one for the links and one
+// behind the search backend. No text of a file stays in memory. Both can always be built again
+// from the disk.
 pub struct RepoIndex {
     root: PathBuf,
-    files: FileSet,
+    // Shared with a search, which keeps the files as they were while it reads.
+    files: Arc<FileSet>,
     store: IndexStore,
+    feed: TextFeed,
     // The notes that are left out, with the reason.
     skipped: BTreeMap<String, Unread>,
     reads: Arc<AtomicU64>,
@@ -30,41 +37,60 @@ impl RepoIndex {
     const LARGE: u64 = 1024 * 1024;
     // How many notes go into the database at one time.
     const STEP: usize = 256;
-    // How much text goes into the search index at one time, because a question waits for it.
-    const TEXT_STEP: u64 = 256 * 1024;
     // The one dot folder whose files a link can go to.
     const ATTACHMENTS: &'static str = ".attachments";
 
     // An index that is gone when it is dropped.
     pub fn build(root: &Path) -> Result<Self, anyhow::Error> {
-        Self::load(root, IndexStore::temporary(root)?)
+        Self::load(
+            root,
+            IndexStore::temporary(root)?,
+            SearchBackendType::temporary(),
+            None,
+        )
     }
 
     // Takes over what the database `file` knows, and reads only the notes that changed since then.
     pub fn open(root: &Path, file: &Path) -> Result<Self, anyhow::Error> {
         if !root.is_dir() {
-            anyhow::bail!("the repo folder is not there");
+            anyhow::bail!("the notebook folder is not there");
         }
-        Self::load(root, IndexStore::open(file, root)?).or_else(|e| {
+        let search_file = SearchBackendType::file_beside(file);
+        let load = || {
+            let store = IndexStore::open(file, root)?;
+            let search = SearchBackendType::open(&search_file, root);
+            Self::load(root, store, search, Some(search_file.clone()))
+        };
+        load().or_else(|e| {
             if !root.is_dir() {
                 return Err(e);
             }
             // The damage showed only when it was read.
             IndexStore::delete(file)?;
-            Self::load(root, IndexStore::open(file, root)?)
+            load()
         })
     }
 
-    fn load(root: &Path, store: IndexStore) -> Result<Self, anyhow::Error> {
+    fn load(
+        root: &Path,
+        store: IndexStore,
+        search: SearchBackendType,
+        search_file: Option<PathBuf>,
+    ) -> Result<Self, anyhow::Error> {
         let mut index = Self {
             root: root.to_path_buf(),
-            files: FileSet::new(),
+            files: Arc::new(FileSet::new()),
             skipped: store.unread(),
             store,
+            feed: TextFeed::new(root.to_path_buf(), search, search_file),
             reads: Arc::new(AtomicU64::new(0)),
         };
         let changed = index.compare()?;
         index.add(changed)?;
+        index
+            .feed
+            .take_over(|path| index.files.contains(path), || index.stamped());
+        index.check()?;
         Ok(index)
     }
 
@@ -72,6 +98,9 @@ impl RepoIndex {
     // among them, as `apply_small` does.
     pub fn refresh(&mut self) -> Result<Vec<String>, anyhow::Error> {
         let changed = self.compare()?;
+        let pages = self.files.paths().filter(|path| FileSet::is_page(path));
+        self.feed
+            .look_at(self.page_stamps(pages), || self.stamped());
         self.add_small(changed)
     }
 
@@ -88,7 +117,7 @@ impl RepoIndex {
     pub fn linkable(root: &Path) -> Result<FileSet, anyhow::Error> {
         let guard = PathGuard::new(root.to_path_buf())?;
         let mut files = FileSet::new();
-        for path in Self::walk(root, &guard, root) {
+        for (path, _) in Self::walk(root, &guard, root) {
             files.insert(path);
         }
         Ok(files)
@@ -115,14 +144,14 @@ impl RepoIndex {
             if covered || RepoPath::new(path).is_err() || Self::is_hidden(path) {
                 continue;
             }
-            gone.extend(self.files.remove(path));
+            gone.extend(Arc::make_mut(&mut self.files).remove(path));
             let full = self.root.join(path);
             let Ok(metadata) = full.symlink_metadata() else {
                 continue;
             };
             if metadata.is_symlink() {
                 if guard.inside(&full).is_ok_and(|real| real.is_file()) {
-                    found.push(path.clone());
+                    found.push((path.clone(), Self::changed_ms(fs::metadata(&full))));
                 }
                 continue;
             }
@@ -133,16 +162,24 @@ impl RepoIndex {
                 found.extend(Self::walk(&self.root, &guard, &full));
                 done = Some(path);
             } else {
-                found.push(path.clone());
+                found.push((path.clone(), Self::changed_ms(Ok(metadata))));
             }
         }
-        for path in &found {
-            self.files.insert(path.clone());
+        let files = Arc::make_mut(&mut self.files);
+        for (path, modified_ms) in &found {
+            files.insert_at(path.clone(), *modified_ms);
         }
+        let mut found: Vec<String> = found.into_iter().map(|(path, _)| path).collect();
         gone.retain(|path| !self.files.contains(path));
         self.forget(&gone);
-        found.retain(|path| FileSet::is_note(path));
-        self.add_small(found)
+        found.retain(|path| FileSet::is_note(path) || FileSet::is_page(path));
+        self.feed.forget(&found, || self.stamped());
+        let (pages, notes): (Vec<String>, Vec<String>) =
+            found.into_iter().partition(|path| FileSet::is_page(path));
+        for (path, stamp) in self.page_stamps(pages.iter().map(String::as_str)) {
+            self.feed.expect(path, stamp);
+        }
+        self.add_small(notes)
     }
 
     pub fn read_note(root: &Path, path: &str) -> Result<IndexedNote, Unread> {
@@ -180,28 +217,39 @@ impl RepoIndex {
         }
     }
 
-    // Puts a part of the text that waits into the search index. False when nothing waits. It
-    // changes no answer: a search reads a note that the search index does not have.
+    // Gives a part of the text that waits to the search backend. False when nothing waits. It
+    // changes no answer: a search reads a file that the backend does not have.
     pub fn index_text(&self) -> bool {
-        let waiting = self.store.waiting(Self::TEXT_STEP);
-        let texts: Vec<(i64, Option<String>)> = waiting
-            .par_iter()
-            .map(|(id, path)| {
-                let bytes = fs::read(self.root.join(path)).ok();
-                let source = bytes.and_then(|bytes| SourceText::decode(&bytes));
-                (*id, source.map(|source| TextFold::fold(&source.text())))
-            })
-            .collect();
-        self.reads.fetch_add(texts.len() as u64, Ordering::Relaxed);
-        if !texts.is_empty() {
-            self.store.put_texts(&texts);
-        }
-        !texts.is_empty() && !self.failed()
+        let Some(mut step) = self.next_text() else {
+            return false;
+        };
+        self.count_reads(step.read());
+        self.take_text(step);
+        true
     }
 
-    // How many notes the search index does not have yet.
+    // As `index_text`, in two parts, so that the files can be read while the index is free.
+    pub(super) fn next_text(&self) -> Option<TextStep> {
+        self.feed.next_step()
+    }
+
+    pub(super) fn count_reads(&self, count: u64) {
+        self.reads.fetch_add(count, Ordering::Relaxed);
+    }
+
+    pub(super) fn take_text(&self, step: TextStep) {
+        self.feed.take_in(step, || self.stamped());
+    }
+
+    // The text of a page as the search backend has it. None when the file is to be read, which
+    // whoever holds the index can do once it is free.
+    pub fn kept_page(&self, path: &str) -> Option<String> {
+        self.feed.page(path, || self.stamped())
+    }
+
+    // How many files the search backend does not have yet.
     pub fn text_waiting(&self) -> u64 {
-        self.store.count_waiting()
+        self.feed.waiting()
     }
 
     // How often a note was read since this index is in memory.
@@ -227,6 +275,16 @@ impl RepoIndex {
         &self.files
     }
 
+    // The files as they are now, to keep while the index takes in changes.
+    pub fn shared_files(&self) -> Arc<FileSet> {
+        self.files.clone()
+    }
+
+    // When the file changed, as it was when its folder was read. 0 when not known.
+    pub fn modified_ms(&self, path: &str) -> i64 {
+        self.files.modified_ms(path)
+    }
+
     // The notes that could be read, by path.
     pub fn notes(&self) -> Vec<String> {
         self.store.notes()
@@ -243,9 +301,22 @@ impl RepoIndex {
             .map(|(first, last)| self.store.links_between(&first, &last))
     }
 
-    // The notes that can hold a folded text.
+    // The notes and HTML artifacts that can hold a folded text: those the backend names, and those
+    // it does not have.
     pub fn candidates(&self, query: &str) -> Vec<String> {
-        self.store.candidates(query)
+        let found = self.feed.candidates(query, || self.stamped());
+        match found {
+            Some(found) => found
+                .into_iter()
+                .filter(|path| self.files.contains(path) && !self.skipped.contains_key(path))
+                .collect(),
+            None => {
+                let pages = self.files.paths().filter(|path| FileSet::is_page(path));
+                let mut all = self.notes();
+                all.extend(pages.map(str::to_string));
+                all
+            }
+        }
     }
 
     pub fn skipped(&self) -> &BTreeMap<String, Unread> {
@@ -290,10 +361,6 @@ impl RepoIndex {
         }
     }
 
-    pub fn choices(&self, query: &str, from: &str) -> Vec<LinkChoice> {
-        ChoiceFinder::new(&self.files).find(query, from)
-    }
-
     // `raw` is a whole link, or the bare text of a target.
     pub fn resolve(&self, raw: &str, from: &str) -> ResolvedLink {
         let resolver = LinkResolver::new(&self.files);
@@ -329,8 +396,9 @@ impl RepoIndex {
         let found = Self::walk(&self.root, &guard, &self.root);
         let known: HashMap<String, NoteStamp> = self.store.stamps();
         self.check()?;
-        let changed = found
+        let changed: Vec<String> = found
             .par_iter()
+            .map(|(path, _)| path)
             .filter(|path| FileSet::is_note(path))
             .filter(|path| {
                 !known.get(*path).is_some_and(|before| {
@@ -339,20 +407,50 @@ impl RepoIndex {
             })
             .cloned()
             .collect();
-        self.files = FileSet::new();
-        for path in found {
-            self.files.insert(path);
+        // The stamp of a changed file can look like the one the backend has. A page that changed
+        // just now can change again and keep its stamp.
+        let mut outdated = changed.clone();
+        let pages = found.iter().map(|(path, _)| path.as_str());
+        let pages = self.page_stamps(pages.filter(|path| FileSet::is_page(path)));
+        outdated.extend(
+            pages
+                .into_iter()
+                .filter(|(_, stamp)| !stamp.settled)
+                .map(|(path, _)| path),
+        );
+        self.feed.forget(&outdated, || self.stamped());
+        let mut files = FileSet::new();
+        for (path, modified_ms) in found {
+            files.insert_at(path, modified_ms);
         }
+        let had = std::mem::replace(&mut self.files, Arc::new(files));
         let gone: Vec<String> = known
             .into_keys()
+            .chain(
+                had.paths()
+                    .filter(|path| FileSet::is_page(path))
+                    .map(str::to_string),
+            )
             .filter(|path| !self.files.contains(path))
             .collect();
         self.forget(&gone);
         Ok(changed)
     }
 
-    // The files at and below `start`. A link to a folder is not followed.
-    fn walk(root: &Path, guard: &PathGuard, start: &Path) -> Vec<String> {
+    // Milliseconds since 1970, or 0 when the file does not say.
+    fn changed_ms(metadata: std::io::Result<fs::Metadata>) -> i64 {
+        metadata
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |since| {
+                i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+            })
+    }
+
+    // The files at and below `start`, each with the time it changed. A link to a folder is not
+    // followed.
+    fn walk(root: &Path, guard: &PathGuard, start: &Path) -> Vec<(String, i64)> {
         WalkDir::new(start)
             .into_iter()
             .filter_entry(Self::is_listed)
@@ -366,7 +464,13 @@ impl RepoIndex {
                 let relative = entry.path().strip_prefix(root).ok()?;
                 let path = relative.to_str()?.replace('\\', "/");
                 RepoPath::new(&path).ok()?;
-                Some(path)
+                // A link gives the file that it goes to.
+                let modified = if entry.path_is_symlink() {
+                    fs::metadata(entry.path())
+                } else {
+                    entry.metadata().map_err(Into::into)
+                };
+                Some((path, Self::changed_ms(modified)))
             })
             .collect()
     }
@@ -375,10 +479,38 @@ impl RepoIndex {
         if gone.is_empty() {
             return;
         }
+        // The search first: after a stop in between, the links still know the files.
+        self.feed.forget(gone, || self.stamped());
         self.store.remove(gone);
         for path in gone {
             self.skipped.remove(path);
+            self.feed.leave_out(path);
         }
+    }
+
+    // The notes that could be read, with the stamps of their links, and every page.
+    fn stamped(&self) -> Vec<(String, NoteStamp)> {
+        let pages = self.files.paths().filter(|path| FileSet::is_page(path));
+        let mut all = self.page_stamps(pages);
+        all.extend(
+            self.store
+                .stamps()
+                .into_iter()
+                .filter(|(path, _)| !self.skipped.contains_key(path)),
+        );
+        all
+    }
+
+    // What these pages look like now. One that cannot be looked at gets a stamp that is never
+    // trusted.
+    fn page_stamps<'a>(&self, pages: impl Iterator<Item = &'a str>) -> Vec<(String, NoteStamp)> {
+        pages
+            .map(|path| {
+                let stamp = NoteStamp::of(&self.root.join(path));
+                let stamp = stamp.unwrap_or_else(|_| NoteStamp::new(0, 0, false));
+                (path.to_string(), stamp)
+            })
+            .collect()
     }
 
     // Takes in the small ones of the notes `found` and gives back the large ones.
@@ -388,6 +520,9 @@ impl RepoIndex {
         self.add(small)?;
         if !later.is_empty() {
             self.store.outdate(&later);
+            for path in &later {
+                self.feed.read_always(path.clone());
+            }
         }
         self.check()?;
         Ok(later)
@@ -410,15 +545,21 @@ impl RepoIndex {
         self.store.put(&notes);
         for (path, note) in notes {
             match note {
-                Ok(_) => self.skipped.remove(&path),
-                Err(unread) => self.skipped.insert(path, unread),
-            };
+                Ok(note) => {
+                    self.skipped.remove(&path);
+                    self.feed.expect(path, note.stamp);
+                }
+                Err(unread) => {
+                    self.feed.leave_out(&path);
+                    self.skipped.insert(path, unread);
+                }
+            }
         }
     }
 
     fn check(&self) -> Result<(), anyhow::Error> {
         if self.failed() {
-            anyhow::bail!("the index of the repo cannot be used any more");
+            anyhow::bail!("the index of the notebook cannot be used any more");
         }
         Ok(())
     }

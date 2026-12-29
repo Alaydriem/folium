@@ -1,30 +1,41 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
-use common::structs::RepoPath;
+use common::errors::RendererLost;
+use common::structs::{EntryKind, RepoPath};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri_plugin_curia::curia;
+use tokio::sync::watch;
 
+use super::asking::Asking;
 use super::{ArtifactGuard, PreviewRenderer};
-use crate::services::files::AtomicFile;
+use crate::services::files::{AtomicFile, TreeBuilder};
 
-// The library pictures. One picture is kept for each page, until the page file changes.
+// The library pictures. One picture is kept for each page and each large picture file, until
+// the file's time or length changes.
 pub struct PreviewService<R: PreviewRenderer> {
     folder: PathBuf,
     renderer: R,
     taken: bool,
     // One picture is taken at a time.
     taking: tokio::sync::Mutex<()>,
-    // The hash of a file, while its time and size stay the same.
-    hashes: Mutex<HashMap<PathBuf, (SystemTime, u64, String)>>,
     // Pictures that could not be taken. They are not tried again until the app restarts.
     failed: Mutex<HashSet<String>>,
+    // The pictures that were kept since the app started.
+    made: Mutex<HashSet<String>>,
+    // How often the renderer of a picture was lost since it last worked.
+    lost: Mutex<HashMap<String, u32>>,
+    // How many pictures a list waits for.
+    asks: watch::Sender<usize>,
+    // How often the folder of the pictures was read, for the tests of what a list costs.
+    reads: AtomicUsize,
 }
 
 impl<R: PreviewRenderer + 'static> PreviewService<R> {
@@ -32,8 +43,17 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
     // this word.
     const ADDRESS: &str = "/preview/";
 
+    // A picture file up to this size is shown as it is.
+    const LARGE: u64 = 200 * 1024;
+
+    // The way pictures are made. A new number makes every kept picture be taken again.
+    const MADE: u32 = 2;
+
     // A renderer has its own limits. This one is for a renderer that never answers.
     const LIMIT: Duration = Duration::from_secs(30);
+
+    // A page that loses its renderer this often can be the cause, so it is given up.
+    const LOSSES: u32 = 3;
 
     // The start of a picture name that tells the repo, and the part that tells the page.
     const REPO_KEY: usize = 16;
@@ -45,21 +65,74 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             renderer,
             taken,
             taking: tokio::sync::Mutex::new(()),
-            hashes: Mutex::new(HashMap::new()),
             failed: Mutex::new(HashSet::new()),
+            made: Mutex::new(HashSet::new()),
+            lost: Mutex::new(HashMap::new()),
+            asks: watch::Sender::new(0),
+            reads: AtomicUsize::new(0),
         }
     }
 
     // The address of the picture of the file as it is now, when one is kept. It reads the disk:
     // call it on a blocking thread.
     pub fn cached(&self, repo_id: &str, path: &RepoPath, file: &Path) -> Option<String> {
-        let page = Self::page_key(repo_id, path);
-        // A page with no picture of any age is not read.
-        if self.pictures(&page).is_empty() {
-            return None;
-        }
-        let name = format!("{page}-{}.jpg", self.hash(file)?);
+        let name = Self::current(&Self::page_key(repo_id, path), file)?;
         self.folder.join(&name).is_file().then(|| Self::url(&name))
+    }
+
+    // What a list asks for. It goes before the pictures that are made ahead.
+    pub async fn ask(
+        self: &Arc<Self>,
+        repo_id: &str,
+        path: &RepoPath,
+        file: &Path,
+        url: &str,
+    ) -> Option<String> {
+        // Counted until it is answered or given up by the one who asked.
+        let _asking = Asking::new(&self.asks);
+        self.preview(repo_id, path, file, url).await
+    }
+
+    // Returns when no list has asked for a picture for the time of `gap`.
+    pub async fn quiet(&self, gap: Duration) {
+        let mut asks = self.asks.subscribe();
+        // The sender is a field, so the wait cannot lose it.
+        while asks.wait_for(|count| *count == 0).await.is_ok() {
+            if tokio::time::timeout(gap, asks.changed()).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    // Whether this platform takes pictures.
+    pub fn takes(&self) -> bool {
+        self.taken
+    }
+
+    // Whether a picture can be taken now: the app is on the screen.
+    pub fn ready(&self) -> bool {
+        self.renderer.ready()
+    }
+
+    // Whether the file as it is now has no picture and one is worth taking before a list asks.
+    // It reads the disk: call it on a blocking thread.
+    pub fn missing(&self, repo_id: &str, path: &RepoPath, file: &Path) -> bool {
+        if !self.taken {
+            return false;
+        }
+        Self::current(&Self::page_key(repo_id, path), file).is_some_and(|name| {
+            !self.folder.join(&name).is_file()
+                && !self.failed.lock().contains(&name)
+                && !self.made.lock().contains(&name)
+        })
+    }
+
+    // Whether a picture that was made is gone, as when the system needs the space. Only a list
+    // that asks makes it again. It reads the disk: call it on a blocking thread.
+    pub fn removed(&self, repo_id: &str, path: &RepoPath, file: &Path) -> bool {
+        Self::current(&Self::page_key(repo_id, path), file).is_some_and(|name| {
+            self.made.lock().contains(&name) && !self.folder.join(&name).is_file()
+        })
     }
 
     // The same, and takes the picture first when there is none. `url` is the address of the
@@ -74,24 +147,30 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         if !self.taken {
             return None;
         }
+        // A kept picture waits for no other one.
+        let (_, name) = self.look(repo_id, path, file).await?;
+        if self.folder.join(&name).is_file() {
+            return Some(Self::url(&name));
+        }
         let _taking = self.taking.lock().await;
-        // The disk work is off the async threads; the render is not.
-        let service = self.clone();
-        let (repo_id, path, file) = (repo_id.to_string(), path.clone(), file.to_path_buf());
-        let (kept, page, name) = tokio::task::spawn_blocking(move || {
-            let page = Self::page_key(&repo_id, &path);
-            let name = format!("{page}-{}.jpg", service.hash(&file)?);
-            let kept = service.cached(&repo_id, &path, &file);
-            Some((kept, page, name))
-        })
-        .await
-        .ok()
-        .flatten()?;
-        if kept.is_some() {
-            return kept;
+        // The one before may have made it, and the file may have changed.
+        let (page, name) = self.look(repo_id, path, file).await?;
+        if self.folder.join(&name).is_file() {
+            return Some(Self::url(&name));
         }
         if self.failed.lock().contains(&name) || !self.renderer.ready() {
             return None;
+        }
+        // The page of one picture loads whatever the file holds, so the file is checked here.
+        if TreeBuilder::kind(path.as_str()) == EntryKind::Image {
+            let file = file.to_path_buf();
+            let picture = tokio::task::spawn_blocking(move || Self::starts_as_picture(&file))
+                .await
+                .unwrap_or(false);
+            if !picture {
+                self.failed.lock().insert(name);
+                return None;
+            }
         }
         let taken = tokio::time::timeout(Self::LIMIT, self.renderer.render(url))
             .await
@@ -99,23 +178,120 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         let kept = match taken {
             Ok(picture) => {
                 let (service, name) = (self.clone(), name.clone());
-                tokio::task::spawn_blocking(move || service.keep(&page, &name, &picture))
-                    .await
-                    .unwrap_or_else(|e| Err(e.into()))
+                let file = file.to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    // A picture of a file that changed in the meantime is not kept.
+                    if Self::current(&page, &file).as_ref() != Some(&name) {
+                        return Ok(false);
+                    }
+                    service.keep(&page, &name, &picture).map(|()| true)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.into()))
             }
             Err(e) => Err(e),
         };
         match kept {
-            Ok(()) => Some(Self::url(&name)),
+            Ok(kept) => {
+                self.lost.lock().remove(&name);
+                kept.then(|| Self::url(&name))
+            }
             Err(e) => {
                 curia::warn!("a preview was not made", { "error": e.to_string() });
-                // In the background a picture can fail that works later.
-                if self.renderer.ready() {
+                // In the background a picture can fail that works later. So can one whose
+                // renderer was ended, but not for ever.
+                if self.renderer.ready() && (!e.is::<RendererLost>() || self.lost_too_often(&name))
+                {
                     self.failed.lock().insert(name);
                 }
                 None
             }
         }
+    }
+
+    // The key of the page and the name of its picture as the file is now.
+    async fn look(&self, repo_id: &str, path: &RepoPath, file: &Path) -> Option<(String, String)> {
+        let page = Self::page_key(repo_id, path);
+        let file = file.to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            let name = Self::current(&page, &file)?;
+            Some((page, name))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    // Counts one more loss of the renderer for this picture.
+    fn lost_too_often(&self, name: &str) -> bool {
+        let mut lost = self.lost.lock();
+        let count = lost.entry(name.to_string()).or_default();
+        *count += 1;
+        *count >= Self::LOSSES
+    }
+
+    // What a list shows for a picture file, and whether its card waits for a small copy. `own`
+    // is the address of the file itself, which only a file with no copy to make is shown by. No
+    // file is opened. It reads the disk: call it on a blocking thread.
+    pub fn shown(
+        &self,
+        repo_id: &str,
+        path: &RepoPath,
+        file: &Path,
+        own: Option<String>,
+    ) -> (Option<String>, bool) {
+        if !self.copies(file) {
+            return (own, false);
+        }
+        let Some(name) = Self::current(&Self::page_key(repo_id, path), file) else {
+            return (None, false);
+        };
+        if self.folder.join(&name).is_file() {
+            return (Some(Self::url(&name)), false);
+        }
+        let failed = self.failed.lock().contains(&name);
+        (None, !failed)
+    }
+
+    // Whether a picture of the file as it is now was tried and will not be tried again. It reads
+    // the disk: call it on a blocking thread.
+    pub fn gave_up(&self, repo_id: &str, path: &RepoPath, file: &Path) -> bool {
+        Self::current(&Self::page_key(repo_id, path), file)
+            .is_some_and(|name| self.failed.lock().contains(&name))
+    }
+
+    // Whether a picture is kept for this file: a page, or a picture file that gets a copy. It
+    // reads the disk: call it on a blocking thread.
+    pub fn pictured(&self, kind: EntryKind, file: &Path) -> bool {
+        match kind {
+            EntryKind::Artifact => true,
+            EntryKind::Image => self.copies(file),
+            _ => false,
+        }
+    }
+
+    fn copies(&self, file: &Path) -> bool {
+        self.taken && fs::metadata(file).is_ok_and(|metadata| metadata.len() > Self::LARGE)
+    }
+
+    // A file that is no picture would give an empty copy that looks like a good one.
+    fn starts_as_picture(file: &Path) -> bool {
+        let mut head = Vec::new();
+        let read = File::open(file).and_then(|open| open.take(1024).read_to_end(&mut head));
+        if read.is_err() {
+            return false;
+        }
+        let svg = file
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+        if svg {
+            let text = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&head);
+            return text.trim_ascii_start().starts_with(b"<");
+        }
+        let starts: [&[u8]; 5] = [b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"BM", b"\0\0\x01\0"];
+        starts.iter().any(|start| head.starts_with(start))
+            || (head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP"))
+            || head.get(4..8) == Some(b"ftyp")
     }
 
     // Removes the pictures of pages of the repo that are not in `pages`.
@@ -124,7 +300,7 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             .iter()
             .map(|path| Self::page_key(repo_id, path))
             .collect();
-        let Ok(entries) = fs::read_dir(&self.folder) else {
+        let Ok(entries) = self.entries() else {
             return;
         };
         let start = format!("{}-", Self::repo_key(repo_id));
@@ -135,6 +311,8 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
                 && !kept.contains(&name[..Self::PAGE_KEY])
             {
                 let _ = fs::remove_file(entry.path());
+                // A page that comes back gets its picture ahead again.
+                self.made.lock().remove(&name);
             }
         }
     }
@@ -145,11 +323,18 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         let picture = Self::is_name(name)
             .then(|| fs::read(self.folder.join(name)).ok())
             .flatten();
-        let (status, policy, body) = match picture {
-            Some(picture) => (StatusCode::OK, ArtifactGuard::FILE_POLICY, picture),
+        // The name holds the hash of the file, so what one address gives never changes.
+        let (status, policy, cache, body) = match picture {
+            Some(picture) => (
+                StatusCode::OK,
+                ArtifactGuard::FILE_POLICY,
+                "max-age=31536000, immutable",
+                picture,
+            ),
             None => (
                 StatusCode::NOT_FOUND,
                 ArtifactGuard::REFUSED_POLICY,
+                "no-store",
                 Vec::new(),
             ),
         };
@@ -160,7 +345,7 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             (header::CONTENT_TYPE, "image/jpeg"),
             (header::CONTENT_SECURITY_POLICY, policy),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "no-store"),
+            (header::CACHE_CONTROL, cache),
         ] {
             headers.insert(name, header::HeaderValue::from_static(value));
         }
@@ -172,6 +357,7 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         fs::create_dir_all(&self.folder)?;
         let older = self.pictures(page);
         AtomicFile::write(&self.folder.join(name), picture)?;
+        self.made.lock().insert(name.to_string());
         for file in older {
             if file != self.folder.join(name) {
                 let _ = fs::remove_file(file);
@@ -180,8 +366,19 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub fn folder_reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
+
+    // The one place that reads the folder of the pictures.
+    fn entries(&self) -> io::Result<fs::ReadDir> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        fs::read_dir(&self.folder)
+    }
+
     fn pictures(&self, page: &str) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(&self.folder) else {
+        let Ok(entries) = self.entries() else {
             return Vec::new();
         };
         let start = format!("{page}-");
@@ -192,21 +389,17 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             .collect()
     }
 
-    fn hash(&self, file: &Path) -> Option<String> {
+    // The name of the picture of a page as its file is now, from the time and the length of the
+    // file. The file is not read.
+    fn current(page: &str, file: &Path) -> Option<String> {
         let metadata = fs::metadata(file).ok()?;
-        let stamp = (metadata.modified().ok()?, metadata.len());
-        if let Some((time, size, hash)) = self.hashes.lock().get(file)
-            && (*time, *size) == stamp
-        {
-            return Some(hash.clone());
-        }
+        let modified = metadata.modified().ok()?;
+        let since = modified.duration_since(UNIX_EPOCH).unwrap_or_default();
         let mut hash = Sha256::new();
-        io::copy(&mut File::open(file).ok()?, &mut hash).ok()?;
-        let hash = Self::hex(&hash.finalize());
-        self.hashes
-            .lock()
-            .insert(file.to_path_buf(), (stamp.0, stamp.1, hash.clone()));
-        Some(hash)
+        hash.update(since.as_nanos().to_le_bytes());
+        hash.update(metadata.len().to_le_bytes());
+        hash.update(Self::MADE.to_le_bytes());
+        Some(Self::name(page, &Self::hex(&hash.finalize())))
     }
 
     fn page_key(repo_id: &str, path: &RepoPath) -> String {
@@ -219,6 +412,11 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             Self::repo_key(repo_id),
             Self::hex(&hash.finalize())
         )
+    }
+
+    // The picture of a page whose file has this stamp.
+    fn name(page: &str, stamp: &str) -> String {
+        format!("{page}-{stamp}.jpg")
     }
 
     fn repo_key(repo_id: &str) -> String {

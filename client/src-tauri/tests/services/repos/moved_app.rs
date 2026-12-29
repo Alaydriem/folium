@@ -37,7 +37,12 @@ impl MovedApp {
     }
 
     pub async fn add_own(&self) -> Repo {
-        let request = AddRepo::New { root: None };
+        let request = AddRepo::New {
+            root: None,
+            name: None,
+            dye: None,
+            icon: None,
+        };
         self.service().add(request).await.unwrap()
     }
 

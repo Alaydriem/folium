@@ -25,6 +25,30 @@ describe("tabs", () => {
         tabs = make();
     });
 
+    it("exchanges the place of the named tab, and leaves the chosen one chosen", async () => {
+        await tabs.open(note("a.md"), { newTab: true });
+        await tabs.open(note("b.md"), { newTab: true });
+        const [first] = get(tabs.state).tabs;
+
+        await tabs.exchange(first.id, note("c.md"));
+
+        expect(paths()).toEqual(["c.md", "b.md"]);
+        expect(active()).toBe("b.md");
+    });
+
+    it("exchanges nothing in a tab that is gone by then", async () => {
+        await tabs.open(note("a.md"), { newTab: true });
+        await tabs.open(note("b.md"), { newTab: true });
+        const [first] = get(tabs.state).tabs;
+
+        const closing = tabs.close(first.id);
+        const exchanged = await tabs.exchange(first.id, note("c.md"));
+        await closing;
+
+        expect(exchanged).toBe(false);
+        expect(paths()).toEqual(["b.md"]);
+    });
+
     it("gives one tab when a target is opened twice", async () => {
         await tabs.open(note("a.md"), { newTab: true });
         await tabs.open(note("b.md"), { newTab: true });

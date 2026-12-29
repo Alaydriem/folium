@@ -21,7 +21,7 @@
     let { target, editing, raised = false }: Props = $props();
 
     const phone = PhoneContext.find()!;
-    const state = phone.state;
+    const shell = phone.state;
     const graphs = NoteGraphRequests.shared.open;
     const { current } = FormatBarState;
     const format = $derived($current?.view);
@@ -31,7 +31,7 @@
     );
     const view = $derived<SidePanelView | "none">(
         !target
-            ? $state.place.view === "inbox"
+            ? $shell.place.view === "inbox"
                 ? "inbox"
                 : "files"
             : target.kind === "library"
@@ -47,6 +47,8 @@
         else void phone.show(to === "graph" ? "graph" : "library");
     }
 
+    let inCell = $state(PhoneEdit.inCell(document.activeElement));
+
     // The bar keeps the focus in the text, so the editor is the one that has it.
     function edit(tool: (view: NonNullable<ReturnType<typeof PhoneEdit.view>>) => void): void {
         const editor = PhoneEdit.view(document.activeElement);
@@ -54,18 +56,25 @@
     }
 </script>
 
+<svelte:document
+    onfocusin={(event) => (inCell = PhoneEdit.inCell(event.target as Element))}
+    onfocusout={() => (inCell = false)}
+/>
+
 {#snippet tools()}
     <FormatTools view={$current!.editor} state={$format!.state} menu={$current!.menu} up />
 {/snippet}
 
 {#if target?.kind === "note"}
     {#if editing}
-        <div class={["edit", { raised }]}>
+        <div class={["edit", { raised }]} data-bar="edit">
             <EditBar
-                onlink={() => edit(PhoneEdit.link)}
+                textOnly={inCell}
+                onlink={() => phone.showPicker(target.repoId, target.path ?? "", "notes")}
                 onlist={() => edit(PhoneEdit.list)}
                 oncheck={() => edit(PhoneEdit.check)}
                 onbold={() => edit(PhoneEdit.bold)}
+                onartifact={() => phone.showPicker(target.repoId, target.path ?? "", "artifacts")}
                 onattach={() => edit(PhoneEdit.attach)}
                 onundo={() => edit(PhoneEdit.undo)}
                 children={$current && $format?.shown ? tools : undefined}
@@ -75,7 +84,7 @@
         <PhoneFoot repoId={target.repoId} path={target.path ?? ""} />
     {/if}
 {:else if !target || target.kind === "library" || target.kind === "graph"}
-    <div class="dock">
+    <div class="dock" data-bar="dock">
         <PhoneDock {view} onview={go} onidea={() => phone.idea()} />
     </div>
 {/if}
@@ -94,7 +103,7 @@
 
     .dock {
         flex: none;
-        padding: var(--size-8) var(--size-18) max(var(--size-24), var(--inset-bottom));
+        padding: var(--size-8) var(--inset-phone) max(var(--size-24), var(--inset-bottom));
         background: var(--color-surface);
     }
 </style>

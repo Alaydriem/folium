@@ -4,6 +4,7 @@
     import RoundButton from "../look/parts/RoundButton.svelte";
     import TabStrip from "../look/panels/TabStrip.svelte";
     import PageTab from "../look/rows/PageTab.svelte";
+    import { RepoDye } from "../repos/RepoDye";
     import { ShellContext } from "./ShellContext";
     import { TabLook } from "./TabLook";
     import { TabState } from "./TabState";
@@ -17,6 +18,8 @@
     const services = ShellContext.use();
     const { tabs, platform } = services;
     const tabState = tabs.state;
+    const { repos } = services.repos;
+    const FILES = ["note", "artifact", "image", "set"];
     const rowEnds = services.rowEnds;
     const own = $derived($tabState.activeId ? $rowEnds[$tabState.activeId] : undefined);
 
@@ -61,6 +64,11 @@
 >
     {#each $tabState.tabs as tab (tab.id)}
         {const target = $derived(TabState.target(tab))}
+        {const notebook = $derived(
+            $repos.length > 1 && target && FILES.includes(target.kind)
+                ? $repos.find((repo) => repo.id === target.repoId)
+                : undefined,
+        )}
         <div
             class="slot"
             role="presentation"
@@ -76,7 +84,10 @@
                 pinned={tab.pinned}
                 onunpin={() => tabs.pin(tab.id, false)}
                 tabindex={tab.id === $tabState.activeId ? 0 : -1}
-                title={TabLook.label(target)}
+                title={notebook
+                    ? `${TabLook.label(target)} \u00b7 ${notebook.name}`
+                    : TabLook.label(target)}
+                dot={notebook && RepoDye.of(notebook.settings)}
                 onselect={() => tabs.select(tab.id)}
                 onclose={() => tabs.close(tab.id)}
                 onauxclick={(event) => event.button === 1 && void tabs.close(tab.id)}

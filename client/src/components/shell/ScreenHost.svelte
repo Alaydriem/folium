@@ -1,5 +1,8 @@
 <script lang="ts">
     import { onDestroy, type Component } from "svelte";
+    import { readable } from "svelte/store";
+    import { PhoneContext } from "../phone/PhoneContext";
+    import PhoneTop from "../look/panels/PhoneTop.svelte";
     import Glyph from "../look/parts/Glyph.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
     import ArtifactScreen from "../screens/ArtifactScreen.svelte";
@@ -9,7 +12,10 @@
     import LibraryScreen from "../screens/LibraryScreen.svelte";
     import NoteScreen from "../screens/NoteScreen.svelte";
     import ReposScreen from "../screens/ReposScreen.svelte";
+    import SetScreen from "../screens/SetScreen.svelte";
+    import SetupScreen from "../screens/SetupScreen.svelte";
     import SyncScreen from "../screens/SyncScreen.svelte";
+    import VersionsScreen from "../screens/VersionsScreen.svelte";
     import { ScreenContext } from "./ScreenContext";
     import { ShellContext } from "./ShellContext";
     import StateView from "./StateView.svelte";
@@ -22,18 +28,23 @@
         target: TabTarget;
         active: boolean;
     }
-    // The window keys this by tab and target, so neither changes while it lives.
+    // The window keys this by tab, kind, repo and path, so none of these changes while it lives.
+    // The `set` of the target can change.
     let { tabId, target, active }: Props = $props();
 
-    const screens: Record<TabKind, Component<{ repoId: string; path: string; active: boolean }>> = {
+    type ScreenProps = { repoId: string; path: string; active: boolean; set?: string };
+    const screens: Record<TabKind, Component<ScreenProps>> = {
         note: NoteScreen,
         artifact: ArtifactScreen,
         image: ImageScreen,
         graph: GraphScreen,
         library: LibraryScreen,
+        set: SetScreen,
         sync: SyncScreen,
+        setup: SetupScreen,
         repos: ReposScreen,
         history: HistoryScreen,
+        versions: VersionsScreen,
     };
 
     const services = ShellContext.use();
@@ -51,7 +62,7 @@
     const { trees } = services.tree;
     const Screen = $derived(screens[target.kind]);
     const repo = $derived($repos.find((entry) => entry.id === target.repoId));
-    const file = $derived(["note", "artifact", "image"].includes(target.kind));
+    const file = $derived(["note", "artifact", "image", "versions"].includes(target.kind));
     const tree = $derived($trees[target.repoId]);
     // The tree leaves out what a folder with a dot holds, so it cannot say that such a file
     // is gone.
@@ -60,21 +71,35 @@
         file && listed && !!tree && !tree.failed && !tree.paths.has(target.path ?? "") && !$busy,
     );
     const waiting = $derived(file && !tree);
+    const phone = PhoneContext.find();
+    const small = phone?.small ?? readable(false);
+    // The library and the graph of several notebooks name a missing folder themselves, and
+    // show the others.
+    const ofAll = $derived(
+        (target.kind === "library" && !$small) || (target.kind === "graph" && !target.path),
+    );
+    const missing = $derived(!!repo?.missing && !(ofAll && $repos.length > 1));
+    // These have their Back arrow in their screen, which does not show when the file is gone.
+    const lost = $derived(
+        ["artifact", "image", "set", "versions"].includes(target.kind) && (gone || missing),
+    );
 
     // A screen that was shown stays, hidden, so that unsaved work is not lost with the file.
     let mounted = $state(false);
     $effect(() => {
-        if (!waiting && !gone && !repo?.missing) mounted = true;
+        if (!waiting && !gone && !missing) mounted = true;
     });
 </script>
 
-<div class="screen" hidden={!active}>
-    {#if repo?.missing}
-        <StateView title="The folder of this repo is gone" message={repo.root}>
-            <PillButton
-                label="Open Repos"
-                onclick={() => services.tabs.open({ kind: "repos", repoId: "" }, { newTab: true })}
-            />
+<div class={["screen", { lost }]} hidden={!active}>
+    {#if lost}
+        <div class="way-back" {@attach services.drag?.bar}>
+            <PhoneTop title={TabLook.name(target.path ?? "")} onback={() => void phone?.back()} />
+        </div>
+    {/if}
+    {#if missing && repo}
+        <StateView title="The folder of this notebook is gone" message={repo.root}>
+            <PillButton label="Notebook settings" onclick={() => services.openSettings(repo.id)} />
         </StateView>
     {:else if gone}
         <StateView
@@ -88,8 +113,8 @@
         </StateView>
     {/if}
     {#if mounted}
-        <div class="body" hidden={gone || !!repo?.missing}>
-            <Screen repoId={target.repoId} path={target.path ?? ""} {active} />
+        <div class="body" hidden={gone || missing}>
+            <Screen repoId={target.repoId} path={target.path ?? ""} set={target.set} {active} />
         </div>
     {/if}
 </div>
@@ -103,5 +128,27 @@
 
     [hidden] {
         display: none;
+    }
+
+    .way-back {
+        display: none;
+    }
+
+    @container folium (max-width: 559.98px) {
+        .lost:not([hidden]) {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .way-back {
+            display: flex;
+            flex: none;
+            padding: 0 var(--inset-phone);
+        }
+
+        .lost > :global(.state) {
+            flex: 1;
+            min-height: 0;
+        }
     }
 </style>

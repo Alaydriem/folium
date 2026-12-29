@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { GraphManager } from "../../js/app/graph/GraphManager";
+    import type { PictureSource } from "../../js/app/graph/PictureSource";
     import type { ContextMenu } from "../../js/app/overlay/ContextMenu";
     import type { MenuEntry } from "../../js/app/overlay/MenuEntry";
     import Dot from "../look/parts/Dot.svelte";
@@ -7,12 +7,14 @@
     import Switch from "../look/parts/Switch.svelte";
 
     interface Props {
-        manager: GraphManager;
+        manager: PictureSource;
         contextMenu: ContextMenu;
         // The map names its folders itself and shows every note.
         map?: boolean;
+        // Off where each notebook lists the colors of its folders under its name.
+        colors?: boolean;
     }
-    let { manager, contextMenu, map = false }: Props = $props();
+    let { manager, contextMenu, map = false, colors = true }: Props = $props();
 
     let scene = $derived(manager.scene);
     let summary = $derived.by(() => {
@@ -35,7 +37,7 @@
 
 <div class="legend">
     <div class="folders" role="group" aria-label="Folder colors">
-        {#each map ? [] : summary.folders as row (row.folder)}
+        {#each map || !colors ? [] : summary.folders as row (row.folder)}
             <button
                 type="button"
                 class="folder"
@@ -56,7 +58,7 @@
                 onclick={() => void manager.showFolder(out.folder)}
             >
                 <Glyph name="hidden" />
-                <span>{out.folder} ({out.count})</span>
+                <span>{out.label ?? out.folder} ({out.count})</span>
             </button>
         {/each}
     </div>

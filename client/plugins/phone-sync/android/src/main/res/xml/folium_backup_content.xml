@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For Android 11. Only the file that is named here goes, and all else stays. -->
+<full-backup-content>
+    <include domain="root" path="backup/folium.json" />
+</full-backup-content>

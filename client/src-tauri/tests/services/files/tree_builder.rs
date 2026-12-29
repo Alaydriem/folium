@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use common::structs::{EntryKind, TreeEntry};
+use common::structs::{EntryKind, RepoPath, TreeEntry};
 
 use super::fixture::Fixture;
 
@@ -104,4 +104,45 @@ async fn a_folder_that_cannot_be_read_shows_as_empty() {
 
     let paths: Vec<String> = tree.unwrap().into_iter().map(|row| row.path).collect();
     assert_eq!(paths, ["Locked", "b.md"]);
+}
+
+#[tokio::test]
+async fn the_count_of_notes_is_that_of_the_tree() {
+    let fixture = Fixture::new();
+    for path in [
+        "a.md",
+        "B.MARKDOWN",
+        "page.html",
+        "Books/b.md",
+        "Books/Draft/c.md",
+        "Books/.attachments/hidden.md",
+        ".obsidian/x.md",
+    ] {
+        fixture.write(path, b"x");
+    }
+
+    let tree = fixture.files.tree(Fixture::REPO).await.unwrap();
+    let listed = tree
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Note)
+        .count();
+
+    let counted = fixture
+        .files
+        .count_notes(Fixture::REPO, None)
+        .await
+        .unwrap();
+    for (folder, notes) in [
+        ("Books", 2),
+        ("Books/Draft", 1),
+        ("None", 0),
+        (".obsidian", 0),
+    ] {
+        let folder = RepoPath::new(folder).unwrap();
+        let found = fixture.files.count_notes(Fixture::REPO, Some(folder)).await;
+        assert_eq!(found.unwrap(), notes);
+    }
+
+    assert_eq!(counted, 4);
+    assert_eq!(listed, 4);
 }

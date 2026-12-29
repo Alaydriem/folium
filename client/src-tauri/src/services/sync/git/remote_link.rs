@@ -1,17 +1,27 @@
 use std::cell::RefCell;
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use common::errors::SyncError;
-use common::structs::sync::backend::{Credentials, PushResult, StopFlag};
-use git2::{ErrorCode, FetchOptions, Oid, ProxyOptions, PushOptions, RemoteRedirect, Repository};
+use common::structs::sync::backend::{Credentials, HelperLogin, PushResult, PushWatch, StopFlag};
+use git2::{
+    AutotagOption, ErrorClass, ErrorCode, FetchOptions, Oid, ProxyOptions, PushOptions,
+    RemoteRedirect, Repository,
+};
+use parking_lot::Mutex;
 use tauri_plugin_curia::curia;
 
 use super::failure::Failure;
 use super::git_network::GitNetwork;
+use super::http::HttpFailure;
 use super::network_watch::NetworkWatch;
 use super::redactor::Redactor;
 use super::remote_auth::RemoteAuth;
+use super::remote_looker::RemoteLooker;
 use super::repo_probe::RepoProbe;
+use crate::services::sync::RemoteAddress;
+use crate::services::sync::state_text::StateText;
 
 // The remote a branch syncs with: its upstream, or `origin` under the same name.
 pub(crate) struct RemoteLink {
@@ -25,6 +35,18 @@ pub(crate) struct RemoteLink {
 }
 
 impl RemoteLink {
+    const LOOK_LIMIT: Duration = Duration::from_secs(20);
+    // How the web client of Windows starts its words when the line fails while it sends or
+    // reads. It gives them as a fault of the system.
+    const CUT_OFF: [&'static str; 4] = [
+        "failed to write chunk",
+        "failed to write final chunk",
+        "failed to write data",
+        "failed to read data",
+    ];
+    // Matches no reference of any server.
+    const NOTHING: &'static str = "refs/folium/nothing/*:refs/folium/nothing/*";
+
     // None when the repo has no remote to sync with.
     pub fn find(repo: &Repository) -> Result<Option<Self>, SyncError> {
         let branch = RepoProbe::branch(repo)?.ok_or(SyncError::Detached)?;
@@ -68,9 +90,11 @@ impl RemoteLink {
     pub fn fetch(
         &self,
         repo: &Repository,
-        credentials: &Credentials,
+        (credentials, helper): (&Credentials, bool),
         stop: &StopFlag,
+        answered: &Arc<Mutex<Option<HelperLogin>>>,
     ) -> Result<(), SyncError> {
+        let answered = answered.clone();
         let gitdir = repo.path().to_path_buf();
         let name = self.remote.clone();
         let credentials = credentials.clone();
@@ -78,7 +102,9 @@ impl RemoteLink {
             let repo = Repository::open(&gitdir).map_err(Failure::git)?;
             let mut remote = repo.find_remote(&name).map_err(Failure::git)?;
             let config = repo.config().map_err(Failure::git)?;
-            let mut callbacks = RemoteAuth::callbacks(&credentials, Some(config));
+            // The helpers are named in the config, so without it none is asked.
+            let config = helper.then_some(config);
+            let mut callbacks = RemoteAuth::recording(&credentials, config, answered);
             watch.attach(&mut callbacks);
             let mut proxy = ProxyOptions::new();
             proxy.auto();
@@ -93,12 +119,103 @@ impl RemoteLink {
         })
     }
 
-    pub fn push(
+    // The id of the branch on the server. A download that wants nothing is a listing of the
+    // branches, and unlike a plain connection it can be told to follow no redirect.
+    pub fn tip(
         &self,
         repo: &Repository,
         credentials: &Credentials,
+        kept: Option<&HelperLogin>,
+        stop: &StopFlag,
+    ) -> Result<Option<String>, SyncError> {
+        let remote = repo.find_remote(&self.remote).map_err(Failure::git)?;
+        let address = remote.url().unwrap_or_default();
+        // An SSH server would ask a key agent, and an unreadable address could be one.
+        if RemoteAddress::origin(address).is_none_or(|(scheme, _, _)| scheme == "ssh") {
+            return Err(SyncError::NoQuietLogin);
+        }
+        if let Some(folder) = RemoteAddress::folder(address) {
+            let merge_ref = self.merge_ref.clone();
+            // The folder can be on a drive that does not answer.
+            return GitNetwork::run_within(stop, Self::LOOK_LIMIT, move |_| {
+                let tip = RemoteLooker::folder_branches(&folder)?
+                    .into_iter()
+                    .find(|(name, _)| *name == merge_ref)
+                    .map(|(_, id)| id.to_string());
+                Ok(tip)
+            });
+        }
+        let gitdir = repo.path().to_path_buf();
+        let name = self.remote.clone();
+        let merge_ref = self.merge_ref.clone();
+        let credentials = Self::quiet_login(address, credentials, kept);
+        GitNetwork::run_within(stop, Self::LOOK_LIMIT, move |watch| {
+            let repo = Repository::open(&gitdir).map_err(Failure::git)?;
+            let mut remote = repo.find_remote(&name).map_err(Failure::git)?;
+            let mut callbacks = RemoteAuth::quiet(&credentials);
+            watch.attach(&mut callbacks);
+            let mut proxy = ProxyOptions::new();
+            proxy.auto();
+            let mut options = FetchOptions::new();
+            // libgit2 would take the login along to another server. A redirect on the same server
+            // still works.
+            options.follow_redirects(RemoteRedirect::None);
+            options.download_tags(AutotagOption::None);
+            options.remote_callbacks(callbacks).proxy_options(proxy);
+            remote
+                .download(&[Self::NOTHING], Some(&mut options))
+                .map_err(Self::look_failure)?;
+            let tip = remote
+                .list()
+                .map_err(Failure::git)?
+                .iter()
+                .find(|head| head.name() == merge_ref)
+                .map(|head| head.oid().to_string());
+            Ok(tip)
+        })
+    }
+
+    // What a helper gave for this server, or the token, or the login in the address. A helper
+    // was asked because the token was not there or was refused, so a look must not try it.
+    fn quiet_login(
+        address: &str,
+        credentials: &Credentials,
+        kept: Option<&HelperLogin>,
+    ) -> Credentials {
+        if let Some(kept) = kept.filter(|kept| RemoteAddress::same_server(&kept.address, address)) {
+            return kept.credentials.clone();
+        }
+        if credentials.token.is_some() {
+            return credentials.clone();
+        }
+        match Redactor::split(address) {
+            (_, username @ Some(_), token @ Some(_)) => Credentials { username, token },
+            (_, Some(user), None) if Redactor::looks_like_token(&user) => Credentials {
+                username: Some(user),
+                token: Some(String::new()),
+            },
+            _ => Credentials::default(),
+        }
+    }
+
+    // Both web clients end their words for a refusal of this kind with the status.
+    fn look_failure(error: git2::Error) -> SyncError {
+        if [" 403", " 429"]
+            .iter()
+            .any(|code| error.message().ends_with(code))
+        {
+            return SyncError::HeldBack;
+        }
+        Failure::git(error)
+    }
+
+    pub fn push(
+        &self,
+        repo: &Repository,
+        (credentials, helper): (&Credentials, bool),
         tip: &str,
         stop: &StopFlag,
+        follow: &PushWatch,
     ) -> Result<PushResult, SyncError> {
         let tip = Oid::from_str(tip)
             .and_then(|id| repo.find_commit(id))
@@ -112,8 +229,15 @@ impl RemoteLink {
         let name = self.remote.clone();
         let merge_ref = self.merge_ref.clone();
         let credentials = credentials.clone();
+        let follow = follow.clone();
         let result = GitNetwork::run(stop, move |watch| {
-            Self::send(&gitdir, &name, (tip, &merge_ref), &credentials, watch)
+            Self::send(
+                &gitdir,
+                &name,
+                (tip, &merge_ref),
+                (&credentials, helper),
+                (watch, follow),
+            )
         })?;
         if result == PushResult::Pushed {
             self.track(repo)?;
@@ -125,8 +249,8 @@ impl RemoteLink {
         gitdir: &Path,
         name: &str,
         (tip, merge_ref): (Oid, &str),
-        credentials: &Credentials,
-        watch: &NetworkWatch,
+        (credentials, helper): (&Credentials, bool),
+        (watch, follow): (&NetworkWatch, PushWatch),
     ) -> Result<PushResult, SyncError> {
         let repo = Repository::open(gitdir).map_err(Failure::git)?;
         let mut remote = repo.find_remote(name).map_err(Failure::git)?;
@@ -140,8 +264,13 @@ impl RemoteLink {
         let config = repo.config().map_err(Failure::git)?;
         let refused = RefCell::new(None);
         let outcome = {
-            let mut callbacks = RemoteAuth::callbacks(credentials, Some(config));
+            let mut callbacks = RemoteAuth::callbacks(credentials, helper.then_some(config));
             watch.attach(&mut callbacks);
+            let alive = watch.clone();
+            callbacks.push_transfer_progress(move |done, total, _| {
+                alive.alive();
+                follow.report(done as u32, total as u32);
+            });
             callbacks.push_update_reference(|_, status| {
                 if let Some(status) = status {
                     *refused.borrow_mut() = Some(status.to_string());
@@ -162,7 +291,9 @@ impl RemoteLink {
         }
         match outcome {
             Err(e) if e.code() == ErrorCode::NotFastForward => return Ok(PushResult::Rejected),
-            Err(e) => return Err(Failure::git(e)),
+            // Both web clients, and the server that says it in words, end with the status.
+            Err(e) if e.message().ends_with(" 403") => return Err(SyncError::Forbidden),
+            Err(e) => return Err(Self::push_failure(e)),
             Ok(()) => {}
         }
         let Some(status) = refused.into_inner() else {
@@ -184,6 +315,25 @@ impl RemoteLink {
             Ok(PushResult::Rejected)
         } else {
             Err(SyncError::Git(Redactor::clean(&status)))
+        }
+    }
+
+    // A server that refuses what is sent, for example for its size, is not a lost connection.
+    // A line that drops during the upload is one.
+    fn push_failure(error: git2::Error) -> SyncError {
+        let cut_off = error.class() == ErrorClass::Os
+            && Self::CUT_OFF
+                .iter()
+                .any(|start| error.message().starts_with(start));
+        if cut_off {
+            return SyncError::Network(Redactor::clean(error.message()));
+        }
+        let Some(refusal) = HttpFailure::of_words(&error) else {
+            return Failure::git(error);
+        };
+        match Failure::git(refusal) {
+            SyncError::Git(text) => SyncError::Git(format!("{}: {text}", StateText::NOT_SENT)),
+            fault => fault,
         }
     }
 

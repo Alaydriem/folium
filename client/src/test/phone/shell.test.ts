@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PhoneShell } from "../../components/phone/PhoneShell";
@@ -77,6 +78,65 @@ describe("phone places", () => {
         phone.narrow = true;
     };
 
+    // The History of a note, or an artifact, in the tab of the note.
+    const second = (kind: "versions" | "artifact") => ({
+        ...world.note(kind === "versions" ? "a.md" : "plan.html"),
+        kind,
+    });
+
+    const openBoth = async (kind: "versions" | "artifact") => {
+        onPhone();
+        await world.services.tabs.open(world.note("a.md"));
+        await world.services.tabs.open(second(kind));
+        await phone.settled();
+    };
+
+    const onlyTheNote = async () => {
+        await phone.settled();
+        await world.services.tabs.saved();
+        expect(open()).toEqual([world.note("a.md")]);
+        expect(place()).toEqual({ view: "screen", target: world.note("a.md") });
+    };
+
+    it.each(["versions", "artifact"] as const)(
+        "keeps the tab on the way back from %s to the note",
+        async (kind) => {
+            await openBoth(kind);
+
+            await phone.back();
+
+            await onlyTheNote();
+        },
+    );
+
+    // What lay over the screen goes away, which asks for a tidy, and the way back starts at once.
+    it("keeps the tab when a tidy was asked for just before the way back", async () => {
+        await openBoth("versions");
+        const gone = phone.over(() => {});
+        await phone.settled();
+
+        gone();
+        // As the History page does: the tidy has started, and has not judged yet.
+        await tick();
+        await phone.back();
+
+        await onlyTheNote();
+    });
+
+    it("keeps the tab when a tidy was asked for just before a screen takes its place", async () => {
+        await openBoth("artifact");
+        const gone = phone.over(() => {});
+        await phone.settled();
+
+        gone();
+        await tick();
+        await phone.swap(world.note("b.md"));
+        await phone.settled();
+        await world.services.tabs.saved();
+
+        expect(open()).toEqual([world.note("b.md")]);
+    });
+
     it("closes the tabs of the screens that left the way back", async () => {
         onPhone();
         await world.services.tabs.open(world.note("a.md"), { newTab: true });
@@ -140,13 +200,13 @@ describe("phone places", () => {
         expect(place()).toEqual({ view: "files" });
     });
 
-    it("goes from a note in a folder back to the folder, then to the files", async () => {
+    it("goes from a note back to the file it was asked to show, then to the files", async () => {
         const repoId = world.note("a.md").repoId;
-        phone.folder(repoId, "Beds");
+        phone.showFile(repoId, "Beds/a.md");
         await world.services.tabs.open(world.note("Beds/a.md"));
 
         await phone.back();
-        expect(place()).toEqual({ view: "folder", repoId, path: "Beds" });
+        expect(place()).toEqual({ view: "files", at: { repoId, path: "Beds/a.md" } });
         await phone.back();
         expect(place()).toEqual({ view: "files" });
     });

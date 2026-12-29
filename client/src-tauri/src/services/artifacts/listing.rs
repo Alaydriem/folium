@@ -32,9 +32,9 @@ impl ArtifactListing {
     }
 
     // A link is not followed, so no file is listed twice and none outside the repo.
-    fn files(root: &Path) -> Result<Vec<(RepoPath, EntryKind, PathBuf)>, anyhow::Error> {
+    pub(crate) fn files(root: &Path) -> Result<Vec<(RepoPath, EntryKind, PathBuf)>, anyhow::Error> {
         if !root.is_dir() {
-            anyhow::bail!("the repo folder is not there");
+            anyhow::bail!("the notebook folder is not there");
         }
         let git = git2::Repository::open(root).ok();
         let entries = WalkDir::new(root)
@@ -116,6 +116,7 @@ impl ArtifactListing {
             kind,
             modified_ms,
             preview: None,
+            waits: false,
         })
     }
 }

@@ -1,5 +1,7 @@
 use common::request::AddRepo;
-use common::structs::{AppSettings, GitIdentity, Repo, RepoSettings};
+use common::structs::{
+    AppSettings, FolderCheck, GitIdentity, NotebookPlace, Repo, RepoSettings, WaitingRepo,
+};
 use tauri::State;
 
 use crate::app_state::AppState;
@@ -15,8 +17,43 @@ pub(crate) async fn add_repo(request: AddRepo, state: State<'_, AppState>) -> Re
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub(crate) async fn folder_syncs(root: String, state: State<'_, AppState>) -> Result<bool, String> {
-    Ok(state.repos.folder_syncs(&root).await)
+pub(crate) async fn list_waiting_repos(
+    state: State<'_, AppState>,
+) -> Result<Vec<WaitingRepo>, String> {
+    state.repos.waiting().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn remove_waiting_repo(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .repos
+        .remove_waiting(&id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn look_at_folder(
+    root: String,
+    state: State<'_, AppState>,
+) -> Result<FolderCheck, String> {
+    Ok(state.repos.look_at_folder(&root).await)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn notebook_place(
+    name: String,
+    parent: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<NotebookPlace, String> {
+    state
+        .repos
+        .notebook_place(&name, parent.as_deref())
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -91,8 +128,11 @@ pub(crate) async fn set_repo_address(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub(crate) async fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
-    state.repos.app_settings().await.map_err(|e| e.to_string())
+pub(crate) async fn get_app_settings(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, String> {
+    state.app_settings(&app).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]

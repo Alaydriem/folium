@@ -1,48 +1,65 @@
 <script lang="ts">
+    import { untrack } from "svelte";
     import type { ArtifactItem } from "../../js/bindings";
     import type { Api } from "../../js/app/services/Api";
     import ArtifactCard from "../look/groups/ArtifactCard.svelte";
-    import Preview from "../look/parts/Preview.svelte";
+    import ArtifactPicture from "./ArtifactPicture.svelte";
+    import type { IconName } from "../look/parts/IconName";
+    import { InView } from "./InView";
     import { LibraryFolders } from "./LibraryFolders";
     import { LinkingNotes } from "./LinkingNotes";
-    import { StandIn } from "./StandIn";
     import { UsedIn } from "./UsedIn";
 
     interface Props {
         api: Api;
         repoId: string;
+        // Named on the card when several notebooks are in view.
+        notebook?: { name: string; color: string; icon: IconName };
         item: ArtifactItem;
         // A new number says that the notes changed, so the notes that use the file are read again.
         notesVersion: number;
         // Called when the card is in view and has no picture.
         onwanted: (path: string) => void;
-        onopen: (item: ArtifactItem) => void;
+        // Called when such a card leaves the screen.
+        onunwanted: (path: string) => void;
+        picked: boolean;
+        picking: boolean;
+        onopen: (item: ArtifactItem, event: MouseEvent) => void;
         onmenu: (event: MouseEvent | KeyboardEvent, item: ArtifactItem) => void;
     }
-    let { api, repoId, item, notesVersion, onwanted, onopen, onmenu }: Props = $props();
+    let {
+        api,
+        repoId,
+        notebook,
+        item,
+        notesVersion,
+        onwanted,
+        onunwanted,
+        picked,
+        picking,
+        onopen,
+        onmenu,
+    }: Props = $props();
 
     let seen = $state(false);
-    let broken = $state<string | null>(null);
     let used = $state("");
     const title = $derived(LibraryFolders.title(item.path));
     const folder = $derived(LibraryFolders.folderName(LibraryFolders.folder(item.path)));
     const path = $derived(item.path);
 
-    function watch(card: HTMLElement) {
-        if (typeof IntersectionObserver === "undefined") {
-            seen = true;
-            return;
-        }
-        const observer = new IntersectionObserver(
-            (entries) => (seen = entries.some((entry) => entry.isIntersecting)),
-            { rootMargin: "200px" },
-        );
-        observer.observe(card);
-        return () => observer.disconnect();
-    }
+    const watch = InView.watch((now) => (seen = now));
+
+    // The file whose picture is wanted: this card is near the screen and has none.
+    const missing = $derived(seen && !item.preview ? item.path : null);
+    const changed = $derived(item.modified_ms);
 
     $effect(() => {
-        if (seen && !item.preview) onwanted(item.path);
+        // A file that changed is asked for again.
+        void changed;
+        const wanted = missing;
+        if (!wanted) return;
+        untrack(() => onwanted(wanted));
+        return () => untrack(() => onunwanted(wanted));
     });
 
     $effect(() => {
@@ -56,51 +73,16 @@
     class="card"
     {title}
     {used}
-    aria-label={folder ? `${title}, ${folder}` : title}
+    {notebook}
+    aria-label={[title, notebook?.name, folder].filter(Boolean).join(", ")}
     {@attach watch}
-    onclick={() => onopen(item)}
+    {picked}
+    {picking}
+    onclick={(event) => onopen(item, event)}
     oncontextmenu={(event) => onmenu(event, item)}
     onkeydown={(event) => onmenu(event, item)}
 >
     {#snippet picture()}
-        <span class={["picture", { page: item.kind === "Artifact" }]}>
-            {#if item.preview && item.preview !== broken}
-                <img
-                    src={item.preview}
-                    alt=""
-                    loading="lazy"
-                    onerror={() => (broken = item.preview)}
-                />
-            {:else}
-                <Preview kind={StandIn.of(item)} />
-            {/if}
-        </span>
+        <ArtifactPicture {item} />
     {/snippet}
 </ArtifactCard>
-
-<style>
-    .picture {
-        --preview-height: 100%;
-        position: relative;
-        display: block;
-        flex: none;
-        height: var(--height-card);
-        overflow: hidden;
-        border-radius: var(--radius-card);
-        background: var(--color-lift);
-    }
-
-    img {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: top;
-    }
-
-    /* The title of a page is at its left edge. */
-    .page img {
-        object-position: top left;
-    }
-</style>

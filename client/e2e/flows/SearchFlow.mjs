@@ -9,7 +9,6 @@ export class SearchFlow {
         await s.page.keyboard.press("Control+Shift+F");
         const field = s.page.getByPlaceholder("Search notes and artifacts");
         await field.waitFor();
-        await s.page.getByText("All repos", { exact: true }).last().click();
         await field.fill("quillwort");
         const results = s.page.getByRole("listbox", { name: "Results" });
         await s.until("hits from both repos", async () => {

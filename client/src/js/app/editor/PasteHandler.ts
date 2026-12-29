@@ -1,9 +1,10 @@
-import { Facet, type EditorState, type Extension } from "@codemirror/state";
+import { Facet, Prec, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { AddedLink } from "../files/AddedLink";
 import type { FileImporter } from "../files/FileImporter";
 import { FilePicker } from "../files/FilePicker";
 import type { DropPlace } from "./DropPlace";
+import { EmbedBlocks } from "./EmbedBlocks";
 import { EmbedPlace } from "./EmbedPlace";
 import { HtmlToMarkdown } from "./HtmlToMarkdown";
 import { WaitingPlace } from "./WaitingPlace";
@@ -11,6 +12,8 @@ import { WaitingPlace } from "./WaitingPlace";
 /** Puts files, images and rich text in the text of a note. */
 export class PasteHandler {
     static readonly #handler = Facet.define<PasteHandler>();
+    // What the Markdown language takes for an address.
+    private static readonly ADDRESS = /^(https?:\/\/|mailto:|xmpp:|www\.)/;
 
     readonly #waiting = new Set<WaitingPlace>();
     #inserting = false;
@@ -36,6 +39,26 @@ export class PasteHandler {
         });
         return [PasteHandler.#handler.of(this), follow];
     }
+
+    /**
+     * In a block of code an address goes in as it is. The language would make a link of the chosen
+     * words, which is only more text there.
+     */
+    static readonly inCode = Prec.high(
+        EditorView.domEventHandlers({
+            paste: (event, view) => {
+                const { main } = view.state.selection;
+                const text = event.clipboardData?.getData("text/plain") ?? "";
+                if (main.empty || view.state.readOnly || !PasteHandler.ADDRESS.test(text)) {
+                    return false;
+                }
+                if (!EmbedBlocks.inCode(view.state, main.from)) return false;
+                event.preventDefault();
+                PasteHandler.#type(view, text);
+                return true;
+            },
+        }),
+    );
 
     paste(view: EditorView, event: ClipboardEvent): boolean {
         const data = event.clipboardData;
@@ -74,12 +97,12 @@ export class PasteHandler {
     }
 
     /** Asks for files and puts them where the cursor is now. Chosen words stay, before the link. */
-    async choose(view: EditorView): Promise<void> {
+    async choose(view: EditorView, at?: "end"): Promise<void> {
         if (view.state.readOnly) return;
         const { from, to } = view.state.selection.main;
         // A line that was chosen with its end reaches to the start of the next line.
         const wholeLine = to > from && view.state.doc.lineAt(to).from === to;
-        const place = { from, to: wholeLine ? to - 1 : to, after: true };
+        const place: DropPlace = at ?? { from, to: wholeLine ? to - 1 : to, after: true };
         await this.attach(view, FilePicker.pick(), place);
         // The picker took the focus, and with it the keyboard of a phone. A person who went to
         // another field while a large file was saved stays there.
@@ -118,6 +141,21 @@ export class PasteHandler {
             this.#write(view, links, waiting.place, !waiting.moved);
         }
         return links;
+    }
+
+    // Follows a place through the changes of the note, until it is released.
+    keep(place: DropPlace): WaitingPlace {
+        const waiting = new WaitingPlace(place);
+        this.#waiting.add(waiting);
+        return waiting;
+    }
+
+    release(waiting: WaitingPlace): void {
+        this.#waiting.delete(waiting);
+    }
+
+    get closed(): boolean {
+        return this.#closed;
     }
 
     /** The note goes away. A file that is still being saved gets no link. */
@@ -178,7 +216,12 @@ export class PasteHandler {
     }
 
     #write(view: EditorView, links: AddedLink[], place: DropPlace, select: boolean): void {
-        const { selection, ...change } = EmbedPlace.changes(view.state, place, links);
+        const spec = EmbedPlace.changes(view.state, place, links);
+        if (!spec) {
+            this.failed("No link was written.");
+            return;
+        }
+        const { selection, ...change } = spec;
         this.#inserting = true;
         try {
             view.dispatch(select ? { ...change, selection, scrollIntoView: true } : change);

@@ -1,5 +1,5 @@
 use common::errors::SyncError;
-use common::structs::sync::backend::{Author, BusyState, PushResult};
+use common::structs::sync::backend::{Author, BusyState, PushResult, PushWatch};
 use common::traits::SyncBackend;
 use folium_lib::services::sync::SyncBackendType;
 
@@ -93,7 +93,10 @@ fn a_new_local_repo_commits_and_has_no_remote() {
     backend.fetch().expect("fetch");
     assert_eq!(backend.incoming().expect("incoming").tip, None);
     let tip = backend.outgoing().expect("outgoing").tip.expect("a commit");
-    assert_eq!(backend.push(&tip), Ok(PushResult::NoRemote));
+    assert_eq!(
+        backend.push(&tip, &PushWatch::silent()),
+        Ok(PushResult::NoRemote)
+    );
 }
 
 #[test]

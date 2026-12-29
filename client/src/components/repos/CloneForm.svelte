@@ -14,12 +14,13 @@
     interface Props {
         services: ShellServices;
         onadded: (repoId: string) => void;
-        // The address that was typed before the form opened.
-        address?: string;
         // A clone that already runs, or failed, and that this form is to show.
         job?: string;
+        // What a new form starts with.
+        address?: string;
+        token?: string;
     }
-    let { services, onadded, address = "", job = "" }: Props = $props();
+    let { services, onadded, job = "", address = "", token: secret = "" }: Props = $props();
 
     const id = $props.id();
     const clones = untrack(() => services.repos.clones);
@@ -29,7 +30,7 @@
     let url = $state(shown?.url ?? untrack(() => address));
     let root = $state(shown?.root ?? "");
     let sync = $state(shown?.sync ?? true);
-    let token = $state("");
+    let token = $state(untrack(() => secret));
     let running = $state("");
     let failure = $state(shown?.failure ?? "");
     const current = $derived($jobs.find((entry) => entry.id === running));
@@ -64,6 +65,11 @@
         unwatch();
         unwatch = null;
         running = "";
+        // The row of a repo from a backup says how its download ended, so no form follows.
+        if (!outcome.repo && shown?.waiting) {
+            services.overlays.panel.close();
+            return;
+        }
         if (outcome.repo) {
             onadded(outcome.repo.id);
             services.overlays.panel.close();
@@ -104,7 +110,7 @@
 {:else}
     <form onsubmit={clone}>
         {#if !current}
-            <h2>Clone from a link</h2>
+            <h2>Clone a notebook</h2>
         {/if}
         {#if failure}
             <div class="failure" role="alert">
@@ -140,7 +146,13 @@
                 </div>
             </div>
         {:else}
-            <InputField label="Address" placeholder="Address" bind:value={url} autofocus>
+            <InputField
+                kind="address"
+                label="Address"
+                placeholder="Address"
+                bind:value={url}
+                autofocus
+            >
                 {#snippet icon()}<Glyph name="link" />{/snippet}
             </InputField>
             {#if !services.platform.mobile}
@@ -169,12 +181,12 @@
             <div class="sync">
                 <SettingLine
                     id="{id}-sync"
-                    title="Keep this repo in sync"
-                    text="Folium commits and pushes every changed file in this repo."
+                    title="Keep this notebook in sync"
+                    text="Folium sends and receives every changed file in this notebook."
                 >
                     {#snippet end()}
                         <Switch
-                            label="Keep this repo in sync"
+                            label="Keep this notebook in sync"
                             on={sync}
                             aria-describedby="{id}-sync-text"
                             onchange={(on) => (sync = on)}
@@ -267,6 +279,10 @@
     }
 
     @container folium (max-width: 559.98px) {
+        form {
+            padding-inline: var(--inset-phone);
+        }
+
         .folder,
         .desk,
         .actions span.desk {

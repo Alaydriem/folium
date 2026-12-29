@@ -8,6 +8,8 @@
         selected?: boolean;
         // A pinned tab has no close button. The pin in its place lets it go.
         pinned?: boolean;
+        // The color of the notebook of the file, shown before the name.
+        dot?: string;
         onunpin?: () => void;
         onselect?: () => void;
         onclose?: () => void;
@@ -16,6 +18,7 @@
         label = "Water plan",
         selected = true,
         pinned = false,
+        dot,
         onunpin,
         onselect,
         onclose,
@@ -33,6 +36,7 @@
         aria-selected={selected}
         onclick={onselect}
     >
+        {#if dot}<span class="dot" style:background={dot}></span>{/if}
         {label}
     </button>
     {#if pinned}
@@ -69,6 +73,14 @@
         line-height: var(--leading-20);
         white-space: nowrap;
         text-overflow: ellipsis;
+    }
+
+    .dot {
+        display: inline-block;
+        width: var(--size-8);
+        height: var(--size-8);
+        margin-right: var(--size-6);
+        border-radius: var(--radius-round);
     }
 
     .selected .select {

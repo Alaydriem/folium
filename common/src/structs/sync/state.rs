@@ -11,6 +11,8 @@ pub enum SyncState {
     Idle {
         #[ts(type = "number | null")]
         at_ms: Option<u64>,
+        // The repo has no address, so its versions are only on this device.
+        local: bool,
     },
     Running,
     Offline {

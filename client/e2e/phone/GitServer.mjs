@@ -89,6 +89,7 @@ export class GitServer {
         const work = path.join(this.folder, "other");
         if (!fs.existsSync(work)) this.git(this.folder, "clone", "-q", this.bare, "other");
         this.git(work, "pull", "-q", "origin", "main");
+        fs.mkdirSync(path.dirname(path.join(work, relative)), { recursive: true });
         fs.writeFileSync(path.join(work, relative), text);
         this.commit(work, "From another device");
         this.git(work, "push", "-q", "origin", "HEAD:main");

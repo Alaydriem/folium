@@ -18,6 +18,13 @@ export class WindowFlow {
         return { minimized: minimized === "True", maximized: maximized === "True", after };
     }
 
+    hidden(s) {
+        const script = path.join(Paths.client, "e2e/lib/background.ps1");
+        const args = ["-NoProfile", "-File", script, "-Id", String(s.app.child.pid)];
+        const done = spawnSync("pwsh", args, { encoding: "utf8" });
+        return done.status === 0 && !JSON.parse(done.stdout).visible;
+    }
+
     button(s, name) {
         return s.page.getByRole("button", { name, exact: true });
     }
@@ -52,14 +59,17 @@ export class WindowFlow {
         await s.editor().click();
         await s.page.keyboard.press("Control+End");
         await s.page.keyboard.type(" Closing now.");
-        const ended = new Promise((done) => s.app.child.once("exit", () => done(true)));
         await this.button(s, "Close window").click();
-        const closed = await Promise.race([ended, s.sleep(8000).then(() => false)]);
-        s.check(closed, "the close button did not end the app");
-        s.check(
-            s.read("garden", "Welcome.md").includes("Closing now."),
-            "the text that was typed before the close is not in the file",
+        // Closing hides the window and Folium goes on. The first time it says so.
+        const told = s.page.getByText("Folium stays open in the background", { exact: true });
+        await told.waitFor({ timeout: 3000 }).then(
+            () => s.answer("Close the window"),
+            () => {},
         );
+        await s.until("the text that was typed before the close", () =>
+            s.read("garden", "Welcome.md").includes("Closing now."),
+        );
+        await s.until("a hidden window", () => this.hidden(s));
         await s.stop();
         await s.start();
         const screen = new Screen(s);

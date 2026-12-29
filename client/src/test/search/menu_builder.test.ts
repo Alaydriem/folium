@@ -53,7 +53,7 @@ describe("menus of board 17", () => {
             "Show in graph",
             "Move to",
             "Duplicate",
-            "Sync history",
+            "History",
             "Show in Explorer",
             "Delete",
         ]);
@@ -77,12 +77,45 @@ describe("menus of board 17", () => {
         CoverRequests.shared.done();
     });
 
+    it("opens History in the tab of the note", async () => {
+        await world.services.tabs.open(world.note("Pots/Clay.md"));
+        const tab = world.services.tabs.activeTab()!.id;
+        const note = builder.entry(REPO, entry("Pots/Clay.md", "Note"));
+        const history = items(note).find((item) => item.label === "History")!;
+
+        history.pick!(history);
+
+        await vi.waitFor(() =>
+            expect(world.services.tabs.activeTab()!.history.map((one) => one.kind)).toEqual([
+                "note",
+                "versions",
+            ]),
+        );
+        expect(world.services.tabs.activeTab()!.id).toBe(tab);
+    });
+
+    it("opens the note first when History is asked for another one", async () => {
+        await world.services.tabs.open(world.note("Pots/Other.md"));
+        const note = builder.entry(REPO, entry("Pots/Clay.md", "Note"));
+        const history = items(note).find((item) => item.label === "History")!;
+
+        history.pick!(history);
+
+        await vi.waitFor(() =>
+            expect(world.services.tabs.activeTab()!.history.slice(-2)).toEqual([
+                world.note("Pots/Clay.md"),
+                { kind: "versions", repoId: REPO, path: "Pots/Clay.md" },
+            ]),
+        );
+    });
+
     it("lists a folder", () => {
         expect(labels(builder.entry(REPO, entry("Pots", "Folder")))).toEqual([
             "New note",
             "New folder",
             "Add files...",
             "Icon and color",
+            "Show as one artifact",
             "Search in this folder",
             "Show on map",
             "Leave out of the graph",
@@ -155,6 +188,7 @@ describe("menus of board 17", () => {
             "Copy link",
             "Rename",
             "Move to",
+            "Open its folder",
             "Show in Explorer",
             "Delete",
         ]);
@@ -165,7 +199,7 @@ describe("menus of board 17", () => {
             "Sync now",
             "Sync history",
             "Add files...",
-            "Repo settings",
+            "Notebook settings",
             "Show in Explorer",
             "Remove from Folium",
         ]);

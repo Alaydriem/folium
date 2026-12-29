@@ -1,6 +1,8 @@
 <script lang="ts">
     import { onDestroy, untrack, type Snippet } from "svelte";
+    import { readable } from "svelte/store";
     import { PhoneContext } from "../phone/PhoneContext";
+    import { PhoneMenus } from "../phone/PhoneMenus";
     import { ShellContext } from "../shell/ShellContext";
     import { TabLook } from "../shell/TabLook";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
@@ -22,10 +24,14 @@
 
     const services = ShellContext.use();
     const phone = PhoneContext.find();
+    // Only in a narrow window is this the top bar of the window.
+    const small = phone?.small ?? readable(false);
     let notes = $state<string[]>([]);
     // The place of the file, with the folder of the pictures by its plain name.
     const place = $derived(path.replace(`${LibraryFolders.ATTACHMENTS}/`, "Attachments/"));
     const glyph: GlyphName = $derived(kind === "Image" ? "image" : "artifact");
+    // The folders of the file, for the second line of a phone.
+    const folders = $derived(TabLook.folders(place));
     const linked = $derived(`Linked from ${notes.length} ${notes.length === 1 ? "note" : "notes"}`);
 
     async function read(): Promise<void> {
@@ -67,7 +73,13 @@
             note_count: 0,
             ignored: false,
         };
-        services.overlays.contextMenu.open(event, TabLook.name(path), builder.entry(repoId, entry));
+        // A picture on a phone has the menu that the other files of a phone have.
+        const small = kind === "Image" && phone?.narrow;
+        const menu = small
+            ? new PhoneMenus(services).entry(repoId, entry)
+            : builder.entry(repoId, entry);
+        const about = small ? { detail: folders, kind: "image" as const } : {};
+        services.overlays.contextMenu.open(event, TabLook.name(path), menu, about);
     }
 
     function pick(event: MouseEvent): void {
@@ -84,7 +96,7 @@
     }
 </script>
 
-<header class="bar">
+<header class="bar" {@attach $small ? services.drag?.bar : null}>
     <span class="back">
         <RoundButton aria-label="Back" onclick={() => void phone?.back()}>
             {#snippet icon()}<Glyph name="back" />{/snippet}
@@ -94,6 +106,7 @@
     <div class="names">
         <h2>{LibraryFolders.title(path)}</h2>
         <span class="place">{place}</span>
+        {#if folders}<span class="folders"><bdi>{folders}</bdi></span>{/if}
     </div>
     <span class="space"></span>
     {@render status?.()}
@@ -165,6 +178,10 @@
         flex: 1;
     }
 
+    .folders {
+        display: none;
+    }
+
     /* A narrow bar has room for the name, not for the place too. */
     @container folium (max-width: 899.98px) {
         .place {
@@ -173,13 +190,43 @@
     }
 
     @container folium (max-width: 559.98px) {
+        /* The buttons reach past the edge, so that their glyphs stand on it. */
         .bar {
-            gap: var(--size-4);
-            padding: 0 var(--size-8);
+            --round-size: var(--size-48);
+            gap: 0;
+            min-height: var(--height-bar-phone);
+            padding: 0 calc(var(--inset-phone) + (var(--size-22) - var(--size-48)) / 2);
+        }
+
+        .bar :global(button.round) {
+            --glyph-size: var(--size-22);
         }
 
         .back {
             display: flex;
+        }
+
+        h2 {
+            max-width: 100%;
+            font-size: var(--type-17);
+            line-height: var(--leading-24);
+        }
+
+        /* The box runs from the right, so the cut and its dots are at the left. */
+        .folders {
+            display: block;
+            max-width: 100%;
+            overflow: hidden;
+            color: var(--color-quiet);
+            font-size: var(--type-12);
+            line-height: var(--leading-18);
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            direction: rtl;
+        }
+
+        .folders bdi {
+            direction: ltr;
         }
 
         .kind {

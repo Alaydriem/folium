@@ -7,7 +7,8 @@
     import PlatformDetector from "../js/app/utils/PlatformDetector";
 
     const platform = new PlatformDetector();
-    const services = new ShellServices(new Api(), new ApiEvents(), new TauriWindow(), {
+    const api = new Api();
+    const services = new ShellServices(api, new ApiEvents(), new TauriWindow(api), {
         mac: platform.isMac(),
         mobile: platform.mobile(),
     });

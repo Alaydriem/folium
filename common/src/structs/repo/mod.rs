@@ -1,11 +1,17 @@
 pub mod clone_phase;
 pub mod clone_progress;
 pub mod color;
+pub mod dye;
+pub mod folder_check;
+pub mod notebook_place;
 pub mod settings;
 
 pub use clone_phase::ClonePhase;
 pub use clone_progress::CloneProgress;
 pub use color::RepoColor;
+pub use dye::Dye;
+pub use folder_check::FolderCheck;
+pub use notebook_place::NotebookPlace;
 pub use settings::RepoSettings;
 
 use serde::{Deserialize, Serialize};

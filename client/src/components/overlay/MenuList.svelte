@@ -28,6 +28,16 @@
         }
         return runs;
     });
+
+    // An item of a tree keeps its icon, and its tick has a place of its own.
+    function inTree(item: MenuItem): boolean {
+        return item.depth !== undefined || item.count !== undefined;
+    }
+
+    // A row of a line with a key goes where its line goes.
+    function keyOf(entry: MenuEntry): string | undefined {
+        return Menu.isItem(entry) ? entry.key : undefined;
+    }
 </script>
 
 {#snippet row(entry: MenuEntry)}
@@ -36,15 +46,22 @@
     {:else if Menu.isItem(entry)}
         {#snippet icon()}
             <Glyph
-                name={entry.on ? "check" : (entry.glyph ?? MenuGlyph.of(entry.icon))}
+                name={entry.on && !inTree(entry)
+                    ? "check"
+                    : (entry.glyph ?? MenuGlyph.of(entry.icon))}
                 color="currentColor"
             />
         {/snippet}
         <Row
+            data-key={entry.key}
             label={entry.label}
+            aria-label={entry.spoken ?? entry.label}
             keys={entry.hint ?? ""}
             state={entry.danger ? "danger" : entry === open ? "selected" : "plain"}
             more={entry.submenu !== undefined}
+            depth={entry.depth}
+            count={entry.count}
+            current={inTree(entry) && entry.on}
             {icon}
             role={entry.on === undefined ? "menuitem" : "menuitemcheckbox"}
             aria-keyshortcuts={entry.hint ? KeyShortcut.aria(entry.hint) : undefined}
@@ -59,13 +76,13 @@
 
 {#each runs as run, i (i)}
     {#if run.section === undefined}
-        {#each run.entries as entry, j (j)}
+        {#each run.entries as entry, j (keyOf(entry) ?? j)}
             {@render row(entry)}
         {/each}
     {:else}
         <div role="group" aria-label={run.section}>
             <div class="section" aria-hidden="true">{run.section}</div>
-            {#each run.entries as entry, j (j)}
+            {#each run.entries as entry, j (keyOf(entry) ?? j)}
                 {@render row(entry)}
             {/each}
         </div>

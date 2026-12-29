@@ -85,6 +85,32 @@
         pointer-events: auto;
     }
 
+    /* A phone has its bars at the bottom, and the message stands above the one that shows.
+       Its width is that of its words, so that it stays low. */
+    @container folium (max-width: 559.98px) {
+        .host > :global(.folium-toast) {
+            width: max-content;
+        }
+
+        :global(.frame:has([data-bar="dock"], [data-bar="selection"]))
+            > .host
+            > :global(.folium-toast) {
+            bottom: calc(max(var(--size-24), var(--inset-bottom)) + var(--size-76));
+        }
+
+        :global(.frame:has([data-bar="steps"])) > .host > :global(.folium-toast) {
+            bottom: calc(max(var(--size-8), var(--inset-bottom)) + var(--size-66));
+        }
+
+        :global(.frame:has([data-bar="edit"])) > .host > :global(.folium-toast) {
+            bottom: calc(var(--inset-bottom) + var(--size-66));
+        }
+
+        :global(.frame:has([data-bar="foot"])) > .host > :global(.folium-toast) {
+            bottom: calc(max(var(--size-14), var(--inset-bottom)) + var(--size-38));
+        }
+    }
+
     .host :global(.folium-toast-action) {
         display: flex;
         align-items: center;

@@ -30,10 +30,8 @@ describe("window", () => {
     it("shows the repos screen with one action when there is no repo", async () => {
         await world.api.removeRepo(REPO);
         await show();
-        // The step for the name of git comes first.
-        await fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
         expect(
-            await screen.findByRole("heading", { name: "Where are your notes?" }),
+            await screen.findByRole("heading", { name: "Start your notebook" }),
         ).toBeInTheDocument();
         expect(screen.getAllByRole("button", { name: "Choose folder" })).toHaveLength(1);
     });
@@ -166,21 +164,5 @@ describe("window", () => {
         await fireEvent.click(graph, { ctrlKey: true });
         await world.services.tabs.saved();
         expect(get(world.services.tabs.state).tabs).toHaveLength(3);
-    });
-
-    it("keeps the focus on the repo name for the keyboard, and not after a click", async () => {
-        await show();
-        const name = await screen.findByRole("button", { name: "Sample notes" });
-        for (const [detail, kept] of [
-            [1, false],
-            [0, true],
-        ] as const) {
-            name.focus();
-            await fireEvent.click(name, { detail });
-            const menu = await screen.findByRole("menu");
-            await fireEvent.keyDown(menu, { key: "Escape" });
-            await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-            expect(document.activeElement === name).toBe(kept);
-        }
     });
 });

@@ -13,7 +13,7 @@ use super::TrashRecord;
 use crate::app_paths::AppPaths;
 use crate::events::EventBus;
 use crate::services::files::{
-    AtomicFile, EntryMover, FreeName, NoteFolder, OpenRepo, PathGuard, RepoRecovery,
+    AtomicFile, EntryMover, FileRetry, FreeName, NoteFolder, OpenRepo, PathGuard, RepoRecovery,
 };
 use crate::services::links::{FileSet, RestoredLinks};
 use crate::services::repos::RepoService;
@@ -79,6 +79,53 @@ impl TrashService {
             .await
     }
 
+    // A copy of a file that stays where it is, as an item like any other. It blocks, and the
+    // caller holds the write lock of the repo, so that the file cannot change between the copy and
+    // what follows.
+    pub(crate) fn keep_copy(
+        &self,
+        repo_id: &str,
+        path: &RepoPath,
+        bytes: &[u8],
+    ) -> Result<TrashItem, anyhow::Error> {
+        let record = Self::record(path, bytes.len() as u64);
+        let folder = self.folder(repo_id)?.join(&record.item.id);
+        fs::create_dir_all(&folder)?;
+        let kept = Self::store(&folder, &record)
+            .and_then(|()| AtomicFile::write(&folder.join(Self::CONTENT), bytes));
+        if let Err(e) = kept {
+            let _ = fs::remove_dir_all(&folder);
+            return Err(e);
+        }
+        self.purge_old(repo_id, record.item.deleted_ms);
+        Ok(record.item)
+    }
+
+    // The bytes of the item, when it is still in the trash and came from `path`. It blocks, and
+    // the caller holds the write lock of the repo.
+    pub(crate) fn read_copy(
+        &self,
+        repo_id: &str,
+        item_id: &str,
+        path: &RepoPath,
+    ) -> Result<Option<Vec<u8>>, anyhow::Error> {
+        match self.find(repo_id, item_id)? {
+            Some((folder, item)) if item.path == path.as_str() => {
+                let bytes = FileRetry::read(&folder.join(Self::CONTENT));
+                Ok(Some(bytes.map_err(FileRetry::explain)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // Removes an item for good. It blocks, and the caller holds the write lock of the repo.
+    pub(crate) fn drop_copy(&self, repo_id: &str, item_id: &str) -> Result<(), anyhow::Error> {
+        if let Some((folder, _)) = self.find(repo_id, item_id)? {
+            fs::remove_dir_all(folder)?;
+        }
+        Ok(())
+    }
+
     // Runs `work` on a thread that may block, with the write lock of the repo.
     async fn locked<T: Send + 'static>(
         &self,
@@ -118,17 +165,8 @@ impl TrashService {
                 .filter_map(|file| file.to_path(repo.guard.root()).metadata().ok())
                 .map(|metadata| metadata.len())
                 .sum::<u64>();
-        let item = TrashItem {
-            id: Uuid::new_v4().to_string(),
-            path: path.to_string(),
-            deleted_ms: Self::now_ms(),
-            size,
-        };
-        let record = TrashRecord {
-            age_ms: 0,
-            seen_ms: item.deleted_ms,
-            item: item.clone(),
-        };
+        let record = Self::record(&path, size);
+        let item = record.item.clone();
 
         let folder = self.folder(repo_id)?.join(&item.id);
         fs::create_dir_all(&folder)?;
@@ -250,12 +288,7 @@ impl TrashService {
     }
 
     fn move_out(&self, repo_id: &str, id: &str) -> Result<String, anyhow::Error> {
-        let Some((folder, item)) = self
-            .records(repo_id)?
-            .into_iter()
-            .map(|(folder, record)| (folder, record.item))
-            .find(|(_, item)| item.id == id)
-        else {
+        let Some((folder, item)) = self.find(repo_id, id)? else {
             anyhow::bail!("the item is not in the trash");
         };
         let repo = self.open(repo_id)?;
@@ -318,6 +351,28 @@ impl TrashService {
             return Ok(path.to_string());
         }
         anyhow::bail!("there is no free name")
+    }
+
+    fn record(path: &RepoPath, size: u64) -> TrashRecord {
+        let item = TrashItem {
+            id: Uuid::new_v4().to_string(),
+            path: path.to_string(),
+            deleted_ms: Self::now_ms(),
+            size,
+        };
+        TrashRecord {
+            age_ms: 0,
+            seen_ms: item.deleted_ms,
+            item,
+        }
+    }
+
+    fn find(&self, repo_id: &str, id: &str) -> Result<Option<(PathBuf, TrashItem)>, anyhow::Error> {
+        Ok(self
+            .records(repo_id)?
+            .into_iter()
+            .map(|(folder, record)| (folder, record.item))
+            .find(|(_, item)| item.id == id))
     }
 
     // Ages the items by the time since they were last seen, at most 1 day at once, and removes

@@ -12,6 +12,8 @@ use crate::events::EventForwarder;
 use crate::services::artifacts::BrowserArguments;
 use crate::sync_core::SyncCore;
 use crate::system_opener::SystemOpener;
+#[cfg(desktop)]
+use crate::tray::{Background, LoginEntry, LoginStart, SignIn};
 
 pub(crate) struct AppSetup {
     handle: AppHandle,
@@ -23,7 +25,14 @@ impl AppSetup {
     }
 
     pub(crate) fn run(&self, app: &mut App) -> Result<(), anyhow::Error> {
-        let paths = AppPaths::new(app.path().app_data_dir()?, app.path().app_cache_dir()?);
+        let mut paths = AppPaths::new(app.path().app_data_dir()?, app.path().app_cache_dir()?);
+        // A phone keeps its notebooks in the data of the app, and a test build writes nothing
+        // into the folders of the person.
+        if cfg!(all(desktop, not(feature = "test-instance")))
+            && let Ok(documents) = app.path().document_dir()
+        {
+            paths.documents_dir = documents;
+        }
         // The keyring plugin has set the store of the system by now.
         let service = CoreSetup::keyring_service(&self.handle.config().identifier);
         let setup = CoreSetup::new(paths, app.path().app_log_dir()?, service);
@@ -59,6 +68,8 @@ impl AppSetup {
     }
 
     fn manage_state(&self, app: &mut App, core: Arc<SyncCore>) -> Result<(), anyhow::Error> {
+        // Before anything reads the settings or the list.
+        core.repos.import_backup();
         // Before the window, which a page of the app cannot change on Windows.
         let external = core.repos.external_content();
         #[cfg(windows)]
@@ -76,6 +87,13 @@ impl AppSetup {
             state.artifacts.apply_platform_block(&window, external);
         }
         app.manage(state);
+        #[cfg(desktop)]
+        self.keep_in_background(app)?;
+        #[cfg(windows)]
+        {
+            crate::tray::SessionEnd::watch(app.handle());
+            crate::tray::PowerWatch::watch(app.handle());
+        }
 
         #[cfg(target_os = "ios")]
         {
@@ -91,6 +109,26 @@ impl AppSetup {
         let handle = self.handle.clone();
         tauri::async_runtime::spawn(async move { handle.state::<AppState>().start().await });
 
+        Ok(())
+    }
+
+    #[cfg(desktop)]
+    fn keep_in_background(&self, app: &mut App) -> Result<(), anyhow::Error> {
+        Background::make_icon(app.handle());
+        Background::follow_stuck(app.handle());
+        let entry = LoginEntry::of(app.handle());
+        if let Err(e) = LoginStart::new(&entry).refresh() {
+            curia::warn!("the login entry was not written", { "error": e.to_string() });
+        }
+        if !SignIn::started(std::env::args_os()) {
+            return Ok(());
+        }
+        let keep = app.state::<AppState>().repos.keeps_running();
+        if SignIn::stays_hidden(true, &app.state::<Background>(), keep) {
+            Background::hide(app.handle())?;
+        } else {
+            Background::show(app.handle());
+        }
         Ok(())
     }
 

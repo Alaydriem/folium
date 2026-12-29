@@ -26,6 +26,7 @@ pub struct EngineApp {
     pub files: Arc<FileService>,
     pub engine: Arc<SyncEngine>,
     pub shutdown: CancellationToken,
+    pub tokens: Arc<TokenStore>,
     host: Arc<SyncHostType>,
 }
 
@@ -81,6 +82,7 @@ impl EngineApp {
             files: core.files.clone(),
             engine: core.sync.clone(),
             shutdown: core.shutdown.clone(),
+            tokens: core.tokens.clone(),
             host: core.host.clone(),
         }
     }
@@ -108,6 +110,14 @@ impl EngineApp {
         }
     }
 
+    // As the switch of the device does it.
+    pub async fn pause(&self, paused: bool) {
+        let mut settings = self.repos.app_settings().await.expect("settings");
+        settings.sync_paused = paused;
+        self.repos.set_app_settings(settings).await.expect("save");
+        self.engine.paused_changed().await;
+    }
+
     pub async fn sync(&self) -> SyncState {
         self.engine.sync_now(Self::REPO).await.expect("sync")
     }
@@ -126,7 +136,7 @@ impl EngineApp {
         let started = Instant::now();
         while !matches!(
             self.state().await,
-            SyncState::Idle { at_ms: Some(_) } | SyncState::Offline { .. }
+            SyncState::Idle { at_ms: Some(_), .. } | SyncState::Offline { .. }
         ) {
             assert!(started.elapsed() < Self::WAIT, "no first sync");
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -199,7 +209,7 @@ impl EngineApp {
 
     pub fn idle(state: &SyncState) {
         assert!(
-            matches!(state, SyncState::Idle { at_ms: Some(_) }),
+            matches!(state, SyncState::Idle { at_ms: Some(_), .. }),
             "{state:?}"
         );
     }

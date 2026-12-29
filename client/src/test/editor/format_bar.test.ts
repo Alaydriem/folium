@@ -10,6 +10,7 @@ import { InlineFormat } from "../../js/app/editor/InlineFormat";
 import { InlineRewrite } from "../../js/app/editor/InlineRewrite";
 import { NoteEditor } from "../../js/app/editor/NoteEditor";
 import { OpenNote } from "./open";
+import { SlowClock } from "./slow_clock";
 
 describe("the place of the bar", () => {
     const room = { top: 100, bottom: 700, left: 200, right: 900 };
@@ -237,7 +238,8 @@ describe("the format of a long selection", () => {
     });
 
     it("is read to the last line before it counts as on", async () => {
-        const note = await OpenNote.with(`${"**Water**\n\n".repeat(50)}mint`);
+        // The parser is still near the top when the words are chosen.
+        const note = await SlowClock.run(() => OpenNote.with(`${"**Water**\n\n".repeat(50)}mint`));
         const end = note.text().length;
         note.select(0, end);
         expect(InlineFormat.active(note.editor.view.state, "bold")).toBe(false);

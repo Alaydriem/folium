@@ -40,8 +40,9 @@ export class InfoFlow {
         this.git(root, ["init", "-q", "--initial-branch=main"]);
         this.git(root, ["add", "-A"]);
         this.git(root, ["commit", "-qm", "first"], "2025-07-14T09:00:00+0000");
-        fs.writeFileSync(path.join(root, "New bed.md"), "Dig here.\n");
         await s.addRepo(root);
+        // After the notebook is added, because adding it makes a version of what is there.
+        fs.writeFileSync(path.join(root, "New bed.md"), "Dig here.\n");
         return root;
     }
 
@@ -112,7 +113,7 @@ export class InfoFlow {
         await this.panel(s).getByRole("button", { name: "Tomato" }).click();
         await s.titled("Tomato");
         await s.openNote("facts", "New bed.md");
-        await this.says(s, "Created", "No commit yet");
+        await this.says(s, "Created", "No version yet");
 
         await s.page.getByRole("button", { name: "Close note details" }).click();
         await s.restart();
@@ -121,7 +122,7 @@ export class InfoFlow {
         await s.page.waitForTimeout(600);
         s.check((await this.panel(s).count()) === 0, "the closed panel is open after a restart");
         await this.button(s).click();
-        await this.says(s, "Created", "No commit yet");
+        await this.says(s, "Created", "No version yet");
         await s.size(null);
         const changed = NoteFiles.changed(before, NoteFiles.read(root));
         s.check(changed.length === 0, `note files changed: ${changed}`);

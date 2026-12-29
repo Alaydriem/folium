@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import ScreenBar from "../library/ScreenBar.svelte";
+    import SetSteps from "../library/SetSteps.svelte";
     import { ShellContext } from "../shell/ShellContext";
     import StateView from "../shell/StateView.svelte";
     import { TabLook } from "../shell/TabLook";
@@ -9,8 +10,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        set?: string;
     }
-    let { repoId, path }: Props = $props();
+    let { repoId, path, set, active }: Props = $props();
 
     const { api } = ShellContext.use();
     let url = $state<string | null>(null);
@@ -29,9 +31,13 @@
     <ScreenBar {repoId} {path} kind="Image" />
     {#if failed}
         <StateView title="{TabLook.name(path)} did not open" />
-    {:else if url}
-        <div class="image"><img src={url} alt={TabLook.name(path)} /></div>
+    {:else}
+        <!-- Its room is there before the picture, so that what is under it does not move. -->
+        <div class="image">
+            {#if url}<img src={url} alt={TabLook.name(path)} />{/if}
+        </div>
     {/if}
+    {#if set}<SetSteps {repoId} {path} {set} {active} />{/if}
 </div>
 
 <style>

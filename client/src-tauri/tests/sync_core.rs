@@ -77,7 +77,10 @@ async fn the_core_alone_starts_no_timer_and_no_watcher() {
     assert!(events.try_recv().is_err());
     assert_eq!(
         core.sync.state("test").await.unwrap(),
-        SyncState::Idle { at_ms: None }
+        SyncState::Idle {
+            at_ms: None,
+            local: false
+        }
     );
 
     // The same change is seen as soon as the window starts the watchers.

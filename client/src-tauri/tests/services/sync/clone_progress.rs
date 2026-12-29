@@ -43,6 +43,7 @@ impl Fresh {
             token: None,
             clone_id: "one".to_string(),
             sync,
+            waiting: None,
         }
     }
 
@@ -272,7 +273,12 @@ async fn another_repo_can_change_while_a_clone_runs() {
     let other = app
         .core
         .repos
-        .add(AddRepo::New { root: None })
+        .add(AddRepo::New {
+            root: None,
+            name: None,
+            dye: None,
+            icon: None,
+        })
         .await
         .expect("a repo");
     let mut events = app.core.events.subscribe();
@@ -296,6 +302,9 @@ async fn another_repo_can_change_while_a_clone_runs() {
         .repos
         .add(AddRepo::New {
             root: Some(root.to_string_lossy().into_owned()),
+            name: None,
+            dye: None,
+            icon: None,
         })
         .await;
     assert!(second.is_err());
@@ -329,7 +338,7 @@ async fn the_switch_gives_a_cloned_repo_sync_on_and_its_branch() {
     );
     // The first sync starts by itself.
     app.state(&on, |state| {
-        matches!(state, SyncState::Idle { at_ms: Some(_) })
+        matches!(state, SyncState::Idle { at_ms: Some(_), .. })
     })
     .await;
 
@@ -492,8 +501,14 @@ async fn a_name_of_a_folder_that_is_not_whole_yet_is_refused() {
         AddRepo::Open {
             root: chosen.clone(),
             sync: false,
+            make: false,
         },
-        AddRepo::New { root: Some(chosen) },
+        AddRepo::New {
+            root: Some(chosen),
+            name: None,
+            dye: None,
+            icon: None,
+        },
         Fresh::request(server.url(), Some(&root), false),
     ] {
         assert!(app.core.repos.add(request).await.is_err());
@@ -565,13 +580,18 @@ async fn a_failed_clone_says_what_to_do() {
             None,
             "The server refused the access token. Check the token and try again.",
         ),
-        (locked.url(), None, None, "This repo needs an access token."),
+        (
+            locked.url(),
+            None,
+            None,
+            "This repository needs an access token.",
+        ),
         // A name alone in the address is no token.
         (
             locked.url().replace("//", "//someone@"),
             None,
             None,
-            "This repo needs an access token.",
+            "This repository needs an access token.",
         ),
         (
             "http://127.0.0.1:1/r.git".to_string(),
@@ -583,7 +603,7 @@ async fn a_failed_clone_says_what_to_do() {
             nothing.url(),
             None,
             None,
-            "There is no repo at this address, or the token cannot see it.",
+            "There is no repository at this address, or the token cannot see it.",
         ),
         (locked.url(), Some(&full), None, "The folder is not empty."),
     ] {

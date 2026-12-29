@@ -30,6 +30,10 @@
         })),
     ]);
     const last = $derived(lists[lists.length - 1]);
+    // A tree can be wider than other menus, so that the names of deep folders fit.
+    const tree = $derived(
+        menu.entries.some((entry) => Menu.isItem(entry) && entry.depth !== undefined),
+    );
 
     function choose(item: MenuItem, depth: number): void {
         if (item.submenu) {
@@ -47,6 +51,27 @@
         return true;
     }
 
+    // The line on which the pointer went down. Lines can move before it goes up, and a tap
+    // then lands on another one.
+    let pressed: string | null = null;
+
+    function lineKey(target: EventTarget | null): string | null {
+        return (target as Element | null)?.closest("[data-key]")?.getAttribute("data-key") ?? null;
+    }
+
+    function press(event: PointerEvent): void {
+        pressed = lineKey(event.target) ?? "";
+    }
+
+    // Runs before the row. A click from a key has no detail, and no press.
+    function release(event: MouseEvent): void {
+        const key = lineKey(event.target);
+        if (event.detail > 0 && pressed !== null && key !== null && key !== pressed) {
+            event.stopPropagation();
+        }
+        pressed = null;
+    }
+
     // The browser menu has no use on top of this one.
     function refuse(event: Event): void {
         event.preventDefault();
@@ -59,7 +84,11 @@
         levels.forEach((level, depth) => {
             const size = { width: level.offsetWidth, height: level.offsetHeight };
             let at;
-            if (depth === 0) {
+            if (depth === 0 && menu.under) {
+                const under = Menu.below(menu.under, size.width, bounds);
+                level.style.maxHeight = `${under.height}px`;
+                at = under;
+            } else if (depth === 0) {
                 at = Menu.place(menu.point, size, bounds);
             } else {
                 const parent = levels[depth - 1];
@@ -102,11 +131,28 @@
         };
     });
 
+    // The line with the focus, kept while the lines of the open list change.
+    let held: string | null = null;
+    $effect.pre(() => {
+        void menu;
+        const at = document.activeElement;
+        held = root?.contains(at) ? lineKey(at) : null;
+    });
+
+    // A row that moves loses the focus, so its line takes it again.
+    function stay(): void {
+        const items = [...root.querySelectorAll<HTMLElement>(Menu.ITEMS)];
+        const line = items.find((item) => lineKey(item) === held);
+        if (line) line.focus({ preventScroll: true });
+        else keys?.focusFirst();
+    }
+
     $effect(() => {
         const trail = menu.trail;
         untrack(() => {
             if (!menu.sheet) place();
-            focus(trail);
+            if (trail !== shown) focus(trail);
+            else if (held !== null) stay();
         });
     });
 </script>
@@ -125,6 +171,8 @@
     role="presentation"
     bind:this={root}
     oncontextmenu={refuse}
+    onpointerdowncapture={press}
+    onclickcapture={release}
 >
     {#if menu.sheet}
         <div
@@ -167,7 +215,7 @@
         </div>
     {:else}
         {#each lists as list, depth (depth)}
-            <PopMenu class="popover" label={list.label}>
+            <PopMenu class={["popover", { tree }]} label={list.label}>
                 <MenuList
                     entries={list.entries}
                     open={menu.trail[depth]}
@@ -190,6 +238,12 @@
         animation: appear var(--motion-fast) var(--motion-ease);
     }
 
+    .float :global(.popover.tree) {
+        width: max-content;
+        min-width: var(--width-pop);
+        max-width: min(var(--width-pop-tree), 100% - 2 * var(--size-12));
+    }
+
     .sheet :global([role^="menuitem"]:focus-visible) {
         background: var(--color-hair);
     }
@@ -200,6 +254,8 @@
         background: var(--color-scrim-look);
     }
 
+    /* The top of the page lies under the status bar of a phone, which takes a drag that starts
+       there. So the longest sheet leaves room above its bar. */
     .bottom {
         position: absolute;
         right: 0;
@@ -207,7 +263,7 @@
         left: 0;
         display: flex;
         flex-direction: column;
-        max-height: 100%;
+        max-height: calc(100% - var(--size-44));
     }
 
     .sheet {

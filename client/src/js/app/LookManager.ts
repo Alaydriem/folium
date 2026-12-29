@@ -1,12 +1,12 @@
 import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { get, writable, type Readable, type Writable } from "svelte/store";
-import type { LookColor, LookIcon } from "../bindings";
+import type { LookColor, LookIcon, SetLook } from "../bindings";
 import { RepoLook } from "./RepoLook";
 import type { Api } from "./services/Api";
 import type { ApiEvents } from "./services/ApiEvents";
 
-/** The icons, colors, pins and covers of each repo that is open. */
+/** The icons, colors, pins, covers and sets of each repo that is open. */
 export class LookManager {
     private readonly lookStore: Writable<Record<string, RepoLook>> = writable({});
     public readonly looks: Readable<Record<string, RepoLook>> = {
@@ -71,6 +71,11 @@ export class LookManager {
         return get(this.lookStore)[repoId]?.coverOf(path) ?? null;
     }
 
+    // Null for a folder that is not a set.
+    setOf(repoId: string, path: string): SetLook | null {
+        return get(this.lookStore)[repoId]?.setOf(path) ?? null;
+    }
+
     setIcon(repoId: string, path: string, icon: LookIcon | null): Promise<void> {
         return this.api.setFolderLook(repoId, { kind: "Icon", path, icon });
     }
@@ -85,6 +90,14 @@ export class LookManager {
 
     setCover(repoId: string, path: string, cover: string | null): Promise<void> {
         return this.api.setCover(repoId, path, cover);
+    }
+
+    markSet(repoId: string, path: string, marked: boolean): Promise<void> {
+        return this.api.markSet(repoId, path, marked);
+    }
+
+    chooseSetCover(repoId: string, path: string, cover: string | null): Promise<void> {
+        return this.api.chooseSetCover(repoId, path, cover);
     }
 
     private async read(repoId: string): Promise<void> {

@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::errors::SyncError;
 use common::structs::sync::backend::StopFlag;
@@ -46,10 +46,20 @@ impl GitNetwork {
         stop: &StopFlag,
         call: impl FnOnce(&NetworkWatch) -> Result<T, SyncError> + Send + 'static,
     ) -> Result<T, SyncError> {
+        Self::run_within(stop, Duration::MAX, call)
+    }
+
+    // As `run`, and the whole call ends after `limit`, also when the server still talks.
+    pub(crate) fn run_within<T: Send + 'static>(
+        stop: &StopFlag,
+        limit: Duration,
+        call: impl FnOnce(&NetworkWatch) -> Result<T, SyncError> + Send + 'static,
+    ) -> Result<T, SyncError> {
         if Self::is_stopped() || stop.is_stopped() {
             return Err(SyncError::Stopped);
         }
         let idle = Self::limits().idle;
+        let begun = Instant::now();
         let watch = NetworkWatch::new(stop.clone());
         let theirs = watch.clone();
         let (send, receive) = mpsc::channel();
@@ -72,7 +82,7 @@ impl GitNetwork {
                 watch.abandon();
                 return Err(SyncError::Stopped);
             }
-            if watch.silent_for() > idle {
+            if watch.silent_for() > idle || begun.elapsed() > limit {
                 watch.abandon();
                 curia::warn!("gave up on a silent server", {
                     duration_ms: watch.silent_for().as_millis() as u64

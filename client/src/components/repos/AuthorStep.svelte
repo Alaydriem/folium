@@ -50,7 +50,7 @@
         {#snippet icon()}<Glyph name="pencil" />{/snippet}
     </InputField>
     <InputField
-        type="email"
+        kind="email"
         label="Your email address"
         placeholder="Your email address"
         bind:value={email}
@@ -94,5 +94,11 @@
         display: flex;
         justify-content: flex-end;
         gap: var(--size-10);
+    }
+
+    @container folium (max-width: 559.98px) {
+        form {
+            padding-inline: var(--inset-phone);
+        }
     }
 </style>

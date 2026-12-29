@@ -19,7 +19,7 @@ export class TrashFlow {
 
         await this.remove(s, relative);
         await (await s.row("Welcome.md")).click();
-        await s.sidebar().getByRole("button", { name: "Repos and settings" }).click();
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
         await s.page.getByRole("button", { name: "More for garden" }).click();
         await s.page.getByRole("menuitem", { name: "Sync history" }).click();
         await s.page.getByRole("heading", { name: "Deleted files" }).waitFor();

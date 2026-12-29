@@ -168,12 +168,13 @@ export class EmbedSelector {
         });
         if (!target) return false;
         // A wrapped line is left only from its last row, or its first.
-        if (!EmbedSelection.at(state) && !EmbedSelector.#onEdgeRow(view, down)) return false;
+        if (!EmbedSelection.at(state) && !EmbedSelector.onEdgeRow(view, down)) return false;
         view.dispatch({ selection: target, scrollIntoView: true, userEvent: "select" });
         return true;
     }
 
-    static #onEdgeRow(view: EditorView, down: 1 | -1): boolean {
+    /** True when the caret is in the last row of its line that way. */
+    static onEdgeRow(view: EditorView, down: 1 | -1): boolean {
         const { head, assoc } = view.state.selection.main;
         const line = view.state.doc.lineAt(head);
         const here = view.coordsAtPos(head, assoc || (head === line.from ? 1 : -1));

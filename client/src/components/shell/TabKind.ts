@@ -1,2 +1,12 @@
 export type TabKind =
-    "note" | "artifact" | "image" | "graph" | "library" | "sync" | "repos" | "history";
+    | "note"
+    | "artifact"
+    | "image"
+    | "graph"
+    | "library"
+    | "set"
+    | "sync"
+    | "setup"
+    | "repos"
+    | "history"
+    | "versions";

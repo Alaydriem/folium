@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use common::errors::SyncError;
 use common::request::AddRepo;
 use common::structs::sync::backend::{CloneStep, CloneWatch, StopFlag};
 use common::structs::{
-    AppEvent, AppSettings, ClonePhase, GitIdentity, Repo, RepoPath, RepoSettings,
+    AppEvent, AppSettings, BackupRepo, BranchMissing, ClonePhase, FolderCheck, GitIdentity,
+    NotebookPlace, Repo, RepoPath, RepoSettings, WaitingRepo,
 };
 use common::traits::SyncBackend;
 use serde::Serialize;
@@ -16,11 +17,13 @@ use serde::de::DeserializeOwned;
 use tauri_plugin_curia::curia;
 use uuid::Uuid;
 
-use super::{CloneBoard, CloneMeter, RootPlace};
+use super::{BeforeSync, CloneBoard, CloneMeter, ListOrigin, PlaceFinder, RootPlace, WaitingClaim};
 use crate::app_paths::AppPaths;
 use crate::credentials::TokenStore;
 use crate::events::EventBus;
+use crate::services::backup::{BackupAddress, BackupService, BackupState};
 use crate::services::files::{AtomicFile, DiskState, OpenRepo, PathGuard, RepoLocks};
+use crate::services::relay::RelayAddress;
 use crate::services::sync::{
     CloneLogin, RemoteAddress, RepoProvisioner, StateText, SyncBackendType,
 };
@@ -34,6 +37,9 @@ pub struct RepoService {
     disk: Arc<DiskState>,
     locks: RepoLocks,
     clones: CloneBoard,
+    backup: BackupService,
+    // The waiting repos that download now.
+    claimed: parking_lot::Mutex<HashSet<String>>,
     // Held while the list or the settings change.
     changes: tokio::sync::Mutex<()>,
 }
@@ -54,6 +60,8 @@ impl RepoService {
     ) -> Self {
         Self {
             place: RootPlace::new(paths.data_dir.clone()),
+            backup: BackupService::new(paths.data_dir.clone(), provisioner.clone()),
+            claimed: parking_lot::Mutex::default(),
             paths,
             tokens,
             provisioner,
@@ -87,7 +95,7 @@ impl RepoService {
             .await?
             .into_iter()
             .find(|repo| repo.id == repo_id)
-            .ok_or_else(|| anyhow::anyhow!("there is no repo with that id"))
+            .ok_or_else(|| anyhow::anyhow!("there is no notebook with that id"))
     }
 
     // A clone runs without the lock of the list, so that the other repos can still change.
@@ -98,6 +106,9 @@ impl RepoService {
             _ => None,
         };
         let added = self.add_repo(request).await;
+        if added.is_ok() {
+            self.write_backup().await;
+        }
         match login {
             Some(login) => added.map_err(|e| anyhow::anyhow!(StateText::clone_failure(&e, &login))),
             None => added,
@@ -105,6 +116,16 @@ impl RepoService {
     }
 
     async fn add_repo(&self, request: AddRepo) -> Result<Repo, anyhow::Error> {
+        // A second download of the same waiting repo would list it twice.
+        let _claim = match &request {
+            AddRepo::Clone {
+                waiting: Some(id), ..
+            } => Some(
+                WaitingClaim::take(&self.claimed, id)
+                    .ok_or_else(|| anyhow::anyhow!("This notebook is downloading already."))?,
+            ),
+            _ => None,
+        };
         let id = Uuid::new_v4().to_string();
         let ticket = match &request {
             AddRepo::Clone { clone_id, .. } => Some(self.clones.open(clone_id)),
@@ -115,21 +136,42 @@ impl RepoService {
         let mut taken: Vec<PathBuf> = repos.iter().map(|repo| repo.root.clone().into()).collect();
         taken.extend(self.clones.roots());
         match request {
-            AddRepo::Open { root, sync } => {
+            AddRepo::Open { root, sync, make } => {
                 let root = Self::free_root(&taken, &root)?;
                 if !root.is_dir() {
-                    anyhow::bail!("there is no folder for the repo there");
+                    anyhow::bail!("there is no folder for the notebook there");
                 }
-                self.provisioner.open(&root).await?;
-                self.list_new(id, root, None, sync, None).await
+                self.provisioner.open(&root, make).await?;
+                self.list_new(id, root, None, sync, None, ListOrigin::Folder)
+                    .await
             }
-            AddRepo::New { root } => {
+            AddRepo::New {
+                root,
+                name,
+                dye,
+                icon,
+            } => {
+                // Before any folder is made.
+                let folder = name.as_deref().map(PlaceFinder::folder_name).transpose()?;
                 let root = match root {
-                    Some(root) => Self::free_root(&taken, &root)?,
-                    None => self.own_root(&id, Self::OWN_NAME)?,
+                    Some(root) => {
+                        let root = Self::free_root(&taken, &root)?;
+                        // The outer folder would keep the notebook as a link with no files.
+                        if self.provisioner.inside_git(&root).await? {
+                            anyhow::bail!(
+                                "This folder is part of a larger git folder. Choose another place."
+                            );
+                        }
+                        if !PlaceFinder::is_free(&root) {
+                            anyhow::bail!("This folder has files already. Use Open a folder.");
+                        }
+                        root
+                    }
+                    None => self.own_root(&id, folder.as_deref().unwrap_or(Self::OWN_NAME))?,
                 };
                 self.provisioner.init(&root).await?;
-                self.list_new(id, root, None, false, None).await
+                let origin = ListOrigin::Made { name, dye, icon };
+                self.list_new(id, root, None, false, None, origin).await
             }
             AddRepo::Clone {
                 url,
@@ -137,7 +179,27 @@ impl RepoService {
                 token,
                 clone_id,
                 sync,
+                waiting,
             } => {
+                // A row can stay when the write that takes it away failed.
+                if let Some(id) = &waiting
+                    && repos.iter().any(|repo| &repo.id == id)
+                {
+                    self.stop_waiting(id);
+                    anyhow::bail!("This notebook is not waiting any more.");
+                }
+                let wanted = match waiting {
+                    Some(id) => Some(
+                        self.backup
+                            .waiting()?
+                            .into_iter()
+                            .find(|repo| repo.id == id)
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("This notebook is not waiting any more.")
+                            })?,
+                    ),
+                    None => None,
+                };
                 let url = RemoteAddress::readable(&url)?;
                 let own = root.is_none();
                 let root = match root {
@@ -151,7 +213,9 @@ impl RepoService {
                 let meter = Arc::new(CloneMeter::new(
                     self.events.clone(),
                     clone_id,
-                    Self::name_of(&root),
+                    wanted
+                        .as_ref()
+                        .map_or_else(|| Self::name_of(&root), |repo| repo.name.clone()),
                 ));
                 meter.report(CloneStep {
                     phase: ClonePhase::Connecting,
@@ -164,7 +228,13 @@ impl RepoService {
                 let watch = CloneWatch::new(ticket.stop(), move |step| theirs.report(step));
                 let cloned = self
                     .provisioner
-                    .clone_watched(&url, &root, token.as_deref(), watch)
+                    .clone_branch(
+                        &url,
+                        &root,
+                        token.as_deref(),
+                        wanted.as_ref().and_then(|repo| repo.branch.clone()),
+                        watch,
+                    )
                     .await;
                 meter.finish();
                 if cloned.is_err()
@@ -177,8 +247,11 @@ impl RepoService {
                 let token = cloned?;
                 let _changes = self.changes.lock().await;
                 let stop = ticket.stop();
+                let origin = wanted
+                    .as_ref()
+                    .map_or(ListOrigin::Folder, ListOrigin::Waiting);
                 let listed = self
-                    .list_new(id, root.clone(), token, sync, Some(&stop))
+                    .list_new(id, root.clone(), token, sync, Some(&stop), origin)
                     .await;
                 // A cancel that came while the clone waited for the list.
                 if listed.is_err() && stop.is_stopped() {
@@ -192,13 +265,26 @@ impl RepoService {
         }
     }
 
-    // Whether sync could be on for this folder, so that the page asks before the add. A folder
-    // that cannot be read says no, and the add then says why.
-    pub async fn folder_syncs(&self, root: &str) -> bool {
-        matches!(
-            self.provisioner.remote_branch(Path::new(root)).await,
-            Ok(Some(_))
-        )
+    // What the folder is, so that the page asks before the add. A folder that cannot be read
+    // says no, and the add then says why.
+    pub async fn look_at_folder(&self, root: &str) -> FolderCheck {
+        let root = Path::new(root);
+        FolderCheck {
+            git: self.provisioner.is_git(root).await,
+            remote: matches!(self.provisioner.remote_branch(root).await, Ok(Some(_))),
+            inside: self.provisioner.inside_git(root).await.unwrap_or(false),
+        }
+    }
+
+    // The folder that a new notebook of this name gets. None for a parent: Documents.
+    pub async fn notebook_place(
+        &self,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<NotebookPlace, anyhow::Error> {
+        let parent = parent.map_or_else(|| self.paths.documents_dir.clone(), PathBuf::from);
+        let name = name.to_string();
+        tokio::task::spawn_blocking(move || PlaceFinder::find(&parent, &name)).await?
     }
 
     // The address that the repo syncs with, without a login. None without a remote.
@@ -220,10 +306,10 @@ impl RepoService {
         address: &str,
     ) -> Result<Option<bool>, anyhow::Error> {
         let address = RemoteAddress::check(address)?;
-        let _changes = self.changes.lock().await;
+        let changes = self.changes.lock().await;
         let mut repos = self.stored()?;
         let Some(repo) = repos.iter_mut().find(|repo| repo.id == repo_id) else {
-            anyhow::bail!("there is no repo with that id");
+            anyhow::bail!("there is no notebook with that id");
         };
         let root = PathBuf::from(&repo.root);
         let synced = repo.settings.sync_branch.clone();
@@ -282,10 +368,112 @@ impl RepoService {
         self.events.publish(AppEvent::RepoUpdated {
             repo_id: repo_id.to_string(),
         });
+        drop(changes);
+        self.write_backup().await;
         Ok(Some(needed))
     }
 
+    // Gives a repo with no address one, with its token, and turns sync on. A save that fails
+    // changes nothing. The caller holds the gate of the repo.
+    pub(crate) async fn connect(
+        &self,
+        repo_id: &str,
+        address: &str,
+        token: Option<&str>,
+    ) -> Result<BeforeSync, anyhow::Error> {
+        let changes = self.changes.lock().await;
+        let mut repos = self.stored()?;
+        let Some(repo) = repos.iter_mut().find(|repo| repo.id == repo_id) else {
+            anyhow::bail!("there is no notebook with that id");
+        };
+        let root = PathBuf::from(&repo.root);
+        let synced = repo.settings.sync_branch.clone();
+        if self
+            .provisioner
+            .address(&root, synced.clone())
+            .await?
+            .is_some()
+        {
+            anyhow::bail!("This notebook has an address already.");
+        }
+        let Some(branch) = self.provisioner.current_branch(&root).await? else {
+            anyhow::bail!("No branch is checked out.");
+        };
+        let mut before = BeforeSync {
+            root: root.clone(),
+            config: Vec::new(),
+            sync_on: repo.settings.sync_on,
+            sync_branch: synced.clone(),
+            token: self.tokens.get(repo_id)?,
+        };
+        repo.settings.sync_on = true;
+        repo.settings.sync_branch = Some(branch);
+        // The token goes first, so that no address is ever saved without it. One that was
+        // here already was not for this address.
+        match token {
+            Some(token) => self.tokens.set(repo_id, token)?,
+            None => self.tokens.delete(repo_id)?,
+        }
+        match self
+            .write_address(repo_id, &root, address, synced, Some(&repos))
+            .await
+        {
+            Ok(config) => before.config = config,
+            Err(e) => {
+                self.put_token(repo_id, before.token.as_deref())?;
+                return Err(e);
+            }
+        }
+        curia::info!("a remote address was saved", { "repo_id": repo_id });
+        self.events.publish(AppEvent::RepoUpdated {
+            repo_id: repo_id.to_string(),
+        });
+        drop(changes);
+        self.write_backup().await;
+        Ok(before)
+    }
+
+    // Takes `connect` back. Each part is tried, also when one before it fails.
+    pub(crate) async fn disconnect(
+        &self,
+        repo_id: &str,
+        before: BeforeSync,
+    ) -> Result<(), anyhow::Error> {
+        let changes = self.changes.lock().await;
+        let restored = {
+            let _held = self.write_lock(repo_id).lock_owned().await;
+            self.provisioner.forget_fetched(&before.root).await;
+            self.provisioner
+                .restore_config(&before.root, before.config)
+                .await
+        };
+        let mut repos = self.stored()?;
+        let mut kept = Ok(());
+        // A repo that went meanwhile took its token with it.
+        if let Some(repo) = repos.iter_mut().find(|repo| repo.id == repo_id) {
+            repo.settings.sync_on = before.sync_on;
+            repo.settings.sync_branch = before.sync_branch;
+            kept = self
+                .put_token(repo_id, before.token.as_deref())
+                .and(self.store_list(&repos));
+            self.events.publish(AppEvent::RepoUpdated {
+                repo_id: repo_id.to_string(),
+            });
+        }
+        drop(changes);
+        self.write_backup().await;
+        restored.and(kept)
+    }
+
+    fn put_token(&self, repo_id: &str, token: Option<&str>) -> Result<(), anyhow::Error> {
+        match token {
+            Some(token) => self.tokens.set(repo_id, token),
+            None => self.tokens.delete(repo_id),
+        }
+    }
+
     // The config of the repo, and the list when the first address turns sync on: both or neither.
+    // Gives the config from before.
     async fn write_address(
         &self,
         repo_id: &str,
@@ -293,21 +481,198 @@ impl RepoService {
         address: &str,
         synced: Option<String>,
         list: Option<&Vec<Repo>>,
-    ) -> Result<(), anyhow::Error> {
+    ) -> Result<Vec<u8>, anyhow::Error> {
         let _held = self.write_lock(repo_id).lock_owned().await;
         // The words of git can hold the address.
         let config = self
             .provisioner
             .set_address(root, address, synced)
             .await
-            .map_err(|_| anyhow::anyhow!("Folium could not write the address into this repo."))?;
+            .map_err(|_| {
+                anyhow::anyhow!("Folium could not write the address into this notebook.")
+            })?;
         if let Some(repos) = list
             && let Err(e) = self.store_list(repos)
         {
             self.provisioner.restore_config(root, config).await?;
             return Err(e);
         }
+        Ok(config)
+    }
+
+    // Turns the backup file on or off. It is on only where the system has a backup of apps.
+    pub fn back_up(&self, on: bool) {
+        self.backup.turn(on);
+    }
+
+    // On a phone with no list and no settings of its own, the backup file gives both. Runs
+    // before anything reads them. A start that is cut off here does it again.
+    pub fn import_backup(&self) {
+        if !self.backup.is_on() || self.holds(Self::LIST) || self.holds(Self::SETTINGS) {
+            return;
+        }
+        if let Err(e) = self.import() {
+            self.backup.hold();
+            curia::warn!("the backup was not read", { "kind": BackupService::kind(&e) });
+        }
+    }
+
+    fn import(&self) -> Result<(), anyhow::Error> {
+        let file = match self.backup.state()? {
+            BackupState::Read(file) => file,
+            BackupState::None => return Ok(()),
+            BackupState::Damaged | BackupState::Later => {
+                curia::warn!("the backup cannot be read by this version");
+                return Ok(());
+            }
+        };
+        let mut ids = HashSet::new();
+        let waiting: Vec<BackupRepo> = file
+            .repos
+            .into_iter()
+            .filter_map(Self::usable)
+            .filter(|repo| ids.insert(repo.id.clone()))
+            .collect();
+        self.backup.store_waiting(&waiting)?;
+        // Last, because a start with settings does not read the backup again.
+        let kept = file.settings;
+        let settings = AppSettings {
+            device_name: tauri_plugin_os::hostname(),
+            author_name: kept.author_name,
+            author_email: kept.author_email,
+            show_marks: kept.show_marks,
+            external_content: kept.external_content,
+            relay_address: kept
+                .relay_address
+                .and_then(|address| RelayAddress::check(&address).ok()),
+            ..AppSettings::default()
+        };
+        self.store(Self::SETTINGS, &settings)?;
+        curia::info!("the backup was read", { "count": waiting.len() });
         Ok(())
+    }
+
+    // The file comes from outside this run, so nothing in it is taken on trust.
+    fn usable(mut repo: BackupRepo) -> Option<BackupRepo> {
+        repo.address = BackupAddress::of(&repo.address)?;
+        // The id names files and folders on this phone.
+        if !Uuid::parse_str(&repo.id).is_ok_and(|id| id.to_string() == repo.id) {
+            return None;
+        }
+        if repo.name.trim().is_empty() {
+            repo.name = Self::name_in(&repo.address).to_string();
+        }
+        let inbox = RepoPath::new(&repo.inbox_folder).and_then(|path| path.check_portable());
+        if inbox.is_err() {
+            repo.inbox_folder = RepoSettings::default().inbox_folder;
+        }
+        Some(repo)
+    }
+
+    fn holds(&self, name: &str) -> bool {
+        self.paths.data_dir.join(name).is_file()
+    }
+
+    // At a start: a download that was cut off between the list and the waiting list is finished,
+    // and the file is written, which a phone from before has none of.
+    pub async fn settle_backup(&self) {
+        if !self.backup.is_on() {
+            return;
+        }
+        {
+            let _changes = self.changes.lock().await;
+            match self.stored() {
+                Ok(repos) => {
+                    for repo in repos {
+                        self.stop_waiting(&repo.id);
+                    }
+                }
+                Err(e) => {
+                    curia::warn!("the list was not read", { "kind": BackupService::kind(&e) })
+                }
+            }
+        }
+        // A phone with nothing of its own leaves a file that it could not read as it is.
+        if self.holds(Self::LIST)
+            || self.holds(Self::SETTINGS)
+            || self.backup.waiting_path().exists()
+        {
+            self.write_backup().await;
+        }
+    }
+
+    // Takes a repo out of the waiting list. The caller holds the lock of the list. A write that
+    // fails is done again at the next start.
+    fn stop_waiting(&self, id: &str) {
+        let taken = self.backup.waiting().and_then(|mut waiting| {
+            let before = waiting.len();
+            waiting.retain(|repo| repo.id != id);
+            if waiting.len() == before {
+                return Ok(false);
+            }
+            self.backup.store_waiting(&waiting)?;
+            Ok(true)
+        });
+        match taken {
+            Ok(true) => self.events.publish(AppEvent::WaitingChanged),
+            Ok(false) => {}
+            Err(e) => curia::warn!("the waiting list was not written", {
+                "repo_id": id,
+                "kind": BackupService::kind(&e),
+            }),
+        }
+    }
+
+    pub async fn waiting(&self) -> Result<Vec<WaitingRepo>, anyhow::Error> {
+        Ok(self
+            .backup
+            .waiting()?
+            .into_iter()
+            .map(|repo| WaitingRepo {
+                id: repo.id,
+                name: repo.name,
+                address: repo.address,
+                color: repo.color,
+                dye: repo.dye,
+                icon: repo.icon,
+            })
+            .collect())
+    }
+
+    // Removes a repo from the waiting list. Nothing on a server changes.
+    pub async fn remove_waiting(&self, id: &str) -> Result<(), anyhow::Error> {
+        if !self.backup.is_on() {
+            return Ok(());
+        }
+        let changes = self.changes.lock().await;
+        let mut waiting = self.backup.waiting()?;
+        waiting.retain(|repo| repo.id != id);
+        self.backup.store_waiting(&waiting)?;
+        self.events.publish(AppEvent::WaitingChanged);
+        drop(changes);
+        self.write_backup().await;
+        Ok(())
+    }
+
+    // Never fails the action that made the change. It takes no lock of the list, because it
+    // reads the git config of each repo.
+    async fn write_backup(&self) {
+        if !self.backup.may_write() {
+            return;
+        }
+        let _writing = self.backup.writing().await;
+        // The waiting list is read first: a repo that is listed meanwhile is then in both.
+        let written = async {
+            let waiting = self.backup.waiting()?;
+            let repos = self.stored()?;
+            let settings = self.load(Self::SETTINGS)?.unwrap_or_default();
+            self.backup.write(&repos, waiting, settings).await?;
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Err(e) = written {
+            curia::warn!("the backup was not written", { "kind": BackupService::kind(&e) });
+        }
     }
 
     // Keeps the list from changing while the guard lives.
@@ -372,19 +737,56 @@ impl RepoService {
         token: Option<String>,
         sync: bool,
         stop: Option<&StopFlag>,
+        origin: ListOrigin<'_>,
     ) -> Result<Repo, anyhow::Error> {
+        let (wanted, made) = match origin {
+            ListOrigin::Folder => (None, None),
+            ListOrigin::Made { name, dye, icon } => (None, Some((name, dye, icon))),
+            ListOrigin::Waiting(repo) => (Some(repo), None),
+        };
         let mut repos = self.stored()?;
-        // A folder that was in the list before gets its id again, and with it its trash.
-        if let Some(former) = self.removed()?.remove(&self.key(&root))
+        // A waiting repo keeps its id, by which a start knows that it is in the list. A folder
+        // that was in the list before gets its id again, and with it its trash.
+        if let Some(wanted) = wanted {
+            id = wanted.id.clone();
+        } else if let Some(former) = self.removed()?.remove(&self.key(&root))
             && repos.iter().all(|repo| repo.id != former)
         {
             id = former;
         }
-        let mut settings = RepoSettings::default();
-        if sync && let Some(branch) = self.provisioner.remote_branch(&root).await? {
+        let mut settings = wanted.map_or_else(RepoSettings::default, |wanted| RepoSettings {
+            color: wanted.color,
+            dye: wanted.dye.clone(),
+            icon: wanted.icon.clone(),
+            sync_on: false,
+            sync_branch: None,
+            sync_idle_secs: RepoSettings::move_pause(wanted.sync_idle_secs, wanted.pause_moved),
+            commit_message: wanted.commit_message.clone(),
+            deletion_limit: wanted.deletion_limit,
+            inbox_folder: wanted.inbox_folder.clone(),
+            ..RepoSettings::default()
+        });
+        let mut given_name = None;
+        if let Some((name, dye, icon)) = made {
+            given_name = name;
+            settings.follow_dye(dye);
+            settings.icon = icon;
+        }
+        // A waiting repo keeps the switch that the backup holds.
+        let branch = match wanted {
+            Some(wanted) if wanted.sync_on => self.provisioner.remote_branch(&root).await?,
+            Some(_) => None,
+            None => self.provisioner.added_branch(&root, sync).await?,
+        };
+        if let Some(branch) = branch {
             settings.sync_on = true;
             settings.sync_branch = Some(branch);
         }
+        // Read before the repo is listed, so that nothing can fail after it.
+        let used = match wanted {
+            Some(_) => self.provisioner.current_branch(&root).await?,
+            None => None,
+        };
         // The last moment at which a cancel can still keep the repo out.
         if stop.is_some_and(StopFlag::is_stopped) {
             return Err(SyncError::Stopped.into());
@@ -394,7 +796,10 @@ impl RepoService {
         }
         let repo = Repo {
             id,
-            name: Self::name_of(&root),
+            name: wanted
+                .map(|wanted| wanted.name.clone())
+                .or(given_name)
+                .unwrap_or_else(|| Self::name_of(&root)),
             root: root.to_string_lossy().into_owned(),
             missing: false,
             settings,
@@ -404,6 +809,18 @@ impl RepoService {
         self.events.publish(AppEvent::RepoAdded {
             repo_id: repo.id.clone(),
         });
+        if let Some(wanted) = wanted {
+            self.stop_waiting(&repo.id);
+            if let Some(branch) = &wanted.branch
+                && used.as_ref() != Some(branch)
+            {
+                self.events.publish(AppEvent::BranchMissing(BranchMissing {
+                    repo_id: repo.id.clone(),
+                    wanted: branch.clone(),
+                    used,
+                }));
+            }
+        }
         Ok(repo)
     }
 
@@ -414,7 +831,7 @@ impl RepoService {
 
     // Forgets the repo and its token. It touches no file of the repo.
     pub async fn remove(&self, repo_id: &str) -> Result<(), anyhow::Error> {
-        let _changes = self.changes.lock().await;
+        let changes = self.changes.lock().await;
         let mut repos = self.stored()?;
         if let Some(repo) = repos.iter().find(|repo| repo.id == repo_id) {
             let mut removed = self.removed()?;
@@ -427,7 +844,10 @@ impl RepoService {
         self.events.publish(AppEvent::RepoRemoved {
             repo_id: repo_id.to_string(),
         });
-        self.tokens.delete(repo_id)
+        let forgotten = self.tokens.delete(repo_id);
+        drop(changes);
+        self.write_backup().await;
+        forgotten
     }
 
     pub async fn update(
@@ -436,14 +856,14 @@ impl RepoService {
         name: String,
         mut settings: RepoSettings,
     ) -> Result<Repo, anyhow::Error> {
-        let _changes = self.changes.lock().await;
+        let changes = self.changes.lock().await;
         let mut repos = self.stored()?;
         let Some(repo) = repos.iter_mut().find(|repo| repo.id == repo_id) else {
-            anyhow::bail!("there is no repo with that id");
+            anyhow::bail!("there is no notebook with that id");
         };
         RepoPath::new(&settings.inbox_folder)?.check_portable()?;
         if name.trim().is_empty() {
-            anyhow::bail!("a repo needs a name");
+            anyhow::bail!("a notebook needs a name");
         }
         // Sync works only on the branch that was active when it was turned on.
         if settings.sync_on && !repo.settings.sync_on {
@@ -451,6 +871,14 @@ impl RepoService {
                 .provisioner
                 .current_branch(Path::new(&repo.root))
                 .await?;
+        }
+        // Values of a later version are those of the list, not of the page.
+        settings.other = std::mem::take(&mut repo.settings.other);
+        // The page never sees the mark.
+        settings.pause_moved = true;
+        if settings.dye != repo.settings.dye {
+            let dye = settings.dye.take();
+            settings.follow_dye(dye);
         }
         repo.name = name;
         repo.settings = settings;
@@ -460,6 +888,8 @@ impl RepoService {
         self.events.publish(AppEvent::RepoUpdated {
             repo_id: repo_id.to_string(),
         });
+        drop(changes);
+        self.write_backup().await;
         Ok(updated)
     }
 
@@ -485,11 +915,27 @@ impl RepoService {
         )
     }
 
+    // A file that cannot be read gives the default.
+    pub fn keeps_running(&self) -> bool {
+        match self.load::<AppSettings>(Self::SETTINGS) {
+            Ok(Some(settings)) => settings.keep_running,
+            _ => AppSettings::default().keep_running,
+        }
+    }
+
     pub async fn app_settings(&self) -> Result<AppSettings, anyhow::Error> {
         Ok(self.load(Self::SETTINGS)?.unwrap_or_else(|| AppSettings {
             device_name: tauri_plugin_os::hostname(),
             ..AppSettings::default()
         }))
+    }
+
+    // Whether this device syncs no notebook at all. A file that cannot be read stops nothing.
+    pub fn sync_paused(&self) -> bool {
+        self.load::<AppSettings>(Self::SETTINGS)
+            .ok()
+            .flatten()
+            .is_some_and(|settings| settings.sync_paused)
     }
 
     // What the setup step is filled with on a system that has git settings.
@@ -501,8 +947,10 @@ impl RepoService {
         &self,
         settings: AppSettings,
     ) -> Result<AppSettings, anyhow::Error> {
-        let _changes = self.changes.lock().await;
+        let changes = self.changes.lock().await;
         self.store(Self::SETTINGS, &settings)?;
+        drop(changes);
+        self.write_backup().await;
         Ok(settings)
     }
 
@@ -511,7 +959,7 @@ impl RepoService {
             .into_iter()
             .find(|repo| repo.id == repo_id)
             .map(|repo| PathBuf::from(repo.root))
-            .ok_or_else(|| anyhow::anyhow!("there is no repo with that id"))
+            .ok_or_else(|| anyhow::anyhow!("there is no notebook with that id"))
     }
 
     pub fn is_own(&self, root: &Path) -> bool {
@@ -562,6 +1010,10 @@ impl RepoService {
                 .to_full(&repo.root)?
                 .to_string_lossy()
                 .into_owned();
+            let settings = &mut repo.settings;
+            settings.sync_idle_secs =
+                RepoSettings::move_pause(settings.sync_idle_secs, settings.pause_moved);
+            settings.pause_moved = true;
         }
         Ok(repos)
     }
@@ -642,11 +1094,11 @@ impl RepoService {
     fn free_root(taken: &[PathBuf], raw: &str) -> Result<PathBuf, anyhow::Error> {
         let root: PathBuf = Path::new(raw).components().collect();
         if !root.is_absolute() {
-            anyhow::bail!("the repo folder needs a full path");
+            anyhow::bail!("the notebook folder needs a full path");
         }
         if Self::is_staging(&Self::name_of(&root)) {
             anyhow::bail!(
-                "a repo folder cannot have a name that starts with {}",
+                "a notebook folder cannot have a name that starts with {}",
                 Self::STAGING
             );
         }
@@ -656,7 +1108,7 @@ impl RepoService {
             real.starts_with(&other) || other.starts_with(&real)
         });
         if taken {
-            anyhow::bail!("this folder is inside another repo of the list, or holds one");
+            anyhow::bail!("this folder is inside another notebook of the list, or holds one");
         }
         Ok(root)
     }

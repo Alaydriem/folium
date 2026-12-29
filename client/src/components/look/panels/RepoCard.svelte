@@ -1,11 +1,14 @@
 <script lang="ts">
     import Glyph from "../parts/Glyph.svelte";
+    import type { IconName } from "../parts/IconName";
+    import RepoSign from "../parts/RepoSign.svelte";
     import RoundButton from "../parts/RoundButton.svelte";
 
     interface Props {
         name?: string;
         // A CSS color value made of a token.
         color?: string;
+        icon?: IconName | null;
         // The state of the sync, in words.
         detail?: string;
         note?: string;
@@ -17,6 +20,7 @@
     let {
         name = "",
         color = "var(--color-accent)",
+        icon = null,
         detail = "",
         note = "",
         selected = false,
@@ -27,7 +31,7 @@
 
 <div class={["repo-card", { selected }]}>
     <button type="button" class="choose" aria-current={selected} onclick={onchoose}>
-        <span class="mark" aria-hidden="true" style:background={color}></span>
+        <RepoSign {color} {icon} />
         <span class="words">
             <span class="name">{name}</span>
             <span class="detail">{detail}</span>
@@ -65,13 +69,6 @@
         min-width: 0;
         padding: var(--size-14) var(--size-16);
         border-radius: var(--radius-card);
-    }
-
-    .mark {
-        flex: none;
-        width: var(--size-22);
-        height: var(--size-22);
-        border-radius: var(--size-20) var(--size-20) var(--size-20) var(--size-4);
     }
 
     .words {

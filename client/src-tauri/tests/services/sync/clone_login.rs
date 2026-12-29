@@ -1,8 +1,8 @@
 use folium_lib::services::sync::CloneLogin;
 
-const SSH: &str = "The server did not accept an SSH key. Load a key that can see this repo into \
+const SSH: &str = "The server did not accept an SSH key. Load a key that can see this repository into \
                    your SSH agent and try again.";
-const NEEDS: &str = "This repo needs an access token.";
+const NEEDS: &str = "This repository needs an access token.";
 const REFUSED: &str = "The server refused the access token. Check the token and try again.";
 
 #[test]

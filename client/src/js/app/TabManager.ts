@@ -25,6 +25,7 @@ export class TabManager {
 
     private closed: { tab: TabState; at: number }[] = [];
     private opened = new Set<(target: TabTarget) => void>();
+    private shown = new Set<() => void>();
     private queue: Promise<unknown> = Promise.resolve();
     private writes: Promise<unknown> = Promise.resolve();
 
@@ -56,35 +57,73 @@ export class TabManager {
         return () => this.opened.delete(listener);
     }
 
+    // Hears of every ask to show a tab: a target, a chosen tab, or a step in one. A restore of
+    // the kept tabs is no such ask.
+    onShow(listener: () => void): () => void {
+        this.shown.add(listener);
+        return () => this.shown.delete(listener);
+    }
+
     // A tab that shows the target is selected, except for a `copy`. Without `newTab` the active
-    // tab moves to it.
-    open(target: TabTarget, options: { newTab?: boolean; copy?: boolean } = {}): Promise<void> {
+    // tab moves to it. With `replace` the active tab has it instead of its place of now, so that
+    // back passes over that place.
+    open(
+        target: TabTarget,
+        options: { newTab?: boolean; copy?: boolean; replace?: boolean } = {},
+    ): Promise<void> {
         // Told at once, so that the order of the calls is the order that is heard.
         this.opened.forEach((listener) => listener(target));
+        this.told();
         return this.run(async () => {
             const { tabs } = get(this.store);
-            const shown = options.copy
-                ? undefined
-                : tabs.find((tab) => TabState.same(TabState.target(tab), target));
+            const shown =
+                options.copy || options.replace
+                    ? undefined
+                    : tabs.find((tab) => TabState.same(TabState.target(tab), target));
             if (shown) return this.apply(tabs, shown.id);
             const active = this.activeTab();
             if (!active || (options.newTab && TabState.target(active))) {
                 const tab = new TabState(this.newId(), [target]);
                 return this.apply([...tabs, tab], tab.id);
             }
-            const history = [...active.history.slice(0, active.index + 1), target];
+            const kept = active.index + (options.replace ? 0 : 1);
+            const history = [...active.history.slice(0, kept), target];
             await this.replace(new TabState(active.id, history, history.length - 1, active.pinned));
         });
     }
 
+    // Puts a target where the tab is now, and keeps the places before and after it. The chosen
+    // tab stays chosen. False when the tab is gone or its screen did not save.
+    exchange(tabId: string, target: TabTarget): Promise<boolean> {
+        return this.run(async () => {
+            const tab = get(this.store).tabs.find((entry) => entry.id === tabId);
+            if (!tab || !(await this.saveScreen(tabId))) return false;
+            const { history, index, pinned } = tab;
+            const places = history.map((at, place) => (place === index ? target : at));
+            const next = new TabState(tabId, places, index, pinned);
+            const { tabs, activeId } = get(this.store);
+            if (activeId === tabId) {
+                this.opened.forEach((listener) => listener(target));
+                this.told();
+            }
+            await this.apply(
+                tabs.map((entry) => (entry.id === tabId ? next : entry)),
+                activeId,
+            );
+            return true;
+        });
+    }
+
     // Selects a tab that shows this screen of the repo, whatever it is narrowed to. A screen with
-    // no tab opens in a new one.
-    async reveal(target: TabTarget): Promise<void> {
+    // no tab opens in a new one. With `anyRepo` a tab of another repo shows the screen too.
+    async reveal(target: TabTarget, { anyRepo = false } = {}): Promise<void> {
         await this.queue;
         const { tabs, activeId } = get(this.store);
         const shown = tabs.filter((tab) => {
             const at = TabState.target(tab);
-            return at?.kind === target.kind && at.repoId === target.repoId;
+            // A tab of one note's graph is not one of all notebooks.
+            const same = anyRepo ? at?.path === target.path : at?.repoId === target.repoId;
+            return at?.kind === target.kind && same;
         });
         const tab = shown.find((entry) => entry.id === activeId) ?? shown[0];
         if (!tab) return this.open(target, { newTab: true });
@@ -95,6 +134,7 @@ export class TabManager {
 
     // An empty tab, which the next target fills.
     blank(): Promise<void> {
+        this.told();
         return this.run(async () => {
             const { tabs } = get(this.store);
             const empty = tabs.find((tab) => !TabState.target(tab));
@@ -104,6 +144,7 @@ export class TabManager {
     }
 
     select(id: string): Promise<void> {
+        this.told();
         return this.run(async () => {
             const { tabs } = get(this.store);
             if (tabs.some((tab) => tab.id === id)) await this.apply(tabs, id);
@@ -125,6 +166,7 @@ export class TabManager {
 
     // Selects the tab that is `step` places from the active one, around the ends.
     cycle(step: number): Promise<void> {
+        this.told();
         return this.run(async () => {
             const { tabs, activeId } = get(this.store);
             if (tabs.length === 0) return;
@@ -157,6 +199,7 @@ export class TabManager {
     }
 
     reopen(): Promise<void> {
+        this.told();
         return this.run(async () => {
             const last = this.closed.pop();
             if (!last) return;
@@ -177,11 +220,15 @@ export class TabManager {
     // Points every place at or inside `from` to its new path. The caller saves the screens
     // before it renames the files.
     rename(repoId: string, from: string, to: string): Promise<void> {
-        const moved = (target: TabTarget) =>
-            target.repoId === repoId &&
-            (target.path === from || target.path?.startsWith(`${from}/`))
-                ? { ...target, path: to + target.path.slice(from.length) }
-                : target;
+        const inside = (path?: string) => path === from || !!path?.startsWith(`${from}/`);
+        const renamed = (path: string) => to + path.slice(from.length);
+        const moved = (target: TabTarget) => {
+            if (target.repoId !== repoId) return target;
+            const next = { ...target };
+            if (inside(next.path)) next.path = renamed(next.path!);
+            if (inside(next.set)) next.set = renamed(next.set!);
+            return next;
+        };
         const change = (tab: TabState) =>
             new TabState(tab.id, tab.history.map(moved), tab.index, tab.pinned);
         // In turn with the other changes, because one that runs now would put old paths back.
@@ -223,6 +270,7 @@ export class TabManager {
     }
 
     private step(by: number): Promise<void> {
+        this.told();
         return this.run(async () => {
             const active = this.activeTab();
             if (!active || !active.history[active.index + by]) return;
@@ -278,6 +326,10 @@ export class TabManager {
                 await warn("the open tabs were not saved", { error: String(error) });
             }
         });
+    }
+
+    private told(): void {
+        this.shown.forEach((listener) => listener());
     }
 
     private run<T>(change: () => Promise<T>): Promise<T> {

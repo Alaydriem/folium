@@ -8,37 +8,30 @@ use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use tauri_plugin_curia::curia;
 
-use super::{NoteStamp, TextQuery, TextState};
+use super::NoteStamp;
 use crate::services::links::{FileSet, IndexedNote, LinkForm, ParsedLink, StoredLink, Unread};
 
-// What Folium knows of the notes of one repo, in a SQLite file. It can always be made again from
-// the notes. After an error it answers with nothing and `failed` is true.
+// The names, stamps and links of the notes of one repo, in a SQLite file. It can always be made
+// again from the notes. After an error it answers with nothing and `failed` is true.
 pub struct IndexStore {
     connection: Mutex<Connection>,
     failed: AtomicBool,
 }
 
 impl IndexStore {
-    // Raise it when the tables change, or when `NoteParser` or `TextFold` give another result.
-    const VERSION: i64 = 1;
-    // The text of a larger note stays out of the search index: putting it in would hold up the
-    // questions for too long.
-    const LARGEST_TEXT: u64 = 1024 * 1024;
-    // More beginnings than these are in nearly every note.
-    const MOST_BEGINNINGS: usize = 200;
+    // Raise it when the tables change, or when `NoteParser` gives another result.
+    const VERSION: i64 = 2;
     const TABLES: &'static str = "
         CREATE TABLE repo (root TEXT NOT NULL);
         CREATE TABLE files (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            id INTEGER PRIMARY KEY,
             path TEXT NOT NULL UNIQUE,
             size INTEGER NOT NULL,
             modified INTEGER NOT NULL,
             settled INTEGER NOT NULL,
             unread TEXT,
-            may_pass INTEGER NOT NULL,
-            text INTEGER NOT NULL
+            may_pass INTEGER NOT NULL
         );
-        CREATE INDEX files_by_text ON files (text);
         CREATE TABLE links (
             file INTEGER NOT NULL,
             place INTEGER NOT NULL,
@@ -56,11 +49,6 @@ impl IndexStore {
             PRIMARY KEY (file, place)
         ) WITHOUT ROWID;
         CREATE INDEX links_by_name ON links (name);
-        CREATE VIRTUAL TABLE texts USING fts5 (
-            text, content = '', contentless_delete = 1, detail = none,
-            tokenize = 'trigram case_sensitive 1'
-        );
-        CREATE VIRTUAL TABLE text_groups USING fts5vocab (texts, 'row');
     ";
     const LINK: &'static str = "files.path, links.is_wiki, links.raw, links.target_from, \
         links.target_to, links.target, links.heading, links.angled, links.starts, links.ends, \
@@ -148,16 +136,13 @@ impl IndexStore {
         });
     }
 
-    // The files changed and are read later: their links stay until then, their text does not count.
+    // The files changed and are read later: their links stay until then.
     pub fn outdate(&self, paths: &[String]) {
         self.change(|changes| {
             for path in paths {
-                if let Some((id, _)) = Self::find(changes, path)? {
-                    Self::forget_text(changes, id)?;
-                    changes
-                        .prepare_cached("UPDATE files SET settled = 0, text = ?2 WHERE id = ?1")?
-                        .execute(params![id, TextState::Left as i64])?;
-                }
+                changes
+                    .prepare_cached("UPDATE files SET settled = 0 WHERE path = ?1")?
+                    .execute([path])?;
             }
             Ok(())
         });
@@ -206,105 +191,6 @@ impl IndexStore {
     // The links whose target has the file name `name` or `other`, both as `FileSet::loose` gives.
     pub fn links_named(&self, name: &str, other: &str) -> Vec<(String, StoredLink)> {
         self.select_links("links.name IN (?1, ?2)", &[name, other])
-    }
-
-    // The notes that can hold the folded text `query`. Only reading them tells which do.
-    pub fn candidates(&self, query: &str) -> Vec<String> {
-        let query = TextQuery::new(query);
-        self.ask(|connection| {
-            let wanted = if query.is_short() {
-                let (from, to) = query.range();
-                let groups: Vec<String> = connection
-                    .prepare_cached(
-                        "SELECT term FROM text_groups WHERE term >= ?1 AND term < ?2 LIMIT ?3",
-                    )?
-                    .query_map(params![from, to, Self::MOST_BEGINNINGS as i64 + 1], |row| {
-                        row.get(0)
-                    })?
-                    .collect::<Result<_, _>>()?;
-                match groups.len() {
-                    0 => None,
-                    count if count > Self::MOST_BEGINNINGS => {
-                        return connection
-                            .prepare_cached("SELECT path FROM files WHERE unread IS NULL")?
-                            .query_map([], |row| row.get(0))?
-                            .collect();
-                    }
-                    _ => Some(TextQuery::any_group(&groups)),
-                }
-            } else {
-                Some(query.every_group())
-            };
-            let mut paths: Vec<String> = connection
-                .prepare_cached("SELECT path FROM files WHERE text != ?1 AND unread IS NULL")?
-                .query_map([TextState::Indexed as i64], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            if let Some(wanted) = wanted {
-                let found: Vec<String> = connection
-                    .prepare_cached(
-                        "SELECT files.path FROM texts JOIN files ON files.id = texts.rowid
-                         WHERE texts MATCH ?1 AND files.text = ?2",
-                    )?
-                    .query_map(params![wanted, TextState::Indexed as i64], |row| row.get(0))?
-                    .collect::<Result<_, _>>()?;
-                paths.extend(found);
-            }
-            Ok(paths)
-        })
-    }
-
-    // Some of the files whose text is not in the search index yet: at least one when there is one,
-    // and then not more than `bytes` together.
-    pub fn waiting(&self, bytes: u64) -> Vec<(i64, String)> {
-        self.ask(|connection| {
-            let mut statement = connection
-                .prepare_cached("SELECT id, path, size FROM files WHERE text = ?1 LIMIT 256")?;
-            let mut rows = statement.query([TextState::Waiting as i64])?;
-            let mut found = Vec::new();
-            let mut total = 0;
-            while let Some(row) = rows.next()? {
-                total += row.get::<_, i64>(2)? as u64;
-                if !found.is_empty() && total > bytes {
-                    break;
-                }
-                found.push((row.get(0)?, row.get(1)?));
-            }
-            Ok(found)
-        })
-    }
-
-    pub fn count_waiting(&self) -> u64 {
-        self.ask(|connection| {
-            connection.query_row(
-                "SELECT count(*) FROM files WHERE text = ?1",
-                [TextState::Waiting as i64],
-                |row| row.get::<_, i64>(0).map(|count| count as u64),
-            )
-        })
-    }
-
-    // Takes in folded texts by the number that `waiting` gave. A file that was put in again since
-    // then has another number, and an old text does not count for it.
-    pub fn put_texts(&self, texts: &[(i64, Option<String>)]) {
-        self.change(|changes| {
-            for (id, text) in texts {
-                let state = match text {
-                    Some(_) => TextState::Indexed,
-                    None => TextState::Left,
-                };
-                let known = changes
-                    .prepare_cached("UPDATE files SET text = ?2 WHERE id = ?1 AND text = ?3")?
-                    .execute(params![id, state as i64, TextState::Waiting as i64])?;
-                if let Some(text) = text
-                    && known > 0
-                {
-                    changes
-                        .prepare_cached("INSERT INTO texts (rowid, text) VALUES (?1, ?2)")?
-                        .execute(params![id, TextQuery::stored(text)])?;
-                }
-            }
-            Ok(())
-        });
     }
 
     fn new(connection: Connection) -> Self {
@@ -366,27 +252,17 @@ impl IndexStore {
         });
     }
 
-    fn find(changes: &Transaction, path: &str) -> Result<Option<(i64, i64)>, rusqlite::Error> {
+    fn find(changes: &Transaction, path: &str) -> Result<Option<i64>, rusqlite::Error> {
         changes
-            .prepare_cached("SELECT id, text FROM files WHERE path = ?1")?
-            .query_row([path], |row| Ok((row.get(0)?, row.get(1)?)))
+            .prepare_cached("SELECT id FROM files WHERE path = ?1")?
+            .query_row([path], |row| row.get(0))
             .optional()
     }
 
-    fn forget_text(changes: &Transaction, id: i64) -> Result<(), rusqlite::Error> {
-        changes
-            .prepare_cached(
-                "DELETE FROM texts WHERE rowid = (SELECT id FROM files WHERE id = ?1 AND text = ?2)",
-            )?
-            .execute(params![id, TextState::Indexed as i64])?;
-        Ok(())
-    }
-
     fn take_out(changes: &Transaction, path: &str) -> Result<(), rusqlite::Error> {
-        let Some((id, _)) = Self::find(changes, path)? else {
+        let Some(id) = Self::find(changes, path)? else {
             return Ok(());
         };
-        Self::forget_text(changes, id)?;
         changes
             .prepare_cached("DELETE FROM links WHERE file = ?1")?
             .execute([id])?;
@@ -408,15 +284,10 @@ impl IndexStore {
         // A file that could not even be looked at is read again at the next chance.
         let stamp = stamp.unwrap_or_else(|| NoteStamp::new(0, 0, false));
         let may_pass = unread.is_some_and(|unread| unread.may_pass);
-        let state = if unread.is_some() || stamp.size > Self::LARGEST_TEXT {
-            TextState::Left
-        } else {
-            TextState::Waiting
-        };
         changes
             .prepare_cached(
-                "INSERT INTO files (path, size, modified, settled, unread, may_pass, text)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT INTO files (path, size, modified, settled, unread, may_pass)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?
             .execute(params![
                 path,
@@ -425,7 +296,6 @@ impl IndexStore {
                 stamp.settled && !may_pass,
                 unread.map(|unread| &unread.reason),
                 may_pass,
-                state as i64,
             ])?;
         let Ok(note) = note else {
             return Ok(());

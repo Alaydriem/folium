@@ -151,7 +151,11 @@ async fn the_watcher_starts_and_stops_with_the_repo_events() {
     let root = fixture.root.to_string_lossy().into_owned();
     fixture
         .repos
-        .add(AddRepo::Open { root, sync: false })
+        .add(AddRepo::Open {
+            root,
+            sync: false,
+            make: false,
+        })
         .await
         .unwrap();
     tokio::time::sleep(pause).await;

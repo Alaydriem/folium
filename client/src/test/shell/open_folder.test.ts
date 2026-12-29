@@ -34,11 +34,11 @@ describe("open a folder", () => {
         const add = vi.spyOn(world.api, "addRepo");
         await show();
         const sync = within(await dialog()).getByRole("switch", {
-            name: "Keep this repo in sync",
+            name: "Keep this notebook in sync",
         });
         expect(sync).toBeChecked();
         expect(sync).toHaveAccessibleDescription(
-            "Folium commits and pushes every changed file in this repo.",
+            "Folium sends and receives every changed file in this notebook.",
         );
         expect(add).not.toHaveBeenCalled();
 
@@ -70,10 +70,46 @@ describe("open a folder", () => {
         await waitFor(() => expect(added()?.settings.sync_on).toBe(true));
     });
 
-    it("adds a folder with no remote at once, with sync off", async () => {
+    it("adds a folder with no remote at once, and keeps its versions", async () => {
         await show();
         await waitFor(() => expect(added()).toBeDefined());
-        expect(added()?.settings.sync_on).toBe(false);
+        expect(added()?.settings.sync_on).toBe(true);
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    const plainTitle = "This folder has no history yet.";
+    const larger = "This folder is part of a larger git folder. Open that folder instead.";
+
+    it("asks before it adds git to a folder, and then adds it", async () => {
+        world.api.plainFolders.add(ROOT);
+        const add = vi.spyOn(world.api, "addRepo");
+        await show();
+        const asked = within(await dialog());
+        asked.getByRole("heading", { name: plainTitle });
+        asked.getByText(
+            "Folium adds a hidden folder named .git and keeps versions there. " +
+                "It changes none of your files.",
+        );
+        expect(add).not.toHaveBeenCalled();
+
+        await press("Use this folder");
+
+        await waitFor(() => expect(added()).toBeDefined());
+        expect(add).toHaveBeenCalledWith({ kind: "Open", root: ROOT, sync: false, make: true });
+    });
+
+    it("does not take a folder that is part of a larger git folder", async () => {
+        world.api.plainFolders.add(ROOT);
+        world.api.insideFolders.add(ROOT);
+        const add = vi.spyOn(world.api, "addRepo");
+        await show();
+        const asked = within(await dialog());
+
+        asked.getByText(larger);
+
+        expect(asked.queryByRole("button", { name: "Use this folder" })).toBeNull();
+        expect(asked.queryByRole("button", { name: "Add" })).toBeNull();
+        await press("Cancel");
+        expect(add).not.toHaveBeenCalled();
     });
 });

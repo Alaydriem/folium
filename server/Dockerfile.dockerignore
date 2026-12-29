@@ -1,0 +1,10 @@
+# Only these go into the build.
+*
+!Cargo.toml
+!Cargo.lock
+!common
+!server
+!client/src-tauri/Cargo.toml
+!client/plugins/page-picture/Cargo.toml
+!client/plugins/phone-sync/Cargo.toml
+server/data

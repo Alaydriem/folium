@@ -16,6 +16,8 @@
         // When given, the words are a button, such as for a decision that waits.
         onopen?: () => void;
         onsettings?: () => void;
+        // Shows "Set up sync" below the words.
+        onsetup?: () => void;
     }
     let {
         state = "done",
@@ -24,6 +26,7 @@
         settingsLabel = "Settings",
         onopen,
         onsettings,
+        onsetup,
     }: Props = $props();
 
     const look = $derived(state ? SyncLineLook.all[state] : null);
@@ -39,11 +42,18 @@
 <div class={["sync", state]}>
     <!-- A passing minute is not news, so the resting state is not announced. -->
     {#if state}
-        <div class="status" role="status" aria-live={state === "done" ? "off" : "polite"}>
+        <div
+            class={["status", { offers: onsetup }]}
+            role="status"
+            aria-live={state === "done" ? "off" : "polite"}
+        >
             {#if onopen}
                 <button type="button" class="open" onclick={onopen}>{@render content()}</button>
             {:else}
                 <span class="open">{@render content()}</span>
+            {/if}
+            {#if onsetup}
+                <button type="button" class="setup" onclick={onsetup}>Set up sync</button>
             {/if}
         </div>
     {/if}
@@ -62,7 +72,7 @@
         justify-content: flex-end;
         gap: var(--size-10);
         width: 100%;
-        height: var(--size-32);
+        min-height: var(--size-32);
         padding: 0 var(--size-9) 0 0;
     }
 
@@ -73,7 +83,29 @@
         align-items: center;
         gap: var(--size-10);
         min-width: 0;
-        height: 100%;
+        min-height: var(--size-32);
+    }
+
+    .offers {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+    }
+
+    .offers .open {
+        flex: none;
+    }
+
+    /* Stands below the words, past the icon. */
+    .setup {
+        align-self: flex-start;
+        min-height: var(--size-32);
+        padding: 0 var(--size-9) 0 calc(var(--size-9) + var(--size-18) + var(--size-10));
+        border-radius: var(--radius-row);
+        color: var(--color-accent);
+        font-size: var(--type-13);
+        font-weight: 700;
+        line-height: var(--leading-20);
     }
 
     .open {
@@ -82,12 +114,11 @@
     }
 
     .text {
-        overflow: hidden;
         color: var(--color-quiet);
         font-size: var(--type-13);
         line-height: var(--leading-20);
-        white-space: nowrap;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        text-align: start;
     }
 
     .question .text {
@@ -101,8 +132,11 @@
     }
 
     @media (pointer: coarse) {
-        .sync {
-            height: var(--size-touch);
+        .sync,
+        .status,
+        .open,
+        .setup {
+            min-height: var(--size-touch);
         }
     }
 </style>

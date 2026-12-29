@@ -1,8 +1,6 @@
-pub mod choice;
 pub mod note_links;
 pub mod resolved;
 
-pub use choice::LinkChoice;
 pub use note_links::NoteLinks;
 pub use resolved::ResolvedLink;
 

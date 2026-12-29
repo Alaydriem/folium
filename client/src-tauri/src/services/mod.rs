@@ -1,9 +1,11 @@
 pub mod artifacts;
+pub(crate) mod backup;
 pub mod files;
 pub mod graph;
 pub mod index_store;
 pub mod links;
 pub mod look;
+pub mod relay;
 pub mod remote_images;
 pub mod repos;
 pub mod search;

@@ -11,28 +11,31 @@ pub(crate) struct StateText;
 
 impl StateText {
     pub const MISSING: &'static str =
-        "The repo folder is not there. Connect its drive or put the folder back.";
-    pub const EMPTY: &'static str = "The repo folder holds no files, so Folium changed nothing. \
+        "The notebook folder is not there. Connect its drive or put the folder back.";
+    pub const EMPTY: &'static str = "The notebook folder holds no files, so Folium changed nothing. \
          Put the files back, or add a note.";
-    pub const NOT_A_REPO: &'static str = "This folder is not a git repo. Put the repo back, or \
+    pub const NOT_A_REPO: &'static str = "This folder has no git data. Put the notebook back, or \
          remove it from Folium and add it again.";
     pub const NO_BRANCH_KNOWN: &'static str =
         "Folium does not know which branch to sync. Turn sync off and on again.";
     pub const REFUSED: &'static str = "The server kept refusing the changes because another \
          device sent at the same time. Press Sync now to try again.";
-    pub const TOKEN_UNREAD: &'static str = "Folium could not read the token of this repo. Unlock \
+    pub const TOKEN_UNREAD: &'static str = "Folium could not read the token of this notebook. Unlock \
          the device, then press Sync now.";
     pub const CHANGING: &'static str = "Files kept changing while Folium synced. Press Sync now \
          when the other program is done.";
 
-    pub const NOT_REPAIRED: &'static str = "A file of this repo has a temporary name, and \
+    pub const NOT_REPAIRED: &'static str = "A file of this notebook has a temporary name, and \
          Folium could not rename it back. Close other programs that use it, then press Sync now.";
 
-    pub const LOCK_STAYS: &'static str = "An earlier stop left a lock file in this repo, and \
+    pub const LOCK_STAYS: &'static str = "An earlier stop left a lock file in this notebook, and \
          Folium could not remove it. It tries again with the next sync.";
 
+    // Starts the fault of a push that the server refused, which is told in words of its own.
+    pub const NOT_SENT: &'static str = "the server did not take what was sent";
+
     pub const OTHER_NOTES: &'static str = "This address already holds other notes. Folium did \
-         not change anything. Use an empty repo, or clone this one instead.";
+         not change anything. Use an empty repository, or clone this one instead.";
 
     pub fn detached(branch: &str) -> String {
         format!("No branch is checked out. Check out {branch} in your git program to sync again.")
@@ -40,7 +43,7 @@ impl StateText {
 
     pub fn other_branch(current: &str, wanted: &str) -> String {
         format!(
-            "This repo is on the branch {current}. Sync was turned on for {wanted}. Switch back \
+            "This notebook is on the branch {current}. Sync was turned on for {wanted}. Switch back \
              to {wanted}, or turn sync off and on again."
         )
     }
@@ -48,7 +51,7 @@ impl StateText {
     pub fn busy(busy: BusyState) -> String {
         let what = match busy {
             BusyState::IndexLocked | BusyState::Other => {
-                return "Another program is using this repo. Folium waits and tries again. If no \
+                return "Another program is using this notebook. Folium waits and tries again. If no \
                         program runs, remove the file .git/index.lock."
                     .to_string();
             }
@@ -60,7 +63,7 @@ impl StateText {
             BusyState::UnmergedFiles => "A merge with unsolved files",
         };
         format!(
-            "{what} from another program is open in this repo. Finish or cancel it there. Folium \
+            "{what} from another program is open in this notebook. Finish or cancel it there. Folium \
              waits."
         )
     }
@@ -73,7 +76,7 @@ impl StateText {
                 "The server did not answer. Check the address and your connection."
             }
             Some(SyncError::NoRepoThere) => {
-                "There is no repo at this address, or the token cannot see it."
+                "There is no repository at this address, or the token cannot see it."
             }
             Some(SyncError::Stopped) => "The clone was stopped.",
             // The kind of the error says nothing to a person.
@@ -104,12 +107,15 @@ impl StateText {
             retry,
         };
         match error {
-            SyncError::Network(_) => RunOutcome::Offline,
+            // Only a look gives the last two, and a look shows nothing.
+            SyncError::Network(_) | SyncError::HeldBack | SyncError::NoQuietLogin => {
+                RunOutcome::Offline
+            }
             SyncError::Stopped => RunOutcome::Stopped,
             SyncError::Busy(busy) => RunOutcome::Busy(Self::busy(*busy)),
             SyncError::RepoMoved => RunOutcome::Busy(Self::busy(BusyState::Other)),
-            SyncError::Auth => failed(
-                "The server refused the token. Set a new token for this repo.",
+            SyncError::Auth | SyncError::Forbidden => failed(
+                "The server refused the token. Set a new token for this notebook.",
                 true,
                 RetryRule::Person,
             ),
@@ -123,7 +129,7 @@ impl StateText {
                 paths.len()
             )),
             SyncError::SparseCheckout => RunOutcome::Paused(
-                "This repo uses a sparse checkout, which Folium does not support. Turn the \
+                "This notebook uses a sparse checkout, which Folium does not support. Turn the \
                  sparse checkout off in your git program."
                     .to_string(),
             ),
@@ -135,8 +141,14 @@ impl StateText {
             ),
             SyncError::UnrelatedHistories => failed(Self::OTHER_NOTES, false, RetryRule::Person),
             SyncError::NoRepoThere => failed(
-                "The server has no repo at this address, or the token does not open it. Check \
+                "The server has no repository at this address, or the token does not open it. Check \
                  the remote address and the token.",
+                false,
+                RetryRule::Person,
+            ),
+            SyncError::Git(text) if text.starts_with(Self::NOT_SENT) => failed(
+                "The server refused to take the changes. It can have a limit on how much it takes \
+                 at once. Your notes stay on this device.",
                 false,
                 RetryRule::Person,
             ),

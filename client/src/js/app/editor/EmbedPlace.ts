@@ -1,4 +1,3 @@
-import { syntaxTree } from "@codemirror/language";
 import type { ChangeSpec, EditorState, Line, TransactionSpec } from "@codemirror/state";
 import type { AddedLink } from "../files/AddedLink";
 import type { DropPlace } from "./DropPlace";
@@ -12,7 +11,13 @@ export class EmbedPlace {
     // The filter for hidden marks leaves such an edit as it is.
     private static readonly AS_WRITTEN = "input.complete";
 
-    static changes(state: EditorState, place: DropPlace, links: AddedLink[]): TransactionSpec {
+    /** `null` when the note is not read far enough to know where a link can go. */
+    static changes(
+        state: EditorState,
+        place: DropPlace,
+        links: AddedLink[],
+    ): TransactionSpec | null {
+        if (!ParsedState.tree(state)) return null;
         const text = links.map((link) => link.insert).join("\n");
         if (typeof place === "string") return EmbedPlace.#spec(state, place, text);
         const { from, to } = place;
@@ -34,8 +39,10 @@ export class EmbedPlace {
             changes: { from, to: lines ? to - 1 : to },
             userEvent: "delete.selection",
         });
-        const spec = EmbedPlace.#spec(removed.state, removed.changes.mapPos(from), text);
-        const added = removed.state.changes(spec.changes as ChangeSpec);
+        const left = ParsedState.of(removed.state);
+        if (!left) return null;
+        const spec = EmbedPlace.#spec(left, removed.changes.mapPos(from), text);
+        const added = left.changes(spec.changes as ChangeSpec);
         return { ...spec, changes: removed.changes.compose(added) };
     }
 
@@ -45,16 +52,14 @@ export class EmbedPlace {
 
     /** The end of the line that an embed goes under, or `null` above all the text. */
     static above(state: EditorState, place: DropPlace): number | null {
-        const parsed = ParsedState.upTo(state, state.doc.length) ?? state;
-        if (place === "start") return EmbedPlace.#frontMatter(parsed) || null;
-        const at = place === "end" ? parsed.doc.length : place.from;
-        return EmbedPlace.#target(parsed, at).line.to;
+        if (place === "start") return EmbedPlace.#frontMatter(state) || null;
+        const at = place === "end" ? state.doc.length : place.from;
+        return EmbedPlace.#target(state, at).line.to;
     }
 
     static #spec(state: EditorState, place: number | "start" | "end", text: string) {
-        const parsed = ParsedState.upTo(state, state.doc.length) ?? state;
-        if (place === "start") return EmbedPlace.#first(parsed, text);
-        return EmbedPlace.#own(parsed, place === "end" ? parsed.doc.length : place, text);
+        if (place === "start") return EmbedPlace.#first(state, text);
+        return EmbedPlace.#own(state, place === "end" ? state.doc.length : place, text);
     }
 
     static #first(state: EditorState, text: string): TransactionSpec {
@@ -106,7 +111,7 @@ export class EmbedPlace {
 
     static #blockEnd(state: EditorState, line: Line, names = EmbedPlace.BLOCK): number | null {
         let end: number | null = null;
-        syntaxTree(state).iterate({
+        ParsedState.tree(state)?.iterate({
             from: line.from,
             to: line.to,
             enter: (node) => {

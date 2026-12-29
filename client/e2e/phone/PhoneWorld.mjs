@@ -13,8 +13,12 @@ export class PhoneWorld {
         this.folder = path.join(Paths.work, "phone-run", name.replaceAll(" ", "-"));
         this.server = null;
         this.repo = null;
+        // A flow that begins at the first start gets no clone.
+        this.empty = false;
         // The answer to the question about notifications.
         this.notices = "Not now";
+        // A flow that passed its limit still runs. Its next wait ends it.
+        this.over = false;
         this.lines = [];
     }
 
@@ -27,8 +31,9 @@ export class PhoneWorld {
         if (!holds) throw new Error(what);
     }
 
-    sleep(ms) {
-        return new Promise((done) => setTimeout(done, ms));
+    async sleep(ms) {
+        await new Promise((done) => setTimeout(done, ms));
+        this.check(!this.over, "the flow is over");
     }
 
     async until(what, check, timeout = 30_000) {
@@ -47,13 +52,16 @@ export class PhoneWorld {
         await this.server.start();
         this.phone.network(true);
         this.phone.unlock();
+        // A drag of the flow before can leave the notifications open over the app.
+        this.phone.shell("cmd", "statusbar", "collapse");
         this.phone.clear();
         this.phone.clearLog();
         this.phone.open();
-        await this.clone();
+        if (!this.empty) await this.clone();
     }
 
     async stop() {
+        this.over = true;
         this.phone.leavePage();
         this.phone.network(true);
         await this.server?.stop();
@@ -108,9 +116,28 @@ export class PhoneWorld {
     async edit(name, line) {
         const page = await this.phone.page();
         // Folium opens again with the note that was open.
-        if (!(await page.editing())) await page.press(name);
+        if (!(await page.editing())) await this.file(name);
         await page.type(`\n${line}`);
         await page.until("the line in the editor", async () => (await page.text()).includes(line));
+    }
+
+    // Taps a file of the first notebook, which the first page leads to.
+    async file(name) {
+        const page = await this.phone.page();
+        await page.until(`the file ${name}`, () =>
+            page.evaluate((wanted) => {
+                const found = [...document.querySelectorAll("[data-path]")].find(
+                    (one) => one.checkVisibility() && one.innerText.includes(wanted),
+                );
+                if (found) found.click();
+                else {
+                    const first = document.querySelector("section.files [data-notebook]");
+                    // A second tap would close it again while its files are read.
+                    if (first?.getAttribute("aria-expanded") === "false") first.click();
+                }
+                return !!found;
+            }, name),
+        );
     }
 
     // The edit is on the server, and Folium was not opened for it. Gives the seconds.

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::request::SearchRequest;
+use common::structs::{SearchField, SearchKind};
 use folium_lib::services::links::RepoIndex;
 use folium_lib::services::search::SearchService;
 
@@ -32,6 +33,7 @@ impl LinksFixture {
 }
 
 #[tokio::test]
+#[ignore = "measures a release build; run it by hand"]
 async fn links_of_five_thousand_notes_are_fast() {
     // The limits are for a release build.
     if cfg!(debug_assertions) {
@@ -57,6 +59,11 @@ async fn links_of_five_thousand_notes_are_fast() {
         let request = SearchRequest {
             query: query.to_string(),
             repo_ids: vec![Fixture::REPO.to_string()],
+            folder: None,
+            kinds: SearchKind::files(),
+            fields: SearchField::all(),
+            from_path: None,
+            limit: 0,
         };
         let started = Instant::now();
         let response = search.search(request).await.unwrap();

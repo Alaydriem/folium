@@ -23,6 +23,9 @@ impl<'a> NoticeKeeper<'a> {
             self.forget(&repo.id);
             return;
         };
+        if self.context.paused() {
+            return;
+        }
         self.settle(repo, &mut mark);
         let trouble = self.context.find_trouble(repo).map(|trouble| trouble.kind);
         let outcome = self.context.slot(&repo.id).status.lock().outcome.clone();
@@ -44,6 +47,9 @@ impl<'a> NoticeKeeper<'a> {
 
     // The system shows the notice after a day, also when it never runs Folium again.
     pub fn left(&self) {
+        if self.context.paused() {
+            return;
+        }
         for (repo, mut mark) in self.waiting() {
             self.settle(&repo, &mut mark);
             if Self::is_late(&mark) && Self::is_news(&mark, TroubleKind::Old) {
@@ -116,7 +122,7 @@ impl<'a> NoticeKeeper<'a> {
         }
     }
 
-    fn unplan(&self, repo: &Repo) {
+    pub fn unplan(&self, repo: &Repo) {
         self.context.unsent.plan(&repo.id, 0);
         self.context.host.unplan(&repo.id);
     }

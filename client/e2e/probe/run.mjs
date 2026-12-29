@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { chromium } from "playwright-core";
 import { build } from "vite";
+import { Owned } from "../lib/Owned.mjs";
 import { Certificates } from "../phone/Certificates.mjs";
 
 const IDENTIFIER = process.env.FOLIUM_PROBE_IDENTIFIER ?? "com.alaydriem.folium.drive";
@@ -253,6 +254,7 @@ class ProbeRun {
     // Starts the built app, runs `action` on its page, and stops that process only.
     async app(action, args = "") {
         const port = Number(process.env.FOLIUM_PROBE_PORT) || (await this.freePort());
+        const from = Date.now();
         const child = spawn(this.exe, [], {
             stdio: "ignore",
             env: {
@@ -261,6 +263,10 @@ class ProbeRun {
             },
         });
         this.log(`app started, pid ${child.pid}`);
+        // Recorded as every app of a run is, so that a run that is stopped finds it.
+        const owned = new Owned();
+        owned.record(child.pid, from);
+        child.once("exit", () => owned.ended(child.pid));
         const pids =
             process.env.FOLIUM_E2E_PIDS ??
             path.join(path.dirname(this.output), "../../launched-pids.txt");
@@ -498,6 +504,15 @@ class ProbeRun {
                 await (await handle.contentFrame()).evaluate(`(() => {${ProbeRun.ASK}})()`);
                 await page.waitForFunction(() => window.asked, null, { timeout: 10000 });
                 run.control = await page.evaluate(() => window.asked);
+                // The event of the control can come late on a busy computer. The https frame
+                // asked before it, so an event of that frame is there too by then.
+                await page
+                    .waitForFunction(
+                        () => window.probeEvents.includes("child http://tauri.localhost"),
+                        null,
+                        { timeout: 10000 },
+                    )
+                    .catch(() => {});
                 await page.waitForTimeout(500);
                 run.events = await page.evaluate(() => window.probeEvents);
                 await allow(page, false);
@@ -558,6 +573,12 @@ class ProbeRun {
                     const now = await this.invoke(page, "get_app_settings", {});
                     run.control.settings.push(now.author_name);
                     await this.invoke(page, "set_app_settings", { settings });
+                }
+                // On a busy computer the last answers of the control come late, and none of them may
+                // count for the frame: wait until no new one comes.
+                for (let seen = -1, tries = 0; seen !== unclaimed.length && tries < 10; tries++) {
+                    seen = unclaimed.length;
+                    await page.waitForTimeout(1500);
                 }
                 run.control.answers = unclaimed.length;
                 unclaimed.length = 0;

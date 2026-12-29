@@ -79,7 +79,7 @@ describe("phone idea page", () => {
         await back;
 
         expect(place()).toBe("idea");
-        expect(screen.getByRole("alert")).toHaveTextContent("This idea was not saved.");
+        expect(screen.getByRole("alert")).toHaveTextContent("This idea was not saved: disk full");
     });
 
     it("leaves an idea that is not saved when the person asks for that", async () => {
@@ -126,5 +126,100 @@ describe("phone idea page", () => {
 
         const first = await create.mock.results[0].value;
         await waitFor(() => expect(remove).toHaveBeenCalledWith(FakeApi.REPO_ID, first.path));
+    });
+
+    describe("a link", () => {
+        const field = () => screen.getByRole("textbox", { name: "Idea" });
+        const inserted = vi.fn();
+
+        beforeEach(() => {
+            inserted.mockReset();
+            const before = Object.getOwnPropertyDescriptor(document, "execCommand");
+            Object.defineProperty(document, "execCommand", {
+                value: (_: string, __: boolean, text: string) => {
+                    const range = window.getSelection()!.getRangeAt(0);
+                    inserted(text, range.startOffset);
+                },
+                configurable: true,
+            });
+            onTestFinished(() => {
+                if (before) Object.defineProperty(document, "execCommand", before);
+                else delete (document as { execCommand?: unknown }).execCommand;
+            });
+        });
+
+        // Puts the cursor in the middle of the idea, opens the picker, and loses the cursor as a
+        // browser does when the focus moves away.
+        async function ask(choose: () => Promise<void> = async () => {}): Promise<void> {
+            world.api.changeOnDisk(FakeApi.REPO_ID, "Thyme.md", "A low herb.");
+            await show();
+            await type("Sow thyme");
+            field().focus();
+            window.getSelection()!.collapse(field().firstChild ?? field(), 4);
+            await fireEvent(document, new Event("selectionchange"));
+            await choose();
+            await fireEvent.click(screen.getByRole("button", { name: "Link to another note" }));
+            await screen.findByRole("dialog", { name: "Search" });
+            window.getSelection()!.removeAllRanges();
+        }
+
+        const words = (value: string) =>
+            fireEvent.input(document.querySelector('[aria-label="Search"] input')!, {
+                target: { value },
+            });
+
+        it("goes where the cursor was", async () => {
+            await ask();
+            await words("thyme");
+            await fireEvent.click(await screen.findByRole("option", { name: /^Thyme/ }));
+            expect(inserted).toHaveBeenCalledWith("[[Thyme]]", 4);
+        });
+
+        it("to a new note is written when the note is made", async () => {
+            const create = vi.spyOn(world.api, "createNote");
+            await ask();
+            await words("Sage");
+            await fireEvent.click(screen.getByRole("button", { name: /New note/ }));
+            await waitFor(() => expect(inserted).toHaveBeenCalledWith("[[Sage]]", 4));
+            expect(create).toHaveBeenCalledWith(FakeApi.REPO_ID, expect.anything(), "Sage");
+        });
+
+        // Chooses the word after the cursor before the picker opens.
+        async function chooseWord(): Promise<void> {
+            const at = field().firstChild!;
+            window.getSelection()!.setBaseAndExtent(at, 4, at, 9);
+            await fireEvent(document, new Event("selectionchange"));
+        }
+
+        it("keeps the chosen word as its words", async () => {
+            await ask(chooseWord);
+            await words("thyme");
+            await fireEvent.click(await screen.findByRole("option", { name: /^Thyme/ }));
+            expect(inserted).toHaveBeenCalledWith("[[Thyme|thyme]]", 4);
+        });
+
+        it("keeps the chosen word in the link to a new note", async () => {
+            await ask(chooseWord);
+            await words("Sage");
+            await fireEvent.click(screen.getByRole("button", { name: /New note/ }));
+            await waitFor(() => expect(inserted).toHaveBeenCalledWith("[[Sage|thyme]]", 4));
+        });
+
+        it("to a new note opens that note, also with its name at the top", async () => {
+            world.api.changeOnDisk(FakeApi.REPO_ID, "Sage.md", "At the top.");
+            await ask();
+            await words("Sage");
+            await fireEvent.click(screen.getByRole("button", { name: /New note/ }));
+            await waitFor(() => expect(inserted).toHaveBeenCalled());
+            expect(inserted.mock.calls[0][0]).toMatch(/^\[\[.+\/Sage\]\]$/);
+        });
+
+        it("that is not taken leaves the cursor where it was, after Back", async () => {
+            await ask();
+            await phone.back();
+            const selection = window.getSelection()!;
+            expect([selection.rangeCount, selection.anchorOffset]).toEqual([1, 4]);
+            expect(inserted).not.toHaveBeenCalled();
+        });
     });
 });

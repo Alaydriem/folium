@@ -5,9 +5,12 @@ import type {
     ArtifactAccess,
     ArtifactItem,
     Attachment,
+    BroughtBack,
     ConflictAnswer,
+    ConnectSync,
     DeletionAnswer,
     Document,
+    FolderCheck,
     FolderLookChange,
     GitIdentity,
     GraphData,
@@ -15,12 +18,16 @@ import type {
     GraphLayoutChange,
     HiddenGroup,
     HistoryEntry,
-    LinkChoice,
     LookData,
     MergeOutcome,
     MergeRequest,
     NoteDates,
     NoteLinks,
+    NoteVersions,
+    NotebookPlace,
+    VersionPlace,
+    VersionText,
+    RelayStatus,
     RenamePreview,
     Repo,
     RepoSettings,
@@ -29,10 +36,12 @@ import type {
     SaveRequest,
     SearchRequest,
     SearchResponse,
+    SetupOutcome,
     SyncState,
     SyncTrouble,
     TrashItem,
     TreeEntry,
+    WaitingRepo,
 } from "../../bindings";
 import { Base64 } from "../utils/Base64";
 
@@ -49,9 +58,24 @@ export class Api {
         return invoke("add_repo", { request });
     }
 
-    /** Whether sync can be on for this folder: it has a remote and a branch. */
-    folderSyncs(root: string): Promise<boolean> {
-        return invoke("folder_syncs", { root });
+    /** The repos of the backup that are not downloaded on this phone yet. */
+    listWaitingRepos(): Promise<WaitingRepo[]> {
+        return invoke("list_waiting_repos");
+    }
+
+    /** Takes a repo out of the waiting list. Nothing on a server changes. */
+    removeWaitingRepo(id: string): Promise<void> {
+        return invoke("remove_waiting_repo", { id });
+    }
+
+    /** What a folder is, before it joins the list. */
+    lookAtFolder(root: string): Promise<FolderCheck> {
+        return invoke("look_at_folder", { root });
+    }
+
+    /** The folder that a new notebook of this name gets. `null` for a parent: Documents. */
+    notebookPlace(name: string, parent: string | null): Promise<NotebookPlace> {
+        return invoke("notebook_place", { name, parent });
     }
 
     /** The call of `addRepo` that made this id then fails and leaves no folder. */
@@ -83,6 +107,20 @@ export class Api {
         return invoke("set_repo_address", { repo_id: repoId, address });
     }
 
+    /**
+     * Gives a notebook that is only on this device an address and a token, and sends it. Each
+     * step comes as a `SyncSetup` event. It fails with words when a setup of this notebook runs
+     * already, when it has an address, or when sync is off on this device.
+     */
+    connectSync(request: ConnectSync): Promise<SetupOutcome> {
+        return invoke("connect_sync", { request });
+    }
+
+    /** The call of `connectSync` for this notebook then ends with `Stopped`. */
+    cancelConnect(repoId: string): Promise<void> {
+        return invoke("cancel_connect", { repo_id: repoId });
+    }
+
     getAppSettings(): Promise<AppSettings> {
         return invoke("get_app_settings");
     }
@@ -98,6 +136,11 @@ export class Api {
 
     listTree(repoId: string): Promise<TreeEntry[]> {
         return invoke("list_tree", { repo_id: repoId });
+    }
+
+    // With a folder, the notes of that folder and below it.
+    countNotes(repoId: string, folder?: string): Promise<number> {
+        return invoke("count_notes", { repo_id: repoId, folder: folder ?? null });
     }
 
     openDocument(repoId: string, path: string): Promise<Document> {
@@ -206,10 +249,6 @@ export class Api {
         return invoke("note_links", { repo_id: repoId, path });
     }
 
-    linkChoices(repoId: string, query: string, fromPath: string): Promise<LinkChoice[]> {
-        return invoke("link_choices", { repo_id: repoId, query, from_path: fromPath });
-    }
-
     resolveLink(repoId: string, raw: string, fromPath: string): Promise<ResolvedLink> {
         return invoke("resolve_link", { repo_id: repoId, raw, from_path: fromPath });
     }
@@ -252,6 +291,16 @@ export class Api {
     /** `cover` is the path of a picture. `null` takes the cover away. */
     setCover(repoId: string, path: string, cover: string | null): Promise<void> {
         return invoke("look_set_cover", { repo_id: repoId, path, cover });
+    }
+
+    /** A marked folder is a set: the library shows it as one artifact. */
+    markSet(repoId: string, path: string, marked: boolean): Promise<void> {
+        return invoke("look_mark_set", { repo_id: repoId, path, marked });
+    }
+
+    /** `cover` is a file below the folder of the set. `null` takes the cover away. */
+    chooseSetCover(repoId: string, path: string, cover: string | null): Promise<void> {
+        return invoke("look_choose_set_cover", { repo_id: repoId, path, cover });
     }
 
     search(request: SearchRequest): Promise<SearchResponse> {
@@ -305,8 +354,67 @@ export class Api {
         return invoke("note_dates", { repo_id: repoId, path });
     }
 
+    /** The newest `limit` versions of a note, also under its earlier names. */
+    noteVersions(repoId: string, path: string, limit: number): Promise<NoteVersions> {
+        return invoke("note_versions", { repo_id: repoId, path, limit });
+    }
+
+    /**
+     * The text of one version with its marks. `id` and `path` are those of the list; with no `id`
+     * it is the text on disk against the newest version. With the `since` of a row, the marks
+     * show all that changed from that version on.
+     */
+    noteVersion(
+        repoId: string,
+        path: string,
+        id: string | null,
+        since: VersionPlace | null,
+    ): Promise<VersionText> {
+        return invoke("note_version", { repo_id: repoId, path, id, since });
+    }
+
+    /**
+     * Writes a version as the note. `id` and `versionPath` are those of the list. The text that
+     * was replaced is in the trash.
+     */
+    bringBackVersion(
+        repoId: string,
+        path: string,
+        id: string,
+        versionPath: string,
+    ): Promise<BroughtBack> {
+        return invoke("bring_back_version", {
+            repo_id: repoId,
+            path,
+            id,
+            version_path: versionPath,
+        });
+    }
+
+    /** `false` when the note changed since it was brought back. Nothing changes then. */
+    undoBringBack(
+        repoId: string,
+        path: string,
+        id: string,
+        versionPath: string,
+        trashId: string,
+    ): Promise<boolean> {
+        return invoke("undo_bring_back", {
+            repo_id: repoId,
+            path,
+            id,
+            version_path: versionPath,
+            trash_id: trashId,
+        });
+    }
+
     restoreVersion(repoId: string, entryId: string, path: string): Promise<void> {
         return invoke("restore_version", { repo_id: repoId, entry_id: entryId, path });
+    }
+
+    /** The person left a note that they changed, so its version is made at once. */
+    noteLeft(repoId: string): Promise<void> {
+        return invoke("note_left", { repo_id: repoId });
     }
 
     listArtifacts(repoId: string): Promise<ArtifactItem[]> {
@@ -360,5 +468,62 @@ export class Api {
     /** The address at which the page can show an image of the repo. */
     fileUrl(repoId: string, path: string): Promise<string> {
         return invoke("file_url", { repo_id: repoId, path });
+    }
+
+    /** Changes the invite code into a key, which stays with Rust. */
+    joinRelay(address: string, code: string): Promise<void> {
+        return invoke("join_relay", { address, code });
+    }
+
+    /** False when the server could not be told, so it still knows this device. */
+    leaveRelay(): Promise<boolean> {
+        return invoke("leave_relay");
+    }
+
+    relayState(): Promise<RelayStatus> {
+        return invoke("relay_state");
+    }
+
+    /** A code for one more device. */
+    relayDeviceCode(): Promise<string> {
+        return invoke("relay_device_code");
+    }
+
+    /** Whether closing the window hides it and Folium goes on. */
+    windowStays(): Promise<boolean> {
+        return invoke("window_stays");
+    }
+
+    hideWindow(): Promise<void> {
+        return invoke("hide_window");
+    }
+
+    /** Also from minimized, with the focus. */
+    showWindow(): Promise<void> {
+        return invoke("show_window");
+    }
+
+    quitApp(): Promise<void> {
+        return invoke("quit_app");
+    }
+
+    /** The page got this Quit and takes care of it. */
+    quitTaken(number: number): Promise<void> {
+        return invoke("quit_taken", { number });
+    }
+
+    /** What could be saved before the end of the session is saved. */
+    savedForEnd(round: number): Promise<void> {
+        return invoke("saved_for_end", { round });
+    }
+
+    /** Ends Folium and starts it again. */
+    restartApp(): Promise<void> {
+        return invoke("restart_app");
+    }
+
+    /** From here on the page takes Quit. */
+    listensForQuit(): Promise<void> {
+        return invoke("listens_for_quit");
     }
 }

@@ -2,6 +2,7 @@ import { EditorSelection, findClusterBreak, Prec, type EditorState } from "@code
 import { EditorView, keymap } from "@codemirror/view";
 import { ListMark } from "./ListMark";
 import { MarkSpans } from "./MarkSpans";
+import { ParsedState } from "./ParsedState";
 
 /** Arrows, Backspace and Delete while the marks are hidden. */
 export class MarkKeys {
@@ -22,6 +23,7 @@ export class MarkKeys {
     static move(view: EditorView, direction: -1 | 1): boolean {
         const { state } = view;
         if (state.selection.ranges.some((range) => !range.empty)) return false;
+        if (!ParsedState.tree(state)) return false;
         const ranges = state.selection.ranges.map((range) => {
             const step = MarkKeys.#step(state, range.head, direction);
             if (step) return EditorSelection.cursor(direction < 0 ? step[0] : step[1]);
@@ -41,6 +43,8 @@ export class MarkKeys {
         const { state } = view;
         // A selection goes through the filter.
         if (state.selection.ranges.some((range) => !range.empty)) return false;
+        // Where the marks are not known yet, the usual key does its work: a key is never dead.
+        if (!ParsedState.tree(state)) return false;
         // Away from hidden marks the usual keys do more, such as removing a list mark.
         if (!state.selection.ranges.some((range) => MarkKeys.#nearMark(state, range.head))) {
             return false;

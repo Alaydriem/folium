@@ -4,7 +4,7 @@ export class UntouchedFlow {
 
     async run(w) {
         const page = await w.phone.page();
-        await page.press("Beds");
+        await w.file("Beds");
         await page.until("the note", async () => (await page.text()).includes("Beans"));
         w.server.write("Beds.md", "# Beds\n\nBeans\nFrom the computer\n");
         const from = Date.now();

@@ -108,10 +108,22 @@ export class Phone {
         return /ResumedActivity[^\n]*com\.alaydriem\.folium\//.test(listed);
     }
 
+    // What Android has on the screen now. Its tool can end with an error although it wrote the file,
+    // so the old file goes first and only a missing new one is a failure.
+    screen() {
+        const file = "/sdcard/window.xml";
+        this.shell("rm", "-f", file);
+        try {
+            this.shell("uiautomator", "dump", file);
+        } catch {
+            // The next line fails when nothing was written.
+        }
+        return this.shell("cat", file);
+    }
+
     // Android's own screens are not in the page. This gives the middle of what shows these words.
     find(words) {
-        this.shell("uiautomator", "dump", "/sdcard/window.xml");
-        const nodes = this.shell("cat", "/sdcard/window.xml").match(/<node [^>]*>/g) ?? [];
+        const nodes = this.screen().match(/<node [^>]*>/g) ?? [];
         const node = nodes.find((one) => words.test(one.match(/ text="([^"]*)"/)?.[1] ?? ""));
         const bounds = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1);
         if (!bounds) return null;

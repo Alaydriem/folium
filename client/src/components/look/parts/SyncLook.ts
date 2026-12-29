@@ -1,4 +1,5 @@
 import type { SyncState } from "../../../js/bindings/SyncState";
+import { SyncReason } from "../../shell/SyncReason";
 import { RelativeAge } from "./RelativeAge";
 import { UnsentText } from "./UnsentText";
 
@@ -14,9 +15,11 @@ export class SyncLook {
             case "Idle":
                 [this.tone, this.label] = [
                     "ok",
-                    state.at_ms === null
-                        ? "Not synced yet"
-                        : `Synced ${RelativeAge.ago(state.at_ms, nowMs)}`,
+                    state.local
+                        ? SyncReason.LOCAL
+                        : state.at_ms === null
+                          ? "Not synced yet"
+                          : `Synced ${RelativeAge.ago(state.at_ms, nowMs)}`,
                 ];
                 break;
             case "Running":
@@ -32,7 +35,7 @@ export class SyncLook {
                 [this.tone, this.label] = ["warn", state.reason];
                 break;
             case "NeedsYou":
-                [this.tone, this.label] = ["warn", "Sync needs you"];
+                [this.tone, this.label] = ["warn", SyncReason.question(state)];
                 break;
             case "Failed":
                 [this.tone, this.label] = ["warn", "Sync failed"];

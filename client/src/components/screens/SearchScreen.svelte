@@ -1,19 +1,24 @@
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
-    import { get } from "svelte/store";
+    import { derived, writable } from "svelte/store";
     import { FileActions } from "../../js/app/FileActions";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
     import { SearchManager } from "../../js/app/SearchManager";
+    import { ViewChoice } from "../../js/app/ViewChoice";
     import type { SearchHit as Hit } from "../../js/bindings";
     import { EntryLook } from "../look/parts/EntryLook";
     import { HitText } from "../search/HitText";
     import SearchResult from "../look/groups/SearchResult.svelte";
+    import RepoPicker from "../look/panels/RepoPicker.svelte";
     import SearchSheet from "../look/panels/SearchSheet.svelte";
     import Chip from "../look/parts/Chip.svelte";
     import Glyph from "../look/parts/Glyph.svelte";
     import type { GlyphName } from "../look/parts/GlyphName";
     import InputField from "../look/parts/InputField.svelte";
+    import PillButton from "../look/parts/PillButton.svelte";
+    import RepoTile from "../look/parts/RepoTile.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
+    import { RepoDye } from "../repos/RepoDye";
     import { HitEntry } from "../search/HitEntry";
     import { PlainHit } from "../search/PlainHit";
     import { SearchJumps } from "../search/SearchJumps";
@@ -23,7 +28,7 @@
     import { TargetKinds } from "../shell/TargetKinds";
 
     interface Props {
-        // The repo to search first.
+        // The notebook of a folder that no notebook was named for.
         repoId: string;
         onclose: () => void;
     }
@@ -31,27 +36,71 @@
 
     const services = ShellContext.use();
     const { repos } = services.repos;
+    const { shown: visible } = services.shown;
     const seed = SearchSeeds.take();
+
+    // A folder of a hidden notebook is searched too, for as long as it alone is chosen.
+    const extra = writable(seed.repoId);
+    // By id: for a moment the shown ones can still be those of the list before.
+    const pool = derived([repos, visible, extra], ([$repos, $visible, $extra]) => {
+        const ids = new Set([$extra, ...$visible.map((repo) => repo.id)]);
+        return $repos.filter((repo) => ids.has(repo.id));
+    });
+    const choice = new ViewChoice(pool);
+    if (seed.repoId) choice.only(seed.repoId);
+
+    const home = seed.repoId || untrack(() => repoId);
     const manager = new SearchManager(
         services.api,
-        () =>
-            get(repos)
-                .filter((repo) => !repo.missing)
-                .map((repo) => repo.id),
-        untrack(() => repoId),
-        seed.folder,
+        repos,
+        pool,
+        choice.chosen,
+        seed.folder ? { repoId: home, path: seed.folder } : null,
     );
-    const { state: search } = manager;
+    const { state: search, notSearched } = manager;
     void manager.search(seed.query);
+    onDestroy(() => manager.cleanup());
+    onDestroy(
+        choice.chosen.subscribe((list) => {
+            if (seed.repoId && !(list.length === 1 && list[0].id === seed.repoId)) extra.set("");
+        }),
+    );
 
     const kinds: { id: SearchKind; label: string }[] = [
         { id: "all", label: "Everything" },
         { id: "notes", label: "Notes" },
         { id: "artifacts", label: "Artifacts" },
     ];
-    const names = $derived($search.hits.filter((hit) => hit.name_match));
-    const texts = $derived($search.hits.filter((hit) => !hit.name_match));
-    const repoName = $derived($repos.find((repo) => repo.id === repoId)?.name ?? "This repo");
+    const headings: Record<Hit["group"], string> = {
+        Name: "Names",
+        Text: "In text",
+        Folder: "By folder",
+    };
+    // Each group with the place of its first hit in the whole list.
+    const groups = $derived.by(() => {
+        let start = 0;
+        return SearchManager.GROUPS.map((group) => {
+            const hits = $search.hits.filter((hit) => hit.group === group);
+            const found = { group, hits, start };
+            start += hits.length;
+            return found;
+        }).filter((found) => found.hits.length > 0);
+    });
+    const allHidden = $derived($repos.length > 0 && $pool.length === 0);
+    // With one notebook alone, its name says nothing.
+    const several = $derived($repos.length > 1);
+    const broken = $derived(
+        $repos.filter((repo) => $search.failed.includes(repo.id)).map((repo) => repo.name),
+    );
+    const hiddenLine = $derived.by(() => {
+        const names = $notSearched.map((repo) => repo.name);
+        if (names.length === 0) return "";
+        if (names.length === 1) return `${names[0]} is hidden and was not searched.`;
+        if (names.length === 2) {
+            return `${names[0]} and ${names[1]} are hidden and were not searched.`;
+        }
+        return `${names.length} hidden notebooks were not searched.`;
+    });
     const { looks } = services.looks;
     const command = services.platform.mac ? "Cmd" : "Ctrl";
     const found = $derived(
@@ -63,10 +112,14 @@
     let gone = false;
     onDestroy(() => (gone = true));
 
+    function repoOf(hit: Hit) {
+        return $repos.find((repo) => repo.id === hit.repo_id);
+    }
+
     function where(hit: Hit): string {
         const folders = HitText.folders(hit.path);
-        if ($search.scope === "all") {
-            folders.unshift($repos.find((repo) => repo.id === hit.repo_id)?.name ?? "");
+        if (several) {
+            folders.unshift(repoOf(hit)?.name ?? "");
         }
         return folders.join(" / ");
     }
@@ -80,6 +133,18 @@
     function glyph(hit: Hit): GlyphName {
         if (hit.kind === "Note") return "note";
         return hit.kind === "Image" ? "image" : "artifact";
+    }
+
+    const kindNames: Partial<Record<Hit["kind"], string>> = {
+        Artifact: "Page",
+        Image: "Picture",
+        Pdf: "PDF",
+    };
+
+    // With the sign of the notebook as the icon, the kind of a file stands beside its name.
+    function kindMark(hit: Hit) {
+        if (hit.kind === "Note" || !several) return undefined;
+        return { glyph: glyph(hit), label: kindNames[hit.kind] ?? "File", color: color(hit) };
     }
 
     // The color of the folder of the file, else the color of its kind.
@@ -146,13 +211,23 @@
     <SearchResult
         title={EntryLook.label(hit.title)}
         place={where(hit)}
-        parts={hit.name_match ? [] : parts(hit)}
+        parts={hit.group === "Name" ? [] : parts(hit)}
         selected={index === $search.selected}
         count={hit.matches}
+        kind={kindMark(hit)}
         onclick={(event) => open(hit, event.ctrlKey || event.metaKey)}
         oncontextmenu={(event) => menu(event, hit)}
     >
-        {#snippet icon()}<Glyph name={glyph(hit)} color={color(hit)} />{/snippet}
+        {#snippet icon()}
+            {#if several}
+                <RepoTile
+                    color={RepoDye.of(repoOf(hit)?.settings)}
+                    icon={RepoDye.icon(repoOf(hit)?.settings ?? {})}
+                />
+            {:else}
+                <Glyph name={glyph(hit)} color={color(hit)} />
+            {/if}
+        {/snippet}
     </SearchResult>
 {/snippet}
 
@@ -175,17 +250,8 @@
             </div>
         {/snippet}
         {#snippet scope()}
-            <Chip
-                label={repoName}
-                selected={$search.scope === "repo"}
-                onclick={() => manager.scope("repo")}
-            />
-            <Chip
-                label="All repos"
-                selected={$search.scope === "all"}
-                onclick={() => manager.scope("all")}
-            />
-            {#if seed.folder}<span class="folder">in {seed.folder}</span>{/if}
+            <RepoPicker api={services.api} {choice} counts={$search.counts} />
+            {#if $search.folder}<span class="folder">in {$search.folder}</span>{/if}
             <span class="space"></span>
             {#each kinds as kind (kind.id)}
                 <Chip
@@ -194,25 +260,38 @@
                     onclick={() => manager.show(kind.id)}
                 />
             {/each}
+            <Chip
+                label="Titles only"
+                selected={$search.titlesOnly}
+                onclick={() => manager.titlesOnly(!$search.titlesOnly)}
+            />
         {/snippet}
-        {#if names.length > 0}
-            <p class="heading" role="presentation">Names</p>
-            {#each names as hit, index (`${hit.repo_id}\n${hit.path}`)}
-                {@render result(hit, index)}
+        {#each groups as { group, hits, start } (group)}
+            <p class="heading" role="presentation">{headings[group]}</p>
+            {#each hits as hit, index (`${hit.repo_id}\n${hit.path}`)}
+                {@render result(hit, start + index)}
             {/each}
-        {/if}
-        {#if texts.length > 0}
-            <p class="heading" role="presentation">In text</p>
-            {#each texts as hit, index (`${hit.repo_id}\n${hit.path}`)}
-                {@render result(hit, names.length + index)}
-            {/each}
-        {/if}
-        {#if $search.failed}
+        {/each}
+        {#if allHidden}
+            <p class="heading" role="status">All notebooks are hidden.</p>
+            <span class="again">
+                <PillButton label="Show all" onclick={() => void services.shown.showAll()} />
+            </span>
+        {:else if $search.broken}
             <p class="heading" role="alert">The search did not work.</p>
         {:else if $search.answered && $search.hits.length === 0}
             <p class="heading" role="status">Nothing matches</p>
         {/if}
     </SearchSheet>
+    {#if broken.length > 0 && !$search.broken}
+        <p class="foot" role="status">Could not search {broken.join(", ")}.</p>
+    {/if}
+    {#if !allHidden && hiddenLine && $search.answered}
+        <p class="foot hidden">
+            <Glyph name="hidden" color="var(--color-quiet)" />
+            <span>{hiddenLine}</span>
+        </p>
+    {/if}
     {#if $search.answered && $search.hits.length > 0}
         <p class="foot">
             {#if $search.matches > 0}{found}{/if}
@@ -223,13 +302,13 @@
 
 <style>
     .search {
+        position: relative;
         display: flex;
         flex-direction: column;
         width: var(--width-search);
         max-width: 100%;
         max-height: 100%;
         min-height: 0;
-        overflow: hidden;
         border-radius: var(--radius-search);
         background: var(--color-surface);
         box-shadow: var(--shadow-ask);
@@ -240,8 +319,21 @@
         flex: 0 1 auto;
         width: 100%;
         min-height: 0;
-        border-radius: 0;
+        border-radius: var(--radius-search) var(--radius-search) 0 0;
         box-shadow: none;
+    }
+
+    /* The list of notebooks opens from the left edge, over the results. */
+    .search :global(.picker .list) {
+        right: auto;
+        left: 0;
+    }
+
+    .hidden {
+        --glyph-size: var(--size-14);
+        display: flex;
+        align-items: center;
+        gap: var(--size-10);
     }
 
     .top {
@@ -277,6 +369,11 @@
         line-height: var(--leading-18);
     }
 
+    .again {
+        display: flex;
+        padding: var(--size-8) var(--size-13);
+    }
+
     .foot {
         flex: none;
         margin: 0;
@@ -298,6 +395,7 @@
         .search :global(.search-sheet) {
             flex: 1;
             height: auto;
+            border-radius: 0;
         }
 
         .done {
@@ -307,6 +405,12 @@
         .top > :global(.field) {
             flex: 1;
             min-width: 0;
+        }
+
+        /* The panel keeps the inset of the device; the words keep 24 px from the edge. */
+        .foot {
+            padding-bottom: max(var(--size-14), calc(var(--size-24) - var(--inset-bottom)));
+            padding-inline: var(--inset-phone);
         }
 
         .keys {

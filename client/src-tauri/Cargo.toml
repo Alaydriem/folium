@@ -8,6 +8,10 @@ license = "UNLICENSED"
 default-run = "folium"
 autotests = false
 
+[features]
+# A test build only: the name of one of several programs that run at the same time.
+test-instance = []
+
 [[test]]
 name = "unit"
 path = "tests/unit.rs"
@@ -32,6 +36,7 @@ base64 = "^0.22"
 bytes = "^1"
 chrono = "^0.4"
 diffy = "^0.4"
+hmac = "^0.12"
 http-body = "^1"
 keyring-core = "^1"
 moka = { version = "^0.12", features = ["sync"] }
@@ -67,6 +72,8 @@ walkdir = "^2.5"
 webpki-root-certs = "^1"
 
 [dev-dependencies]
+# The sync server itself, on an address of this computer.
+folium-server = { path = "./../../server" }
 # A certificate that nobody signed, made for one test.
 rcgen = { version = "^0.14", default-features = false, features = ["ring"] }
 tempfile = "^3"
@@ -74,6 +81,9 @@ tokio = { version = "^1", features = ["test-util"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 git2 = { version = "^0.20", features = ["ssh", "https", "vendored-libgit2", "vendored-openssl"] }
+# The icon by the clock.
+tauri = { version = "^2", features = ["tray-icon"] }
+tauri-plugin-autostart = "^2"
 tauri-plugin-process = "^2"
 tauri-plugin-single-instance = "^2"
 tauri-plugin-updater = "^2"
@@ -88,7 +98,12 @@ git2 = { version = "^0.20", default-features = false, features = ["vendored-libg
 webview2-com = "^0.39"
 # A rename that does not replace.
 windows-sys = { version = "^0.61", features = ["Win32_Storage_FileSystem"] }
-windows = { version = "^0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "^0.62", features = [
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-core = "^0.62"
 
 [target.'cfg(unix)'.dependencies]
@@ -96,7 +111,8 @@ libc = "^0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
-objc2 = "0.6"
+dispatch2 = "0.3"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
 objc2-web-kit = "0.3"
@@ -108,7 +124,7 @@ block2 = "0.6"
 # The version of Tauri, so a run with no window finds the same folders.
 dirs = "^7"
 dispatch2 = "0.3"
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-background-tasks = "0.3"
 objc2-foundation = "0.3"
 objc2-ui-kit = "0.3"
@@ -122,4 +138,5 @@ webkit2gtk = "^3"
 android-native-keyring-store = "^1"
 jni = "0.21"
 ndk-context = "0.1"
+tauri-plugin-page-picture = { path = "./../plugins/page-picture" }
 tauri-plugin-phone-sync = { path = "./../plugins/phone-sync" }

@@ -68,7 +68,7 @@
             <button
                 type="button"
                 class={["target", { missing: target.path === null }]}
-                title={target.path ?? "Not in this repo"}
+                title={target.path ?? "Not in this notebook"}
                 aria-label={target.name}
                 aria-disabled={!leads(target)}
                 onclick={(event) => leads(target) && onfollow(target, event)}

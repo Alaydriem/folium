@@ -38,6 +38,7 @@ impl Added {
             .add(AddRepo::Open {
                 root: root.to_string_lossy().into_owned(),
                 sync,
+                make: false,
             })
             .await
             .expect("add")
@@ -57,23 +58,44 @@ async fn an_opened_folder_with_a_remote_starts_with_sync_on() {
 }
 
 #[tokio::test]
-async fn a_repo_with_no_remote_stays_off() {
+async fn a_repo_with_no_remote_keeps_versions_whatever_was_chosen() {
     let sandbox = Sandbox::new(false);
     let app = Added::app(&sandbox);
     let plain = sandbox.path().join("plain");
     sandbox.git(sandbox.path(), &["init", "-q", "plain"]);
 
-    let opened = Added::open(&app, &plain, true).await;
+    let opened = Added::open(&app, &plain, false).await;
     let made = app
         .repos
-        .add(AddRepo::New { root: None })
+        .add(AddRepo::New {
+            root: None,
+            name: None,
+            dye: None,
+            icon: None,
+        })
         .await
         .expect("new");
 
     for repo in [opened, made] {
-        assert!(!repo.settings.sync_on, "{}", repo.root);
-        assert_eq!(repo.settings.sync_branch, None);
+        assert!(repo.settings.sync_on, "{}", repo.root);
+        assert_eq!(repo.settings.sync_branch.as_deref(), Some("main"));
     }
+}
+
+#[tokio::test]
+async fn a_repo_with_no_branch_checked_out_stays_off() {
+    let sandbox = Sandbox::new(false);
+    let app = Added::app(&sandbox);
+    let root = sandbox.path().join("plain");
+    sandbox.git(sandbox.path(), &["init", "-q", "plain"]);
+    fs::write(root.join("a.md"), "a\n").expect("write");
+    sandbox.commit_at(&root, 1_700_000_000);
+    sandbox.git(&root, &["checkout", "-q", "--detach"]);
+
+    let repo = Added::open(&app, &root, true).await;
+
+    assert!(!repo.settings.sync_on);
+    assert_eq!(repo.settings.sync_branch, None);
 }
 
 #[tokio::test]

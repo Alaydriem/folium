@@ -2,14 +2,28 @@ import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { get, writable, type Readable, type Writable } from "svelte/store";
 import type { FlushRegistry } from "../../components/shell/FlushRegistry";
-import type { AddRepo, AppSettings, Repo, RepoSettings, SyncState, SyncTrouble } from "../bindings";
+import type {
+    AddRepo,
+    AppSettings,
+    FolderCheck,
+    NotebookPlace,
+    Repo,
+    RepoSettings,
+    SyncState,
+    SyncTrouble,
+    WaitingRepo,
+} from "../bindings";
 import type { Api } from "./services/Api";
 import type { ApiEvents } from "./services/ApiEvents";
 import { AppStore } from "./services/AppStore";
 import { AuthorSetup } from "./AuthorSetup";
 import { CloneManager } from "./CloneManager";
+import { OpenRepos } from "./OpenRepos";
+import { SetupManager } from "./SetupManager";
+import { ShownRepos } from "./ShownRepos";
 import { SyncPrompt } from "./SyncPrompt";
 import type { TabManager } from "./TabManager";
+import { WaitingManager } from "./WaitingManager";
 
 /** The list of repos, the one that the sidebar shows and the sync state of each. */
 export class RepoManager {
@@ -42,8 +56,16 @@ export class RepoManager {
         subscribe: this.marksStore.subscribe,
     };
 
+    private readonly pausedStore: Writable<boolean> = writable(false);
+    // No notebook syncs on this device.
+    public readonly paused: Readable<boolean> = { subscribe: this.pausedStore.subscribe };
+
     public readonly clones: CloneManager;
+    public readonly setups: SetupManager;
     public readonly author: AuthorSetup;
+    public readonly waiting: WaitingManager;
+    public readonly shown = new ShownRepos(this.repos);
+    public readonly opened = new OpenRepos();
 
     private unlisten: UnlistenFn[] = [];
     private readonly prompt: SyncPrompt;
@@ -53,17 +75,22 @@ export class RepoManager {
         private readonly events: ApiEvents,
         private readonly tabs: TabManager,
         private readonly flushes: FlushRegistry,
+        say: (message: string) => void,
     ) {
         this.prompt = new SyncPrompt(tabs);
         this.author = new AuthorSetup(api);
         this.clones = new CloneManager(api, (request) => this.add(request));
+        this.setups = new SetupManager(api, () => this.load());
+        this.waiting = new WaitingManager(api, events, this.clones, say);
     }
 
     async start(): Promise<void> {
         this.cleanup();
         this.unlisten = [
             await this.events.onReposChanged(() => void this.load()),
+            await this.waiting.listen(),
             await this.events.onCloneProgress((progress) => this.clones.see(progress)),
+            await this.events.onSyncSetup((progress) => this.setups.see(progress)),
             await this.events.onSyncState(({ repo_id, state }) => this.show(repo_id, state)),
             await this.events.onSyncTrouble(({ repo_id, trouble }) =>
                 this.warnOf(repo_id, trouble),
@@ -71,6 +98,8 @@ export class RepoManager {
         ];
         const kept = await (await AppStore.load()).get<string>(RepoManager.KEY);
         this.currentStore.set(kept ?? null);
+        // Before the list, so that a hidden notebook is never shown for a moment.
+        await Promise.all([this.shown.start(), this.opened.start()]);
         await this.load();
         // Not awaited: the window must not wait for an answer.
         if (get(this.reposStore).some((repo) => repo.settings.sync_on)) void this.author.ask();
@@ -83,8 +112,18 @@ export class RepoManager {
 
     async load(): Promise<void> {
         let repos: Repo[];
+        let waiting: WaitingRepo[];
+        let app: AppSettings | null;
         try {
-            repos = await this.api.listRepos();
+            [repos, waiting, app] = await Promise.all([
+                this.api.listRepos(),
+                this.waiting.read(),
+                // Settings that cannot be read do not hide the notebooks.
+                this.api.getAppSettings().catch((error) => {
+                    void warn("the app settings were not read", { error: String(error) });
+                    return null;
+                }),
+            ]);
         } catch (error) {
             this.failureStore.set(String(error));
             this.readyStore.set(true);
@@ -92,11 +131,20 @@ export class RepoManager {
             return;
         }
         this.failureStore.set(null);
+        if (app) this.pausedStore.set(app.sync_paused);
+        this.waiting.show(
+            waiting,
+            repos.map((repo) => repo.id),
+        );
         this.reposStore.set(repos);
         const current = get(this.currentStore);
         if (!repos.some((repo) => repo.id === current)) {
-            this.currentStore.set(repos[0]?.id ?? null);
+            const next = repos.find((repo) => this.shown.isShown(repo.id)) ?? repos[0];
+            this.currentStore.set(next?.id ?? null);
         }
+        const last = get(this.currentStore);
+        if (last) this.opened.seed(last);
+        this.setups.keep(repos.map((repo) => repo.id));
         await this.tabs.keepRepos(repos.map((repo) => repo.id));
         const known = new Set(repos.map((repo) => repo.id));
         this.troubleStore.update((all) =>
@@ -117,14 +165,32 @@ export class RepoManager {
         await store.save();
     }
 
-    folderSyncs(root: string): Promise<boolean> {
-        return this.api.folderSyncs(root);
+    lookAtFolder(root: string): Promise<FolderCheck> {
+        return this.api.lookAtFolder(root);
+    }
+
+    // The folder that a new notebook of this name gets. With no parent it is in Documents.
+    notebookPlace(name: string, parent: string | null): Promise<NotebookPlace> {
+        return this.api.notebookPlace(name, parent);
     }
 
     async add(request: AddRepo): Promise<Repo> {
         const repo = await this.api.addRepo(request);
         await this.load();
+        await this.opened.toggle(repo.id, true);
         await this.select(repo.id);
+        // A notebook with no address starts with the switch on, and no page asked before.
+        if (repo.settings.sync_on) {
+            await this.author.ask();
+            // The first run may have failed for want of the name. Not awaited, because the
+            // notebook is there whatever the run does.
+            void this.syncNow(repo.id).catch((error) =>
+                warn("the new notebook was not synced", {
+                    repo_id: repo.id,
+                    error: String(error),
+                }),
+            );
+        }
         return repo;
     }
 
@@ -181,6 +247,12 @@ export class RepoManager {
         }
     }
 
+    async setSyncPaused(paused: boolean): Promise<void> {
+        const settings = await this.api.getAppSettings();
+        const saved = await this.api.setAppSettings({ ...settings, sync_paused: paused });
+        this.pausedStore.set(saved.sync_paused);
+    }
+
     appSettings(): Promise<AppSettings> {
         return this.api.getAppSettings();
     }
@@ -206,6 +278,7 @@ export class RepoManager {
 
     private show(repoId: string, state: SyncState): void {
         this.syncStore.update((all) => ({ ...all, [repoId]: state }));
+        this.setups.seeSync(repoId, state);
         void this.prompt.see(repoId, state);
     }
 

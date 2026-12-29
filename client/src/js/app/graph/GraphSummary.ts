@@ -6,5 +6,6 @@ export interface GraphSummary {
     unlinked: number;
     unlinkedShown: boolean;
     folders: FolderRow[];
-    leftOut: { folder: string; count: number }[];
+    // `label` is what shows, where `folder` also names the notebook.
+    leftOut: { folder: string; label?: string; count: number }[];
 }

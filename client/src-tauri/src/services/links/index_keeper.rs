@@ -66,16 +66,20 @@ impl IndexKeeper {
                 None => self.index(repo_id).await?,
             };
             let question = question.clone();
-            let (answer, failed) = tokio::task::spawn_blocking(move || {
+            let (answer, failed, waits) = tokio::task::spawn_blocking(move || {
                 let answer = question(&index);
-                (answer, index.failed())
+                (answer, index.failed(), index.text_waiting() > 0)
             })
             .await?;
             if !failed {
+                // A search database that failed under the question was made again, and is empty.
+                if waits && let Ok(slot) = self.slot(repo_id) {
+                    slot.fill();
+                }
                 return Ok(answer);
             }
         }
-        anyhow::bail!("the index of the repo cannot be used")
+        anyhow::bail!("the index of the notebook cannot be used")
     }
 
     // Reads the index of the slot, and once more from a new slot when the database failed.
@@ -83,7 +87,7 @@ impl IndexKeeper {
     where
         F: Future<Output = IndexRead>,
     {
-        let mut last = anyhow::anyhow!("the index of the repo cannot be used");
+        let mut last = anyhow::anyhow!("the index of the notebook cannot be used");
         for _ in 0..Self::TRIES {
             self.catch_up();
             let slot = self.slot(repo_id)?;
@@ -208,7 +212,7 @@ impl IndexKeeper {
             return Ok(slot.clone());
         }
         if !root.is_dir() {
-            anyhow::bail!("the repo folder is not there");
+            anyhow::bail!("the notebook folder is not there");
         }
         let before = slots.get(repo_id).cloned();
         let slot = self.new_slot(repo_id, root, before);

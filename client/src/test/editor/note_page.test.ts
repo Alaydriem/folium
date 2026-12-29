@@ -21,8 +21,8 @@ describe("the details of a note", () => {
     it("lists the headings, without code and without the title said again", () => {
         const text = "# Peas\n\n## This **week**\n```\n# not one\n```\n### [[Beds/North]] ###\n";
         expect(NoteDetails.headings(text, "Peas")).toEqual([
-            { name: "This **week**", label: "This week" },
-            { name: "[[Beds/North]]", label: "North" },
+            { name: "This **week**", label: "This week", level: 2, line: 3 },
+            { name: "[[Beds/North]]", label: "North", level: 3, line: 7 },
         ]);
     });
 });
@@ -101,8 +101,8 @@ describe("the look of the text", () => {
         expect(note.text()).toBe(text);
     });
 
-    it("marks a done task, and the first and last row of a table", async () => {
-        const note = await OpenNote.with("x\n\n- [x] filter\n\n| A |\n|---|\n| 1 |\n| 2 |");
+    it("marks a done task, and the first and last row of a table in a quote", async () => {
+        const note = await OpenNote.with("x\n\n- [x] filter\n\n> | A |\n> |---|\n> | 1 |\n> | 2 |");
         const classes = lines(note);
         expect(classes[2]).toContain("cm-task-done");
         expect(classes[4]).toContain("cm-table-first");

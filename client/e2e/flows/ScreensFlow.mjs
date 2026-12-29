@@ -38,11 +38,18 @@ export class ScreensFlow {
         await s.page.locator(".screen:not([hidden]) iframe").waitFor();
         await s.page.waitForTimeout(400);
         await this.all(s, "artifact", wide);
+        // The graph of one notebook is what is tested here.
+        for (const name of Object.keys(s.repos)) {
+            if (name !== "garden") await s.notebook(name, false);
+        }
         await s.view("Graph");
         await s.page.locator(".screen:not([hidden]) canvas").waitFor();
         await s.page.waitForTimeout(1000);
         await this.all(s, "graph", wide);
-        await s.page.getByRole("button", { name: "Repos and settings" }).click();
+        await s.showAll();
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
+        // The page of the device names the person, so the picture is of a notebook.
+        await s.page.getByRole("main").getByRole("button", { name: /^shed/ }).first().click();
         await this.all(s, "repos", wide);
         if (s.repos.desk) {
             await s.useRepo("desk");

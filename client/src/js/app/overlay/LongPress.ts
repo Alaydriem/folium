@@ -27,6 +27,7 @@ export class LongPress {
     // go away before the finger lifts.
     destroy(): void {
         this.#stop();
+        this.#selectable(true);
         this.element.removeEventListener("pointerdown", this.#down);
         this.element.removeEventListener("pointermove", this.#move);
         this.element.removeEventListener("pointerup", this.#end);
@@ -38,6 +39,7 @@ export class LongPress {
         this.#stop();
         this.#touching = e.pointerType !== "mouse" && e.isPrimary;
         if (!this.#touching) return;
+        this.#selectable(false);
         this.#start = { x: e.clientX, y: e.clientY };
         this.#timer = setTimeout(() => this.#press(e), LongPress.DELAY);
     };
@@ -50,6 +52,7 @@ export class LongPress {
 
     #end = (): void => {
         this.#stop();
+        this.#selectable(true);
     };
 
     // Lifting the finger clicks whatever is under it by then, which can be a row of the
@@ -81,6 +84,14 @@ export class LongPress {
         window.addEventListener("click", this.#click, true);
         window.addEventListener("pointerdown", this.#release, true);
         this.#onPress(e);
+    }
+
+    // A held finger would also select the text of the row, with handles over the menu.
+    #selectable(on: boolean): void {
+        for (const name of ["user-select", "-webkit-user-select"]) {
+            if (on) this.element.style.removeProperty(name);
+            else this.element.style.setProperty(name, "none");
+        }
     }
 
     #stop(): void {

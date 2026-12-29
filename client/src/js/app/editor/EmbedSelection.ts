@@ -1,7 +1,7 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { EmbedBlocks } from "./EmbedBlocks";
 import { EmbedLine } from "./EmbedLine";
+import { ParsedState } from "./ParsedState";
 
 /**
  * The picture or page that is selected. It is the one whose text is exactly the selection: the
@@ -32,7 +32,9 @@ export class EmbedSelection {
         }
         // In running text only a picture is drawn, and only from the mark of Markdown.
         if (embed.kind !== "image" || line.text.trim() === text) return null;
-        for (let node = syntaxTree(state).resolveInner(from, 1); node.parent; node = node.parent) {
+        const tree = ParsedState.tree(state);
+        if (!tree) return null;
+        for (let node = tree.resolveInner(from, 1); node.parent; node = node.parent) {
             if (node.name !== "Image" || node.from !== from || node.to !== to) continue;
             return new EmbedSelection(from, to, false, embed);
         }

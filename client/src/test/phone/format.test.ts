@@ -42,14 +42,22 @@ describe("the bar above the keyboard", () => {
 
     it("has its usual tools with no selection, and the format tools with one", async () => {
         const view = await open(true);
-        expect(names()).toEqual(["Link", "List", "Check box", "Bold", "Attach file", "Undo"]);
+        expect(names()).toEqual([
+            "Link",
+            "List",
+            "Check box",
+            "Bold",
+            "Artifact",
+            "Attach file",
+            "Undo",
+        ]);
 
         view.dispatch({ selection: { anchor: 0, head: 4 } });
         const formats = ["Bold", "Italic", "Strikethrough", "Code", "Link", "More"];
         await waitFor(() => expect(names()).toEqual(["Text style: Normal text", ...formats]));
 
         view.dispatch({ selection: { anchor: 4 } });
-        await waitFor(() => expect(names()).toHaveLength(6));
+        await waitFor(() => expect(names()).toHaveLength(7));
     });
 
     it("puts a chosen file where the cursor was when the picker opened", async () => {

@@ -2,10 +2,16 @@
     import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
+    import { InsertChoice } from "../../js/app/editor/InsertChoice";
+    import { NewNote } from "../../js/app/editor/NewNote";
     import type { MenuEntry } from "../../js/app/overlay/Menu";
+    import type { PickerChoice } from "../../js/app/search/PickerChoice";
+    import Picker from "../search/Picker.svelte";
     import IdeaSheet from "../look/panels/IdeaSheet.svelte";
     import Glyph from "../look/parts/Glyph.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
+    import RepoSign from "../look/parts/RepoSign.svelte";
+    import { RepoDye } from "../repos/RepoDye";
     import { RepoMark } from "../shell/RepoMark";
     import { ShellContext } from "../shell/ShellContext";
     import { PhoneContext } from "./PhoneContext";
@@ -21,10 +27,21 @@
     const { repos, current } = services.repos;
     const phone = PhoneContext.find();
 
-    let chosen = $state(get(current) ?? "");
+    // The notebook used last, or else one whose folder is there.
+    function first(): string {
+        const there = get(repos).filter((repo) => !repo.missing);
+        const shown = get(services.shown.shown).filter((repo) => !repo.missing);
+        const last = get(current);
+        return (
+            there.find((repo) => repo.id === last)?.id ?? shown[0]?.id ?? there[0]?.id ?? last ?? ""
+        );
+    }
+
+    let chosen = $state(first());
     const repo = $derived($repos.find((entry) => entry.id === chosen));
     let text = $state("");
     let unsaved = $state(false);
+    let why = $state("");
     // A file that exists stays in its repo.
     let fixed = $state(false);
     // One field, so that the first line can look like a title and stay part of the text.
@@ -34,10 +51,26 @@
     let picture: HTMLInputElement;
     let made: PhoneIdeaDraft | null = null;
 
+    // The notebook for ideas is read first, so that no file is made in another one.
+    let settled = false;
+    let picked = false;
+    const ready = api
+        .getAppSettings()
+        .then((app) => {
+            const wanted = get(repos).find((repo) => repo.id === app.ideas_repo && !repo.missing);
+            if (wanted && !picked) chosen = wanted.id;
+        })
+        .catch(() => warn("the notebook for ideas was not read"))
+        .finally(() => {
+            settled = true;
+            changed();
+        });
+
     function draft(): PhoneIdeaDraft {
-        return (made ??= new PhoneIdeaDraft(api, chosen, (ok) => {
+        return (made ??= new PhoneIdeaDraft(api, chosen, (ok, reason) => {
             unsaved = !ok;
-            fixed = true;
+            why = reason;
+            if (ok) fixed = true;
         }));
     }
 
@@ -47,7 +80,7 @@
     }
 
     function changed(): void {
-        if (chosen) draft().write(text);
+        if (settled && chosen) draft().write(text);
     }
 
     function read(): void {
@@ -63,28 +96,35 @@
         }
     }
 
-    function insert(part: string): void {
+    // The field takes the focus, and the cursor its old place.
+    function restore(at: Range | null = cursor): void {
         area.focus();
         const selection = window.getSelection();
-        if (cursor) {
+        if (at) {
             selection?.removeAllRanges();
-            selection?.addRange(cursor);
+            selection?.addRange(at);
         }
+    }
+
+    function insert(part: string, at: Range | null = cursor): void {
+        restore(at);
         // Keeps the undo of the field, and tells it as typing does.
         document.execCommand("insertText", false, part);
     }
 
     function pickRepo(event: MouseEvent): void {
         if (fixed) return;
-        const entries: MenuEntry[] = $repos.map((entry) => ({
+        const there = $repos.filter((repo) => !repo.missing);
+        const entries: MenuEntry[] = there.map((entry) => ({
             label: entry.name,
             icon: "repo",
             on: entry.id === chosen,
             pick: () => {
+                picked = true;
                 if (entry.id === chosen) return;
                 const first = chosen;
                 void made?.discard().catch(async () => {
-                    await warn("an idea was left in its first repo", { repo_id: first });
+                    await warn("an idea was left in its first notebook", { repo_id: first });
                 });
                 chosen = entry.id;
                 made = null;
@@ -93,29 +133,57 @@
                 changed();
             },
         }));
-        overlays.contextMenu.open(event, "Repos", entries);
+        overlays.contextMenu.open(event, "Notebooks", entries);
     }
 
-    async function link(event: MouseEvent): Promise<void> {
-        const button = event.currentTarget as HTMLElement;
-        const box = button.getBoundingClientRect();
-        const choices = await api.linkChoices(chosen, "", made?.path ?? "");
-        overlays.contextMenu.open(
-            new MouseEvent("contextmenu", { clientX: box.left, clientY: box.top }),
-            "Link to another note",
-            choices.map((choice) => ({
-                label: choice.title,
-                icon: "note",
-                pick: () => insert(choice.insert),
-            })),
-        );
+    // Where the picker looks from: the idea, or the folder where it goes while it has no file.
+    let picking = $state<string | null>(null);
+
+    function link(): void {
+        picking = made?.path ?? [repo?.settings.inbox_folder, ".idea.md"].filter(Boolean).join("/");
     }
+
+    function closePicker(): void {
+        restore();
+        picking = null;
+    }
+
+    // Chosen words stay as those of the link. Where they cannot, the link goes after them.
+    function write(choice: PickerChoice, at: Range | null): void {
+        // A line end of the field can be an element, which the text of the range leaves out.
+        const lines = at?.cloneContents().querySelector("br, div");
+        const kept =
+            at && !at.collapsed && !lines ? InsertChoice.over(at.toString(), choice) : null;
+        if (kept === null) at?.collapse(false);
+        insert(kept ?? InsertChoice.link(choice) ?? "", at);
+    }
+
+    async function choose(choice: PickerChoice): Promise<void> {
+        const from = picking!;
+        picking = null;
+        if (choice.kind === "hit") return write(choice, cursor?.cloneRange() ?? null);
+        restore();
+        // A range of the page moves with the text that is typed while the note is made.
+        const at = cursor?.cloneRange() ?? null;
+        const asked = { api, repoId: chosen, notePath: from, name: choice.name };
+        const failed = (message: string) => overlays.toast.show(message);
+        const made = await NewNote.make(asked, failed);
+        const target = made && (await NewNote.target(asked, made.path, failed));
+        if (target === null) return;
+        if (area.isConnected) write({ kind: "new", name: target }, at);
+        else overlays.toast.show("The note was made, but no link was written.");
+    }
+
+    $effect(() => {
+        if (picking !== null) return phone?.over(closePicker);
+    });
 
     // A picture lies beside its note, so the idea needs a file first.
     async function attach(): Promise<void> {
         const file = picture.files?.[0];
         picture.value = "";
         if (!file) return;
+        await ready;
         try {
             if (!made?.path) {
                 // The file starts with the name of the picture, which the link then replaces.
@@ -135,6 +203,7 @@
     // Asked before the page goes. False keeps it, with its text.
     async function leave(): Promise<boolean> {
         try {
+            await ready;
             await made?.close();
             return true;
         } catch {
@@ -157,7 +226,7 @@
 
     const stop = flushes.register(
         () => ({ tabId: "idea", repoId: chosen, path: "" }),
-        () => made?.flush() ?? Promise.resolve(),
+        () => ready.then(() => made?.flush()),
     );
 
     onMount(() => {
@@ -177,7 +246,7 @@
     onDestroy(() => {
         stop();
         unguard?.();
-        void made?.close().catch(() => {});
+        void ready.then(() => made?.close()).catch(() => {});
     });
 </script>
 
@@ -189,7 +258,7 @@
             {#snippet icon()}<Glyph name="close" />{/snippet}
         </RoundButton>
         <span class="space"></span>
-        <RoundButton aria-label="Link to another note" aria-haspopup="menu" onclick={link}>
+        <RoundButton aria-label="Link to another note" aria-haspopup="dialog" onclick={link}>
             {#snippet icon()}<Glyph name="link" />{/snippet}
         </RoundButton>
         <RoundButton aria-label="Add a picture" onclick={() => picture.click()}>
@@ -198,14 +267,16 @@
         <input bind:this={picture} type="file" accept="image/*" onchange={attach} hidden />
     </div>
     {#if unsaved}
-        <p class="problem" role="alert">This idea was not saved.</p>
+        <p class="problem" role="alert">
+            This idea was not saved{why ? `: ${why}` : "."}
+        </p>
     {/if}
 {/snippet}
 
 {#snippet where()}
     <button type="button" class="where" aria-haspopup="menu" onclick={pickRepo}>
         {#if repo}
-            <span class="leaf" style:background={RepoMark.of(repo.settings.color)}></span>
+            <RepoSign color={RepoMark.of(repo.settings)} icon={RepoDye.shownIcon(repo.settings)} />
             <span class="name">{repo.name} / {repo.settings.inbox_folder}</span>
             {#if !fixed}<Glyph name="down" color="var(--color-quiet)" />{/if}
         {/if}
@@ -227,6 +298,17 @@
         ></div>
     </IdeaSheet>
 </section>
+
+{#if picking !== null}
+    <Picker
+        repoId={chosen}
+        fromPath={picking}
+        start="notes"
+        linkOnly
+        onpick={choose}
+        onclose={closePicker}
+    />
+{/if}
 
 <style>
     .idea {
@@ -258,19 +340,13 @@
     }
 
     .where {
+        --mark-size: var(--size-15);
         --glyph-size: var(--size-16);
         display: flex;
         align-items: center;
         gap: var(--size-8);
         max-width: 100%;
         min-height: var(--size-touch);
-    }
-
-    .leaf {
-        flex: none;
-        width: var(--size-15);
-        height: var(--size-15);
-        border-radius: var(--size-20) var(--size-20) var(--size-20) var(--size-4);
     }
 
     .name {

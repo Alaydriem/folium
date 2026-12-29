@@ -9,11 +9,13 @@ export class LinkPlace {
             path: link.from_path,
             title: "",
             kind: "Note",
-            name_match: false,
+            group: "Text",
             matches: 1,
             excerpt: raw,
             at: start,
             ranges: [[0, raw.length]],
+            modified_ms: 0,
+            insert: null,
         };
     }
 }

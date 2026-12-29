@@ -16,7 +16,8 @@
 
 <li>
     <button type="button" class={{ selected }} aria-current={selected} onclick={onchoose}>
-        <span class="mark" aria-hidden="true" style:background={RepoDye.of("Purple")}></span>
+        <span class="mark" aria-hidden="true" style:background={RepoDye.of({ color: "Purple" })}
+        ></span>
         <span class="words">
             <span class="name">{CloneText.name(job)}</span>
             <span class={["detail", { failed: job.failure }]}>{CloneText.row(job)}</span>

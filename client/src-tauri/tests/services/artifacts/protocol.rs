@@ -425,3 +425,44 @@ async fn gives_no_file_address_for_a_file_that_is_not_an_image() {
         assert!(url.is_err(), "{path}");
     }
 }
+
+#[tokio::test]
+async fn the_copy_page_loads_its_picture_and_nothing_else() {
+    let served = Served::new();
+    served.fixture.write("art/My picture.png", b"png");
+    external(&served, true).await;
+    let path = Fixture::path("art/My picture.png");
+
+    let url = served.protocol.copy_url(Fixture::REPO, &path).unwrap();
+    let page = served.get(&url).await;
+
+    assert_eq!(page.status().as_u16(), 200);
+    assert_eq!(
+        Served::header(&page, "content-type"),
+        "text/html; charset=utf-8"
+    );
+    let folder = &url[..url.rfind('/').unwrap() + 1];
+    let picture = format!("{folder}My%20picture.png");
+    let body = String::from_utf8(page.body().clone()).unwrap();
+    assert!(body.contains(&format!("src=\"{picture}\"")), "{body}");
+    assert!(body.contains("decoding=\"sync\""), "{body}");
+    // The whole picture, and not a cut of it.
+    assert!(body.contains("object-fit:contain"), "{body}");
+    assert!(body.contains("object-position:center"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+    let policy = Served::header(&page, "content-security-policy");
+    assert!(policy.starts_with("sandbox;"), "{policy}");
+    assert!(!policy.contains("allow-"), "{policy}");
+    assert_eq!(sources(policy, "default-src"), ["'none'"]);
+    assert_eq!(sources(policy, "img-src"), [picture.as_str()]);
+    assert_eq!(sources(policy, "style-src"), ["'unsafe-inline'"]);
+    assert_eq!(policy.split(';').count(), 4, "{policy}");
+
+    let image = served.get(&picture).await;
+    assert_eq!(image.status().as_u16(), 200);
+    assert_eq!(image.body(), b"png");
+    let beside = format!("{folder}app.js");
+    assert_eq!(served.get(&beside).await.status().as_u16(), 404);
+    let note = Fixture::path("note.md");
+    assert!(served.protocol.copy_url(Fixture::REPO, &note).is_err());
+}

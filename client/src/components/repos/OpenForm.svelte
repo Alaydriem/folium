@@ -1,4 +1,5 @@
 <script lang="ts">
+    import type { FolderCheck } from "../../js/bindings";
     import Switch from "../look/parts/Switch.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
     import SettingLine from "../look/groups/SettingLine.svelte";
@@ -7,11 +8,12 @@
 
     interface Props {
         services: ShellServices;
-        // A folder with a remote, which the person picked.
+        // The folder that the person picked, and what was found there.
         root: string;
+        check: FolderCheck;
         onadded: (repoId: string) => void;
     }
-    let { services, root, onadded }: Props = $props();
+    let { services, root, check, onadded }: Props = $props();
 
     const id = $props.id();
     let sync = $state(true);
@@ -27,11 +29,20 @@
         else await add();
     }
 
+    async function use(): Promise<void> {
+        if (adding) return;
+        adding = true;
+        await add();
+    }
+
     async function add(): Promise<void> {
         naming = false;
         failure = "";
         try {
-            const repo = await services.repos.add({ kind: "Open", root, sync });
+            const request = check.git
+                ? { kind: "Open" as const, root, sync, make: false }
+                : { kind: "Open" as const, root, sync: false, make: true };
+            const repo = await services.repos.add(request);
             onadded(repo.id);
             services.overlays.panel.close();
         } catch (error) {
@@ -41,8 +52,38 @@
     }
 </script>
 
+{#snippet cancel()}
+    <PillButton kind="quiet" label="Cancel" onclick={() => services.overlays.panel.close()} />
+{/snippet}
+
 {#if naming}
     <AuthorStep setup={services.repos.author} ondone={add} />
+{:else if !check.git && check.inside}
+    <form onsubmit={(event) => event.preventDefault()}>
+        <h2>Open a folder</h2>
+        <p>{root}</p>
+        <p>This folder is part of a larger git folder. Open that folder instead.</p>
+        <div class="actions">{@render cancel()}</div>
+    </form>
+{:else if !check.git}
+    <form
+        onsubmit={(event) => {
+            event.preventDefault();
+            void use();
+        }}
+    >
+        <h2>This folder has no history yet.</h2>
+        <p>{root}</p>
+        <p>
+            Folium adds a hidden folder named .git and keeps versions there. It changes none of your
+            files.
+        </p>
+        {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+        <div class="actions">
+            {@render cancel()}
+            <PillButton type="submit" label="Use this folder" disabled={adding} />
+        </div>
+    </form>
 {:else}
     <form onsubmit={confirm}>
         <h2>Open a folder</h2>
@@ -50,12 +91,12 @@
         <div class="sync">
             <SettingLine
                 id="{id}-sync"
-                title="Keep this repo in sync"
-                text="Folium commits and pushes every changed file in this repo."
+                title="Keep this notebook in sync"
+                text="Folium sends and receives every changed file in this notebook."
             >
                 {#snippet end()}
                     <Switch
-                        label="Keep this repo in sync"
+                        label="Keep this notebook in sync"
                         on={sync}
                         aria-describedby="{id}-sync-text"
                         onchange={(on) => (sync = on)}
@@ -65,11 +106,7 @@
         </div>
         {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
         <div class="actions">
-            <PillButton
-                kind="quiet"
-                label="Cancel"
-                onclick={() => services.overlays.panel.close()}
-            />
+            {@render cancel()}
             <PillButton type="submit" label="Add" disabled={adding} />
         </div>
     </form>

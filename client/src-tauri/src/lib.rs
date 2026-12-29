@@ -12,6 +12,9 @@ pub mod logging;
 pub mod services;
 pub mod sync_core;
 pub mod system_opener;
+#[cfg(feature = "test-instance")]
+pub mod test_instance;
+pub mod tray;
 
 pub use build_number::BuildNumber;
 pub use folium_app::FoliumApp;

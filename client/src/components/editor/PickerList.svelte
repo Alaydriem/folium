@@ -1,73 +1,106 @@
 <script lang="ts">
+    import { EntryLook } from "../look/parts/EntryLook";
     import type { PickerState } from "../../js/app/editor/PickerState";
+    import type { EntryKind, SearchHit } from "../../js/bindings";
     import LinkPicker from "../look/panels/LinkPicker.svelte";
+    import type { GlyphName } from "../look/parts/GlyphName";
     import Glyph from "../look/parts/Glyph.svelte";
     import MenuItem from "../look/rows/MenuItem.svelte";
-    import SectionLabel from "../look/rows/SectionLabel.svelte";
 
     interface Props {
         state: PickerState;
         // The folder of the note, where a new note goes.
         folder: string;
+        // Whether the last row leads to the whole search.
+        everything?: boolean;
         onpick: (index: number) => void;
     }
-    let { state, folder, onpick }: Props = $props();
+    let { state, folder, everything = false, onpick }: Props = $props();
+
+    const glyphs: Record<EntryKind, GlyphName> = {
+        Folder: "folder",
+        Note: "note",
+        Artifact: "artifact",
+        Image: "image",
+        Pdf: "page",
+        Other: "attach",
+    };
 
     let name = $derived(state.query.trim());
+    // The new note comes after the hits, and the whole search after that.
+    let allAt = $derived(state.hits.length + (name ? 1 : 0));
+    let found = $derived(name && state.found ? `${state.found} found` : "");
 
     function spaced(path: string): string {
         return path.split("/").filter(Boolean).join(" / ");
     }
 
-    function section(path: string): string {
-        return /\.md$/i.test(path) ? "Notes" : "Artifacts";
+    function parent(hit: SearchHit): string {
+        return hit.path.slice(0, hit.path.lastIndexOf("/") + 1);
     }
 
-    function glyph(path: string): "note" | "artifact" | "image" {
-        if (/\.html?$/i.test(path)) return "artifact";
-        return /\.(png|jpe?g|gif|webp|svg)$/i.test(path) ? "image" : "note";
+    function place(hit: SearchHit): string {
+        return hit.group === "Text" ? "in the text" : spaced(parent(hit));
+    }
+
+    // A screen reader hears the folders one by one, not the signs between them.
+    function within(path: string): string {
+        const names = path.split("/").filter(Boolean);
+        return names.length > 0 ? `in ${names.join(", ")}` : "";
+    }
+
+    // What a screen reader hears of a row: its title, and what stands at the right.
+    function spoken(label: string, more: string): string {
+        return more ? `${label}, ${more}` : label;
     }
 </script>
 
-<LinkPicker>
-    {#each state.choices as choice, index (choice.path)}
-        {#if index === 0 || section(choice.path) !== section(state.choices[index - 1].path)}
-            <div class="section" role="presentation">
-                <SectionLabel text={section(choice.path)} />
-            </div>
-        {/if}
-        <!-- The press must not take the focus from the text. -->
-        <MenuItem
-            role="option"
-            label={choice.title}
-            keys={spaced(choice.folder)}
-            aria-keyshortcuts={undefined}
-            aria-selected={index === state.selected}
-            state={index === state.selected ? "selected" : "plain"}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => onpick(index)}
-        >
-            {#snippet icon()}<Glyph name={glyph(choice.path)} color="currentColor" />{/snippet}
-        </MenuItem>
+{#snippet row(
+    index: number,
+    label: string,
+    keys: string,
+    more: string,
+    glyph: GlyphName,
+    color: string,
+)}
+    <!-- The press must not take the focus from the text. -->
+    <MenuItem
+        role="option"
+        {label}
+        {keys}
+        aria-label={spoken(label, more)}
+        aria-keyshortcuts={undefined}
+        aria-selected={index === state.selected}
+        state={index === state.selected ? "selected" : "plain"}
+        onmousedown={(event) => event.preventDefault()}
+        onclick={() => onpick(index)}
+    >
+        {#snippet icon()}<Glyph name={glyph} {color} />{/snippet}
+    </MenuItem>
+{/snippet}
+
+<LinkPicker {everything}>
+    {#each state.hits as hit, index (hit.path)}
+        {@render row(
+            index,
+            EntryLook.label(hit.title),
+            place(hit),
+            hit.group === "Text" ? "in the text" : within(parent(hit)),
+            glyphs[hit.kind],
+            "currentColor",
+        )}
     {/each}
     {#if name}
-        <MenuItem
-            role="option"
-            label="New note “{name}”"
-            keys={folder ? `in ${spaced(folder)}` : ""}
-            aria-keyshortcuts={undefined}
-            aria-selected={state.selected === state.choices.length}
-            state={state.selected === state.choices.length ? "selected" : "plain"}
-            onmousedown={(event) => event.preventDefault()}
-            onclick={() => onpick(state.choices.length)}
-        >
-            {#snippet icon()}<Glyph name="plus" color="currentColor" />{/snippet}
-        </MenuItem>
+        {@render row(
+            state.hits.length,
+            `New note “${name}”`,
+            folder ? `in ${spaced(folder)}` : "",
+            within(folder),
+            "plus",
+            "currentColor",
+        )}
+    {/if}
+    {#if everything}
+        {@render row(allAt, "Search everything", found, found, "search", "var(--color-accent)")}
     {/if}
 </LinkPicker>
-
-<style>
-    .section {
-        padding: var(--size-6) var(--size-11) var(--size-2);
-    }
-</style>

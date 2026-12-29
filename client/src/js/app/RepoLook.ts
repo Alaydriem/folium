@@ -1,4 +1,4 @@
-import type { LookColor, LookData, LookIcon } from "../bindings";
+import type { LookColor, LookData, LookIcon, SetLook } from "../bindings";
 
 /** What one repo says about the look of its folders and notes. */
 export class RepoLook {
@@ -42,5 +42,13 @@ export class RepoLook {
 
     coverOf(path: string): string | null {
         return this.data.covers[path] ?? null;
+    }
+
+    get sets(): Readonly<LookData["sets"]> {
+        return this.data.sets;
+    }
+
+    setOf(path: string): SetLook | null {
+        return this.data.sets[path] ?? null;
     }
 }

@@ -44,7 +44,7 @@
     });
 </script>
 
-<footer class="foot">
+<footer class="foot" data-bar="foot">
     <span>Tap the text to edit</span>
     <span>{words}</span>
 </footer>
@@ -55,7 +55,7 @@
         flex: none;
         justify-content: space-between;
         gap: var(--size-10);
-        padding: var(--size-10) var(--size-18) max(var(--size-14), var(--inset-bottom));
+        padding: var(--size-10) var(--inset-phone) max(var(--size-14), var(--inset-bottom));
         background: var(--color-surface);
         color: var(--color-quiet);
         font-size: var(--type-12);

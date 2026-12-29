@@ -8,7 +8,7 @@ export class DetailsFlow {
         w.server.write("Plan.md", "# Plan\n\nSee [[Seeds]] first.\n");
         const page = await w.phone.page();
         await page.invoke("sync_now", { repo_id: w.repo.id });
-        await page.press("Plan");
+        await w.file("Plan");
         const finger = new Finger(w, page);
         await page.until("the note", async () => (await page.text()).includes("first."));
 

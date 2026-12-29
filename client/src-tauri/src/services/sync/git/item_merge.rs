@@ -21,7 +21,7 @@ impl ItemMerge {
         },
         Self {
             path: LookFile::PATH,
-            lists: &["covers", "folders", "pins"],
+            lists: &["covers", "folders", "pins", "sets"],
         },
     ];
 

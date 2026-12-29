@@ -9,7 +9,8 @@
     }
     let { typing = false }: Props = $props();
 
-    const { repos, tabs } = ShellContext.use();
+    const services = ShellContext.use();
+    const { repos, tabs } = services;
     const { repos: list, troubles } = repos;
 
     const found = $derived(
@@ -27,9 +28,8 @@
 
     function open(): void {
         const [first, second] = found;
-        void tabs.reveal(
-            second ? { kind: "repos", repoId: "" } : { kind: "sync", repoId: first.id },
-        );
+        if (second) void services.openSettings(null, "notebooks");
+        else void tabs.reveal({ kind: "sync", repoId: first.id });
     }
 </script>
 

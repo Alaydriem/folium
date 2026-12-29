@@ -52,3 +52,32 @@ pub(crate) async fn look_set_cover(
         .await
         .map_err(|e| e.to_string())
 }
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn look_mark_set(
+    repo_id: String,
+    path: RepoPath,
+    marked: bool,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .look
+        .mark_set(&repo_id, path, marked)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// A cover of None takes the cover of the set away.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn look_choose_set_cover(
+    repo_id: String,
+    path: RepoPath,
+    cover: Option<RepoPath>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .look
+        .choose_set_cover(&repo_id, path, cover)
+        .await
+        .map_err(|e| e.to_string())
+}

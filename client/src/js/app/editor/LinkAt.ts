@@ -1,5 +1,5 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
+import { ParsedState } from "./ParsedState";
 
 /** The link at a position of the text, if there is one. */
 export class LinkAt {
@@ -12,6 +12,18 @@ export class LinkAt {
         readonly web: boolean,
     ) {}
 
+    /** The link as it reads in a table, where a bar in its text has a backslash before it. */
+    unescaped(): LinkAt {
+        const raw = this.raw.replaceAll("\\|", "|");
+        // A link in brackets has its label after the first bar, which can hold bars too.
+        const bar = raw.indexOf("|");
+        const label =
+            raw.startsWith("[[") && bar >= 0
+                ? raw.slice(bar + 1, -2)
+                : this.label.replaceAll("\\|", "|");
+        return new LinkAt(this.from, this.to, raw, label, this.web);
+    }
+
     static find(state: EditorState, position: number): LinkAt | null {
         const line = state.doc.lineAt(position);
         for (const match of line.text.matchAll(/\[\[([^\[\]\n]+)\]\]/g)) {
@@ -22,7 +34,9 @@ export class LinkAt {
             const shown = label ?? target.slice(target.lastIndexOf("/") + 1);
             return new LinkAt(from, to, match[0], shown, false);
         }
-        for (let node = syntaxTree(state).resolveInner(position, 1); node.parent;) {
+        const tree = ParsedState.tree(state);
+        if (!tree) return null;
+        for (let node = tree.resolveInner(position, 1); node.parent;) {
             if (node.name === "Link" || node.name === "URL" || node.name === "Autolink") {
                 const address = node.name === "URL" ? node : node.getChild("URL");
                 if (address) {

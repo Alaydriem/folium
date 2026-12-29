@@ -5,8 +5,8 @@ use std::sync::Arc;
 use common::request::SaveRequest;
 use common::response::SaveOutcome;
 use common::structs::{
-    Attachment, Document, EntryKind, LinkChoice, NoteLinks, RenamePreview, RepoPath, ResolvedLink,
-    TextEdit, TrashItem,
+    Attachment, Document, EntryKind, NoteLinks, RenamePreview, RepoPath, ResolvedLink, TextEdit,
+    TrashItem,
 };
 use tauri_plugin_curia::curia;
 use tokio::sync::broadcast::error::RecvError;
@@ -135,18 +135,6 @@ impl LinkService {
                 index.links(path.as_str())
             })
             .await
-    }
-
-    pub async fn choices(
-        &self,
-        repo_id: &str,
-        query: String,
-        from_path: RepoPath,
-    ) -> Result<Vec<LinkChoice>, anyhow::Error> {
-        self.ask(repo_id, move |index| {
-            index.choices(&query, from_path.as_str())
-        })
-        .await
     }
 
     pub async fn resolve(

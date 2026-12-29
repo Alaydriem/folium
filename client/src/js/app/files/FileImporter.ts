@@ -114,7 +114,7 @@ export class FileImporter {
             total === 1
                 ? "This file was not added."
                 : `${failed} of ${total} files were not added.`;
-        return tooLarge > 0 ? `${count} Copy a file over 200 MB into the repo folder.` : count;
+        return tooLarge > 0 ? `${count} Copy a file over 200 MB into the notebook folder.` : count;
     }
 
     private async remove(repoId: string, entries: string[]): Promise<void> {

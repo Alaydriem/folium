@@ -252,7 +252,7 @@ export class AddFilesFlow {
             await s.editor().locator(".cm-line").filter({ hasText: "Beans" }).click();
             await bar.waitFor();
             const buttons = await bar.getByRole("button").all();
-            s.check(buttons.length === 6, `the phone bar has ${buttons.length} buttons`);
+            s.check(buttons.length === 7, `the phone bar has ${buttons.length} buttons`);
             for (const button of buttons) {
                 const { x, width, height } = await button.boundingBox();
                 // The browser gives sizes such as 43.999998 for 44.

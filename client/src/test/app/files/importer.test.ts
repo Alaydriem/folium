@@ -123,7 +123,7 @@ describe("file importer", () => {
         expect(paths).toEqual([]);
         expect(read).not.toHaveBeenCalled();
         expect(ask).not.toHaveBeenCalled();
-        expect(message()).toContain("Copy a file over 200 MB into the repo folder.");
+        expect(message()).toContain("Copy a file over 200 MB into the notebook folder.");
     });
 
     it("asks one time for more than 200 files", async () => {

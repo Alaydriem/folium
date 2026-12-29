@@ -29,18 +29,37 @@ impl HttpFailure {
         git2::Error::new(
             ErrorCode::NotFound,
             ErrorClass::Http,
-            "the server has no git repo at this address",
+            "the server has no git repository at this address",
         )
     }
 
     pub fn status(status: u16, with_login: bool) -> git2::Error {
         match status {
             401 => Self::auth(),
-            403 if with_login => Self::auth(),
+            403 if with_login => git2::Error::new(
+                ErrorCode::Auth,
+                ErrorClass::Http,
+                "the server refused the login with status 403",
+            ),
             404 | 410 => Self::no_repo(),
             408 | 429 | 500..=599 => Self::network(&format!("the server answered {status}")),
             _ => Self::refused(&format!("the server answered {status}")),
         }
+    }
+
+    // Both web clients say the status of a refused request only in their words, at the end. It
+    // then gets the meaning that the status has here. None when the words end with no 4xx.
+    pub fn of_words(error: &git2::Error) -> Option<git2::Error> {
+        let status = error
+            .message()
+            .rsplit_once(' ')
+            .filter(|(words, _)| {
+                words.ends_with("status code:") || words.ends_with("the server answered")
+            })
+            .and_then(|(_, status)| status.parse::<u16>().ok());
+        status
+            .filter(|status| (400..500).contains(status))
+            .map(|status| Self::status(status, true))
     }
 
     // The cause is at the end of the chain, for example a certificate that is not trusted.

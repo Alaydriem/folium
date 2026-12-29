@@ -10,4 +10,6 @@ pub(crate) struct RepoStatus {
     pub published: Option<SyncState>,
     // What the page was told last, or read last.
     pub trouble: Option<SyncTrouble>,
+    // Whether the repo has no address. None until its git config was read.
+    pub local: Option<bool>,
 }

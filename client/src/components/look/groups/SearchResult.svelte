@@ -2,6 +2,7 @@
     import type { Snippet } from "svelte";
     import type { HTMLButtonAttributes } from "svelte/elements";
     import Glyph from "../parts/Glyph.svelte";
+    import type { GlyphName } from "../parts/GlyphName";
     import type { TextPart } from "./TextPart";
 
     interface Props extends HTMLButtonAttributes {
@@ -14,6 +15,8 @@
         // How many matches the text holds. Zero shows nothing.
         count?: number;
         icon?: Snippet;
+        // Says what a hit that is no note is, where the icon does not.
+        kind?: { glyph: GlyphName; label: string; color: string };
     }
     let {
         title = "",
@@ -22,6 +25,7 @@
         selected = false,
         count = 0,
         icon,
+        kind,
         class: extra,
         ...rest
     }: Props = $props();
@@ -40,6 +44,11 @@
     <span class="words">
         <span class="head">
             <span class="title">{title}</span>
+            {#if kind}
+                <span class="mark-kind" role="img" aria-label={kind.label}>
+                    <Glyph name={kind.glyph} color={kind.color} />
+                </span>
+            {/if}
             <span class="place">{place}</span>
         </span>
         {#if parts.length}
@@ -98,6 +107,13 @@
         line-height: var(--leading-20);
         white-space: nowrap;
         text-overflow: ellipsis;
+    }
+
+    .mark-kind {
+        --glyph-size: var(--size-14);
+        display: flex;
+        flex: none;
+        align-self: center;
     }
 
     .place {

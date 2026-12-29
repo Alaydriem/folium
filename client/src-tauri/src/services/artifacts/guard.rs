@@ -203,6 +203,11 @@ if ((location.hostname === "artifact.localhost" || location.protocol === "artifa
         }
     }
 
+    // For the page that shows one picture: it loads that file and runs nothing.
+    pub fn copy_policy(picture: &str) -> String {
+        format!("sandbox; default-src 'none'; img-src {picture}; style-src 'unsafe-inline'")
+    }
+
     // `folder` is the one address that the page may load files from, with its last slash. An
     // external page may also load over https and wss. Never over http or ws: the commands of the
     // app answer on http.

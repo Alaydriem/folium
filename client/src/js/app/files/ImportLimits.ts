@@ -38,7 +38,7 @@ export class ImportLimits {
             title: "Add a large file?",
             body:
                 `${file?.name} is ${size} MB. Large files make sync slow, ` +
-                "and GitHub refuses files over 100 MB.",
+                "and many git servers refuse files over 100 MB.",
             action: "Add",
             cancel: "Leave it out",
         });

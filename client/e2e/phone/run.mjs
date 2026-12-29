@@ -4,35 +4,52 @@ import path from "node:path";
 import { Paths } from "../lib/Paths.mjs";
 import { Certificates } from "./Certificates.mjs";
 import { BackFlow } from "./flows/BackFlow.mjs";
+import { BackupFlow } from "./flows/BackupFlow.mjs";
+import { ChooseFlow } from "./flows/ChooseFlow.mjs";
 import { ContextFlow } from "./flows/ContextFlow.mjs";
 import { DetailsFlow } from "./flows/DetailsFlow.mjs";
 import { EndedProcessFlow } from "./flows/EndedProcessFlow.mjs";
 import { ExternalFlow } from "./flows/ExternalFlow.mjs";
+import { FilesFlow } from "./flows/FilesFlow.mjs";
 import { FormatFlow } from "./flows/FormatFlow.mjs";
+import { GraphFlow } from "./flows/GraphFlow.mjs";
 import { LeaveFlow } from "./flows/LeaveFlow.mjs";
 import { LeftLockFlow } from "./flows/LeftLockFlow.mjs";
 import { LockedFlow } from "./flows/LockedFlow.mjs";
 import { NoticeFlow } from "./flows/NoticeFlow.mjs";
 import { OfflineFlow } from "./flows/OfflineFlow.mjs";
+import { PickerFlow } from "./flows/PickerFlow.mjs";
+import { PictureFlow } from "./flows/PictureFlow.mjs";
 import { PlannedFlow } from "./flows/PlannedFlow.mjs";
+import { PreviewFlow } from "./flows/PreviewFlow.mjs";
 import { PushFlow } from "./flows/PushFlow.mjs";
 import { RefusedFlow } from "./flows/RefusedFlow.mjs";
+import { RelayFlow } from "./flows/RelayFlow.mjs";
+import { ResetFlow } from "./flows/ResetFlow.mjs";
 import { ReturnFlow } from "./flows/ReturnFlow.mjs";
+import { SetupFlow } from "./flows/SetupFlow.mjs";
 import { SheetFlow } from "./flows/SheetFlow.mjs";
 import { StoppedJobFlow } from "./flows/StoppedJobFlow.mjs";
 import { UntouchedFlow } from "./flows/UntouchedFlow.mjs";
+import { VersionsFlow } from "./flows/VersionsFlow.mjs";
 import { Phone } from "./Phone.mjs";
 import { PhoneWorld } from "./PhoneWorld.mjs";
+import { TimeLimit } from "./TimeLimit.mjs";
 
 const APK = path.join(
     Paths.client,
     "src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk",
 );
 
+// A flow with no limit of its own fails after this time, and the next one runs.
+const LIMIT = 6 * 60_000;
+
 const flows = [
     new PushFlow(),
+    new ChooseFlow(),
     new ContextFlow(),
     new LeaveFlow(),
+    new RelayFlow(),
     new OfflineFlow(),
     new EndedProcessFlow(),
     new LeftLockFlow(),
@@ -48,10 +65,22 @@ const flows = [
     new DetailsFlow(),
     new SheetFlow(),
     new ExternalFlow(),
+    new PreviewFlow(),
+    new PictureFlow(),
+    new PickerFlow(),
+    new BackupFlow(),
+    new GraphFlow(),
+    new ResetFlow(),
+    new FilesFlow(),
+    new VersionsFlow(),
+    new SetupFlow(),
 ];
 // More than one part may be given, with a comma between them.
 const wanted = process.argv[2]?.split(",");
-const chosen = flows.filter((flow) => !wanted || wanted.some((part) => flow.name.includes(part)));
+// A flow that needs more than a usual emulator runs only when it is named.
+const chosen = flows.filter((flow) =>
+    wanted ? wanted.some((part) => flow.name.includes(part)) : !flow.asked,
+);
 
 const phone = process.env.FOLIUM_PHONE_SERIAL
     ? new Phone(process.env.FOLIUM_PHONE_SERIAL)
@@ -75,9 +104,12 @@ for (const flow of chosen) {
     const seconds = () => `${((Date.now() - started) / 1000).toFixed(1)} s`;
     const world = new PhoneWorld(phone, flow.name);
     world.notices = flow.notices ?? world.notices;
+    world.empty = flow.empty ?? false;
     try {
-        await world.start();
-        await flow.run(world);
+        await TimeLimit.run(flow.limit ?? LIMIT, async () => {
+            await world.start();
+            await flow.run(world);
+        });
         console.log(`PASS  ${flow.name} (${seconds()})`);
     } catch (error) {
         failures++;

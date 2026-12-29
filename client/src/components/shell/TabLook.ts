@@ -3,16 +3,21 @@ import type { TabKind } from "./TabKind";
 import type { TabTarget } from "./TabTarget";
 
 export class TabLook {
-    private static readonly SCREENS: Partial<Record<TabKind, [string, IconName]>> = {
+    // A screen with no name of its own is named for its file.
+    private static readonly SCREENS: Partial<Record<TabKind, [string | null, IconName]>> = {
         graph: ["Graph", "graph"],
         library: ["Artifacts", "library"],
         sync: ["Sync", "sync"],
-        repos: ["Repos", "settings"],
+        setup: ["Set up sync", "sync"],
+        repos: ["Settings", "settings"],
         history: ["Sync history", "clock"],
+        versions: [null, "clock"],
     };
 
     static label(target: TabTarget | null): string {
         if (!target) return "New tab";
+        // A folder keeps the ending that its name has.
+        if (target.kind === "set") return (target.path ?? "").split("/").pop() ?? "";
         return TabLook.SCREENS[target.kind]?.[0] ?? TabLook.name(target.path ?? "");
     }
 
@@ -20,6 +25,7 @@ export class TabLook {
         if (!target) return "note";
         const screen = TabLook.SCREENS[target.kind]?.[1];
         if (screen) return screen;
+        if (target.kind === "set") return "library";
         return target.kind === "artifact" || target.kind === "image" ? target.kind : "note";
     }
 

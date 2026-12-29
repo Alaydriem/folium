@@ -21,12 +21,13 @@ describe("a clone that runs", () => {
         await waitFor(() => expect(get(world.services.repos.ready)).toBe(true));
         await world.services.tabs.open({ kind: "repos", repoId: "" });
     };
-    const dialog = () => screen.findByRole("dialog", { name: "Clone from a link" });
+    const dialog = () => screen.findByRole("dialog", { name: "Clone a notebook" });
     const press = async (name: string) =>
         fireEvent.click(within(await dialog()).getByRole("button", { name }));
     const start = async (token = "") => {
-        await fireEvent.click(screen.getByRole("button", { name: "Clone from a link" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Clone a notebook" }));
         const form = await dialog();
+        expect(within(form).getByLabelText("Address")).toHaveAttribute("inputmode", "url");
         await fireEvent.input(within(form).getByLabelText("Address"), {
             target: { value: ADDRESS },
         });
@@ -140,20 +141,20 @@ describe("a clone that runs", () => {
     it("shows the sentence of the failure as it comes", async () => {
         await show();
         await start();
-        fail("This repo needs an access token.");
+        fail("This repository needs an access token.");
 
         const failure = await within(await dialog()).findByRole("alert");
-        expect(failure.textContent?.trim()).toBe("This repo needs an access token.");
+        expect(failure.textContent?.trim()).toBe("This repository needs an access token.");
     });
 
     it("has a switch for sync that is on", async () => {
         await show();
-        await fireEvent.click(screen.getByRole("button", { name: "Clone from a link" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Clone a notebook" }));
         const form = await dialog();
-        const sync = within(form).getByRole("switch", { name: "Keep this repo in sync" });
+        const sync = within(form).getByRole("switch", { name: "Keep this notebook in sync" });
         expect(sync).toBeChecked();
         expect(sync).toHaveAccessibleDescription(
-            "Folium commits and pushes every changed file in this repo.",
+            "Folium sends and receives every changed file in this notebook.",
         );
         await fireEvent.click(sync);
         await fireEvent.input(within(form).getByLabelText("Address"), {
@@ -184,7 +185,7 @@ describe("a clone that runs", () => {
 
     it("shows the address without its login, and cancels from beside the list", async () => {
         await show();
-        await fireEvent.click(screen.getByRole("button", { name: "Clone from a link" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Clone a notebook" }));
         await fireEvent.input(within(await dialog()).getByLabelText("Address"), {
             target: { value: "https://me:made-up@example.test/garden.git" },
         });
@@ -224,10 +225,11 @@ describe("a clone that runs", () => {
     it("shows the row also when it is the first repo", async () => {
         await world.api.removeRepo(FakeApi.REPO_ID);
         render(AppShell, { props: { services: world.services } });
-        await fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
-        await screen.findByRole("heading", { name: "Where are your notes?" });
-        await fireEvent.input(screen.getByLabelText("Address"), { target: { value: ADDRESS } });
+        await screen.findByRole("heading", { name: "Start your notebook" });
         await fireEvent.click(screen.getByRole("button", { name: "Clone" }));
+        await fireEvent.input(within(await dialog()).getByLabelText("Address"), {
+            target: { value: ADDRESS },
+        });
         await press("Clone");
         await waitFor(() => expect(request).toBeDefined());
         tell("Receiving", 5, 10);

@@ -79,6 +79,7 @@ describe("graph colors", () => {
             },
             pins: [],
             covers: {},
+            sets: {},
         });
 
         expect(new FolderPalette(notes, notes, look).color("Notes")).toBe("--color-water");

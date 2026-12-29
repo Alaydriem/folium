@@ -44,10 +44,14 @@ impl EventForwarder {
             // The page reads the list again.
             AppEvent::RepoAdded { .. }
             | AppEvent::RepoUpdated { .. }
-            | AppEvent::RepoRemoved { .. } => self.handle.emit("repos-changed", ()),
+            | AppEvent::RepoRemoved { .. }
+            | AppEvent::WaitingChanged => self.handle.emit("repos-changed", ()),
+            AppEvent::BranchMissing(missing) => self.handle.emit("branch-missing", missing),
             AppEvent::CloneProgress(progress) => self.handle.emit("clone-progress", progress),
+            AppEvent::SyncSetup(progress) => self.handle.emit("sync-setup", progress),
+            AppEvent::PreviewTaken(taken) => self.handle.emit("preview-taken", taken),
             AppEvent::OpenSync => self.handle.emit("open-sync", ()),
-            AppEvent::Resumed => Ok(()),
+            AppEvent::Resumed | AppEvent::Left { .. } => Ok(()),
         };
         if let Err(e) = sent {
             curia::warn!("an event did not reach the page", { "error": e.to_string() });

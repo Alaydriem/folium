@@ -7,3 +7,6 @@ mod host;
 mod logging;
 mod services;
 mod sync_core;
+#[cfg(feature = "test-instance")]
+mod test_instance;
+mod tray;

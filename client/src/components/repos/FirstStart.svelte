@@ -1,68 +1,71 @@
 <script lang="ts">
-    import Glyph from "../look/parts/Glyph.svelte";
-    import InputField from "../look/parts/InputField.svelte";
     import Cover from "../look/parts/Cover.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
+    import StartCard from "./StartCard.svelte";
 
     interface Props {
         // False where no folder can be picked, such as on a phone.
         picker: boolean;
         failure?: string;
+        onstart: () => void;
+        onclone: () => void;
         onopen: () => void;
-        onnew: () => void;
-        onclone: (address: string) => void;
+        // Goes back to the notebooks of a backup, when some wait.
+        onback?: () => void;
     }
-    let { picker, failure = "", onopen, onnew, onclone }: Props = $props();
-
-    let address = $state("");
+    let { picker, failure = "", onstart, onclone, onopen, onback }: Props = $props();
 </script>
 
 <div class="first-start">
     <div class="sky"><Cover /></div>
     <div class="page">
+        {#if onback}
+            <div class="back">
+                <PillButton kind="quiet" label="Back to your notebooks" onclick={onback} />
+            </div>
+        {/if}
         <div class="words">
-            <h1>Where are your notes?</h1>
-            <p>A repo is one folder of notes and artifacts, kept with git.</p>
+            <h1>Start your notebook</h1>
+            <p>
+                A notebook for living ideas. It is one folder of notes and artifacts, and it is
+                yours.
+            </p>
             {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
         </div>
         <div class="ways">
+            <div class="start">
+                <StartCard
+                    glyph="plus"
+                    color="var(--color-leaf)"
+                    title="Start a notebook"
+                    text="A new, empty one on this {picker ? 'PC' : 'device'}."
+                    action="Start a notebook"
+                    kind="main"
+                    onclick={onstart}
+                />
+            </div>
+            <div class="other">
+                <StartCard
+                    glyph="repo"
+                    color="var(--color-water)"
+                    title="Clone a notebook"
+                    text="Copy one that you keep on a git server."
+                    action={picker ? "Clone" : "Clone a notebook"}
+                    onclick={onclone}
+                />
+            </div>
             {#if picker}
-                <section>
-                    <span class="mark"><Glyph name="folder" color="var(--color-accent)" /></span>
-                    <h2>Open a folder</h2>
-                    <p>A git repo that is on this device.</p>
-                    <div class="act">
-                        <PillButton label="Choose folder" onclick={onopen} />
-                    </div>
-                </section>
-            {/if}
-            <section class="clone">
-                <span class="mark"><Glyph name="repo" color="var(--color-water)" /></span>
-                <h2>Clone a repo</h2>
-                <p>Copy a repo from its address.</p>
-                <form
-                    class="act"
-                    onsubmit={(event) => {
-                        event.preventDefault();
-                        onclone(address.trim());
-                    }}
-                >
-                    <span class="address">
-                        <InputField label="Address" placeholder="https://" bind:value={address}>
-                            {#snippet icon()}<Glyph name="link" />{/snippet}
-                        </InputField>
-                    </span>
-                    <PillButton type="submit" kind={picker ? "quiet" : "main"} label="Clone" />
-                </form>
-            </section>
-            <section>
-                <span class="mark"><Glyph name="plus" color="var(--color-leaf)" /></span>
-                <h2>Start a new repo</h2>
-                <p>Only on this device, with no remote.</p>
-                <div class="act">
-                    <PillButton kind="quiet" label="New repo" onclick={onnew} />
+                <div class="other">
+                    <StartCard
+                        glyph="folder"
+                        color="var(--color-accent)"
+                        title="Open a folder"
+                        text="Use notes that are already on this PC."
+                        action="Choose folder"
+                        onclick={onopen}
+                    />
                 </div>
-            </section>
+            {/if}
         </div>
     </div>
 </div>
@@ -92,6 +95,10 @@
         padding: 22% var(--size-24) var(--size-32);
     }
 
+    .back {
+        align-self: flex-start;
+    }
+
     .words {
         display: flex;
         flex-direction: column;
@@ -105,13 +112,6 @@
         font-size: var(--type-38);
         font-weight: 700;
         line-height: var(--size-46);
-    }
-
-    h2 {
-        margin: 0;
-        color: var(--color-ink);
-        font-size: var(--type-16);
-        font-weight: 700;
     }
 
     p {
@@ -136,33 +136,36 @@
         max-width: calc(var(--width-page) + var(--size-200));
     }
 
-    section {
-        --glyph-size: var(--size-22);
+    .start,
+    .other {
         display: flex;
         flex: 1 1 var(--size-200);
-        flex-direction: column;
-        align-items: flex-start;
-        gap: var(--size-8);
-        padding: var(--size-24);
-        border-radius: var(--radius-card);
-        background: var(--color-base);
-    }
-
-    .clone {
-        flex: 1.6 1 var(--size-300);
-    }
-
-    .act {
-        display: flex;
-        align-items: center;
-        gap: var(--size-10);
-        width: 100%;
-        margin-top: auto;
-        padding-top: var(--size-16);
-    }
-
-    .address {
-        flex: 1;
         min-width: 0;
+    }
+
+    .start {
+        flex: 1.4 1 var(--size-300);
+    }
+
+    @container folium (max-width: 559.98px) {
+        .page {
+            padding-inline: var(--inset-phone);
+        }
+
+        .words {
+            align-self: stretch;
+            text-align: left;
+        }
+
+        .ways {
+            flex-direction: column;
+            /* A column that wraps takes the width of its longest text. */
+            flex-wrap: nowrap;
+        }
+
+        .start,
+        .other {
+            flex: none;
+        }
     }
 </style>

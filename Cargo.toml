@@ -2,7 +2,9 @@
 members = [
     "common",
     "client/src-tauri",
+    "client/plugins/page-picture",
     "client/plugins/phone-sync",
+    "server",
 ]
 resolver = "2"
 

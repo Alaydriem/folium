@@ -51,25 +51,35 @@ describe("the step for name and email", () => {
         world = new World();
     });
 
-    it("shows on the first start, filled from git, and saves what is there", async () => {
+    it("does not stand in front of the first start", async () => {
+        unnamed();
         await empty();
         await start();
+        await screen.findByRole("heading", { name: "Start your notebook" });
+        await settle();
+        expect(step()).not.toBeInTheDocument();
+    });
+
+    it("is filled from git and saves what is typed there", async () => {
+        world.api.identity = { name: "Sample Person", email: null };
+        await start();
+        const asked = world.services.repos.author.ask();
         await screen.findByRole("heading", { name: HEADING });
         expect(document.body).toHaveTextContent("Git writes them into every change that you sync.");
         await waitFor(() => expect(field("Your name")).toHaveValue("Sample Person"));
-        expect(field("Your email address")).toHaveValue("sample@example.invalid");
+        expect(field("Your email address")).toHaveAttribute("inputmode", "email");
         await type("Your name", NAME);
         await type("Your email address", EMAIL);
         await press("Continue");
 
-        await screen.findByRole("heading", { name: "Where are your notes?" });
+        await asked;
         expect(await saved()).toMatchObject({ author_name: NAME, author_email: EMAIL });
     });
 
     it("needs both to continue, and Not now goes on without them", async () => {
         unnamed();
-        await empty();
         await start();
+        const asked = world.services.repos.author.ask();
         await screen.findByRole("heading", { name: HEADING });
         const next = screen.getByRole("button", { name: "Continue" });
         expect(next).toBeDisabled();
@@ -77,8 +87,11 @@ describe("the step for name and email", () => {
         expect(next).toBeDisabled();
         await press("Not now");
 
-        await screen.findByRole("heading", { name: "Where are your notes?" });
+        await asked;
         expect((await saved()).author_name).toBeNull();
+        // Skipped once, so it is not asked again, but the name is still missing.
+        expect(await world.services.repos.author.needed()).toBe(false);
+        expect(await world.services.repos.author.missing()).toBe(true);
     });
 
     it("shows once to a person who has a repo with sync and no name", async () => {
@@ -126,13 +139,41 @@ describe("the step for name and email", () => {
         expect((await saved()).author_email).toBe(EMAIL);
     });
 
+    it("asks after a new notebook is added with the switch on", async () => {
+        unnamed();
+        await start();
+        const adding = world.services.repos.add({ kind: "New", root: "C:/samples/Attic" });
+        await screen.findByRole("heading", { name: HEADING });
+        await press("Not now");
+
+        const added = await adding;
+        expect(added.settings.sync_on).toBe(true);
+        expect(get(world.services.repos.current)).toBe(added.id);
+    });
+
+    it("syncs a new notebook after the name is saved", async () => {
+        unnamed();
+        await start();
+        const sync = vi.spyOn(world.api, "syncNow").mockRejectedValue("no run");
+        const adding = world.services.repos.add({ kind: "New", root: "C:/samples/Attic" });
+        await screen.findByRole("heading", { name: HEADING });
+        expect(sync).not.toHaveBeenCalled();
+        await type("Your name", NAME);
+        await type("Your email address", EMAIL);
+        await press("Continue");
+
+        const added = await adding;
+        await waitFor(() => expect(sync).toHaveBeenCalledWith(added.id));
+        expect((await saved()).author_name).toBe(NAME);
+    });
+
     it("asks before a clone that is to sync, and then clones", async () => {
         unnamed();
         const add = vi.spyOn(world.api, "addRepo");
         await start();
         await world.services.tabs.open({ kind: "repos", repoId: "" });
-        await fireEvent.click(await screen.findByRole("button", { name: "Clone from a link" }));
-        const form = await screen.findByRole("dialog", { name: "Clone from a link" });
+        await fireEvent.click(await screen.findByRole("button", { name: "Clone a notebook" }));
+        const form = await screen.findByRole("dialog", { name: "Clone a notebook" });
         await fireEvent.input(within(form).getByLabelText("Address"), {
             target: { value: "https://example.test/garden.git" },
         });

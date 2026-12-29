@@ -106,35 +106,6 @@ async fn a_note_that_is_not_utf8_is_left_out() {
 }
 
 #[tokio::test]
-async fn choices_put_the_shortest_link_with_one_match() {
-    let fixture = LinksFixture::new(&[
-        ("a/Twin.md", ""),
-        ("b/Twin.md", ""),
-        ("c/Océane.md", ""),
-        ("c/.attachments/ocea.png", ""),
-        ("N.md", ""),
-    ]);
-
-    let choices = fixture
-        .links
-        .choices(Fixture::REPO, "ocea".into(), Fixture::path("N.md"))
-        .await
-        .unwrap();
-    let twins = fixture
-        .links
-        .choices(Fixture::REPO, "twin".into(), Fixture::path("N.md"))
-        .await
-        .unwrap();
-
-    assert_eq!(choices[0].path, "c/Océane.md");
-    assert_eq!(choices[0].title, "Océane");
-    assert_eq!(choices[0].folder, "c");
-    assert_eq!(choices[0].insert, "[[Océane]]");
-    assert_eq!(choices[1].insert, "[[ocea.png]]");
-    assert_eq!(twins[1].insert, "[[b/Twin]]");
-}
-
-#[tokio::test]
 async fn append_adds_one_link_at_the_end() {
     let fixture = LinksFixture::new(&[("A.md", "one\r\ntwo"), ("sub/B.md", "")]);
 

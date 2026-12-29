@@ -8,18 +8,32 @@
         onlist?: () => void;
         oncheck?: () => void;
         onbold?: () => void;
+        onartifact?: () => void;
         onattach?: () => void;
         onundo?: () => void;
+        // True where only bold and undo can work.
+        textOnly?: boolean;
         // Takes the place of the usual tools.
         children?: Snippet;
     }
-    let { onlink, onlist, oncheck, onbold, onattach, onundo, children }: Props = $props();
+    let {
+        onlink,
+        onlist,
+        oncheck,
+        onbold,
+        onartifact,
+        onattach,
+        onundo,
+        textOnly = false,
+        children,
+    }: Props = $props();
 
     const tools = [
         { label: "Link", glyph: "link", run: () => onlink?.() },
         { label: "List", glyph: "bullets", run: () => onlist?.() },
         { label: "Check box", glyph: "task", run: () => oncheck?.() },
         { label: "Bold", glyph: "bold", run: () => onbold?.() },
+        { label: "Artifact", glyph: "artifact", run: () => onartifact?.() },
         { label: "Attach file", glyph: "attach", run: () => onattach?.() },
         { label: "Undo", glyph: "undo", run: () => onundo?.() },
     ] as const;
@@ -38,7 +52,13 @@
             {@render children()}
         {:else}
             {#each tools as tool (tool.label)}
-                <RoundButton aria-label={tool.label} onclick={tool.run}>
+                {const off = $derived(textOnly && tool.label !== "Bold" && tool.label !== "Undo")}
+                <!-- A button that is only marked as off keeps the focus where it is. -->
+                <RoundButton
+                    aria-label={tool.label}
+                    aria-disabled={off || undefined}
+                    onclick={() => !off && tool.run()}
+                >
                     {#snippet icon()}<Glyph name={tool.glyph} color="currentColor" />{/snippet}
                 </RoundButton>
             {/each}
@@ -77,6 +97,11 @@
         width: 100%;
         padding: 0 var(--size-6);
         border-radius: var(--radius-round);
+    }
+
+    .tools :global(.round[aria-disabled="true"]) {
+        opacity: var(--opacity-disabled);
+        cursor: default;
     }
 
     .tools :global(.round:hover:not(:disabled)) {

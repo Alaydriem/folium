@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
+    import type { Attachment } from "svelte/attachments";
     import Glyph from "../parts/Glyph.svelte";
     import NavItem from "../rows/NavItem.svelte";
     import type { SidePanelView } from "./SidePanelView";
@@ -15,6 +16,8 @@
         onview?: (view: SidePanelView, event: MouseEvent) => void;
         // The repo and its search.
         head?: Snippet;
+        // Makes the top of the panel, its padding too, a bar that moves the window.
+        bar?: Attachment<HTMLElement>;
         // The list of the view.
         children?: Snippet;
         foot?: Snippet;
@@ -25,6 +28,7 @@
         inbox = true,
         onview,
         head,
+        bar,
         children,
         foot,
     }: Props = $props();
@@ -32,7 +36,7 @@
 </script>
 
 <nav class="side" aria-label="Sidebar">
-    {#if head}<div class="head" data-tauri-drag-region>{@render head()}</div>{/if}
+    {#if head}<div class="head" {@attach bar}>{@render head()}</div>{/if}
     <div class="views" role="group" aria-label="Show">
         {#each views as entry (entry.id)}
             <NavItem
@@ -64,8 +68,21 @@
         background: var(--color-base);
     }
 
+    /* Reaches to the edges of the panel and takes its padding, so that nothing moves. */
     .head {
+        position: relative;
         flex: none;
+        margin: calc(-1 * var(--size-12)) calc(-1 * var(--size-12)) 0
+            calc(-1 * var(--size-12) - var(--inset-left));
+        padding: var(--size-12) var(--size-12) 0 calc(var(--size-12) + var(--inset-left));
+    }
+
+    /* As high as the bar with the tabs beside it. */
+    .head::after {
+        content: "";
+        position: absolute;
+        inset: 100% 0 auto;
+        height: calc(var(--size-50) - 100%);
     }
 
     .views {

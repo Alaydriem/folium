@@ -5,6 +5,7 @@ mod lens;
 mod listing;
 mod page_title;
 mod preview;
+mod preview_ahead;
 mod preview_capture;
 mod preview_window;
 mod protocol;

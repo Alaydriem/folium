@@ -30,6 +30,54 @@ impl TreeBuilder {
         Ok(self.rows)
     }
 
+    // The notes of the tree, found by their names alone: no file is opened.
+    // A folder that is not there, is hidden or is a link holds none.
+    pub fn count_notes(self, folder: Option<&RepoPath>) -> Result<u32, anyhow::Error> {
+        let Some(folder) = folder else {
+            return self.count_folder(self.guard.root());
+        };
+        if folder.as_str().split('/').any(|name| name.starts_with('.')) {
+            return Ok(0);
+        }
+        let mut at = self.guard.root().to_path_buf();
+        for name in folder.as_str().split('/') {
+            at.push(name);
+            if !fs::symlink_metadata(&at).is_ok_and(|found| found.is_dir()) {
+                return Ok(0);
+            }
+        }
+        self.count_folder(&at)
+    }
+
+    fn count_folder(&self, folder: &Path) -> Result<u32, anyhow::Error> {
+        let mut notes = 0;
+        for entry in fs::read_dir(folder)? {
+            let Ok(entry) = entry else { continue };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                // A folder that cannot be read shows as empty in the tree.
+                notes += self.count_folder(&entry.path()).unwrap_or(0);
+            } else if Self::kind(&name) == EntryKind::Note && RepoPath::new(&name).is_ok() {
+                // A link counts when it leads to a file of the repo.
+                let is_file = !file_type.is_symlink()
+                    || self
+                        .guard
+                        .inside(&entry.path())
+                        .is_ok_and(|real| real.is_file());
+                notes += u32::from(is_file);
+            }
+        }
+        Ok(notes)
+    }
+
     // Gives the count of notes in the folder and below it.
     fn add_folder(&mut self, folder: Option<&RepoPath>) -> Result<u32, anyhow::Error> {
         let disk = match folder {

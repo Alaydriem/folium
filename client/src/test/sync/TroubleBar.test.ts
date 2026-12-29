@@ -32,7 +32,7 @@ describe("the words of the bar", () => {
             { name: "Work", trouble: refused(1) },
         ];
         expect(TroubleText.of(both)).toEqual({
-            title: "2 repos are not syncing",
+            title: "2 notebooks are not syncing",
             reason: "Garden, Work",
         });
     });
@@ -88,6 +88,7 @@ describe("the bar", () => {
             kind: "Open",
             root: "C:/samples/work",
             sync: false,
+            make: false,
         });
         await show();
         await world.services.repos.select(REPO);
@@ -104,12 +105,13 @@ describe("the bar", () => {
             kind: "Open",
             root: "C:/samples/work",
             sync: false,
+            make: false,
         });
         await show();
         world.api.setSyncTrouble(REPO, refused(1));
         world.api.setSyncTrouble(other.id, refused(2));
 
-        await waitFor(() => expect(bar(/2 repos are not syncing/)).toBeVisible());
+        await waitFor(() => expect(bar(/2 notebooks are not syncing/)).toBeVisible());
         await fireEvent.click(bar()!);
 
         await waitFor(() => expect(target()?.kind).toBe("repos"));
@@ -120,6 +122,7 @@ describe("the bar", () => {
             kind: "Open",
             root: "C:/samples/work",
             sync: false,
+            make: false,
         });
         await show();
         world.api.setSyncTrouble(other.id, refused(2));

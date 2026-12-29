@@ -6,9 +6,15 @@ import { FileImporter } from "../../js/app/files/FileImporter";
 import { Overlays } from "../../js/app/overlay/Overlays";
 import { FakeApi } from "../fake_api";
 
+// The page of the test tells of a moved selection inside the change that moved it, which the editor
+// does not allow. A browser tells of it later, so the test says nothing.
+const tell = document.dispatchEvent.bind(document);
+document.dispatchEvent = (event: Event) => event.type === "selectionchange" || tell(event);
+
 /** An editor on a made-up note, in the page of the test. */
 export class OpenNote {
     static readonly PATH = "Sample.md";
+    private static opened: NoteEditor[] = [];
 
     private constructor(
         readonly editor: NoteEditor,
@@ -38,7 +44,14 @@ export class OpenNote {
             ...options,
         });
         editor.open(await api.openDocument(FakeApi.REPO_ID, OpenNote.PATH));
+        OpenNote.opened.push(editor);
         return new OpenNote(editor, api);
+    }
+
+    // An editor that stays open keeps on working for the tests that follow.
+    static async closeAll(): Promise<void> {
+        for (const editor of OpenNote.opened.splice(0)) await editor.destroy();
+        document.body.replaceChildren();
     }
 
     text(): string {

@@ -50,6 +50,8 @@ describe("hidden marks", () => {
             const marks = [...view.state.doc.toString().matchAll(/[*`#]+/g)];
             const near = marks.length ? marks[random.below(marks.length)].index : 0;
             const at = Math.max(0, Math.min(length, near + random.below(7) - 3));
+            // A person cannot put the caret into a table that is drawn: a cell opens there.
+            if (!note.editor.tables!.isText(view.state, at)) continue;
             const before = view.state.doc.toString();
             const kind = random.below(8);
             note.select(at);

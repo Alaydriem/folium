@@ -9,6 +9,6 @@ export class SyncLineLook {
             busy: { glyph: "sync", color: "var(--color-water)", text: "Syncing" },
             off: { glyph: "sync", color: "var(--color-quiet)", text: "Sync is off" },
             offline: { glyph: "offline", color: "var(--color-quiet)", text: "Waiting for network" },
-            question: { glyph: "alert", color: "var(--color-sun)", text: "Sync needs you" },
+            question: { glyph: "alert", color: "var(--color-sun)", text: "Needs your answer" },
         };
 }

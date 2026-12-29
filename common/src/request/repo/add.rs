@@ -12,6 +12,9 @@ pub enum AddRepo {
         // Sync is on from the start, when the folder has a remote.
         #[serde(default)]
         sync: bool,
+        // A folder without git gets one.
+        #[serde(default)]
+        make: bool,
     },
     Clone {
         url: String,
@@ -24,10 +27,24 @@ pub enum AddRepo {
         // The new repo has sync on from the start.
         #[serde(default)]
         sync: bool,
+        // The id of a repo of the backup that this downloads.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        waiting: Option<String>,
     },
     New {
         // None: a folder in the app data.
         root: Option<String>,
+        // None: the name of the folder.
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        name: Option<String>,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        dye: Option<String>,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        icon: Option<String>,
     },
 }
 
@@ -37,7 +54,7 @@ impl fmt::Debug for AddRepo {
         let (name, root) = match self {
             Self::Open { root, .. } => ("Open", Some(root)),
             Self::Clone { root, .. } => ("Clone", root.as_ref()),
-            Self::New { root } => ("New", root.as_ref()),
+            Self::New { root, .. } => ("New", root.as_ref()),
         };
         f.debug_struct(name)
             .field("root", &root)

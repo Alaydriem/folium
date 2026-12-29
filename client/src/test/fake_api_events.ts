@@ -1,8 +1,11 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type {
+    BranchMissing,
     CloneProgress,
     LookChanged,
+    PreviewTaken,
     RepoChanged,
+    SetupProgress,
     SyncStateChanged,
     SyncTroubleChanged,
 } from "../js/bindings";
@@ -17,6 +20,11 @@ export class FakeApiEvents implements ApiEvents {
     private readonly troubleHandlers = new Set<(changed: SyncTroubleChanged) => void>();
     private readonly cloneHandlers = new Set<(progress: CloneProgress) => void>();
     private readonly openHandlers = new Set<() => void>();
+    private readonly previewHandlers = new Set<(taken: PreviewTaken) => void>();
+
+    private readonly quitHandlers = new Set<(number: number) => void>();
+    private readonly saveHandlers = new Set<(round: number) => void>();
+    private readonly startHandlers = new Set<(name: string) => void>();
 
     async onRepoChanged(handler: (changed: RepoChanged) => void): Promise<UnlistenFn> {
         this.repoHandlers.add(handler);
@@ -43,9 +51,52 @@ export class FakeApiEvents implements ApiEvents {
         return () => void this.troubleHandlers.delete(handler);
     }
 
+    async onPreviewTaken(handler: (taken: PreviewTaken) => void): Promise<UnlistenFn> {
+        this.previewHandlers.add(handler);
+        return () => void this.previewHandlers.delete(handler);
+    }
+
     async onOpenSync(handler: () => void): Promise<UnlistenFn> {
         this.openHandlers.add(handler);
         return () => void this.openHandlers.delete(handler);
+    }
+
+    private readonly branchHandlers = new Set<(missing: BranchMissing) => void>();
+
+    async onBranchMissing(handler: (missing: BranchMissing) => void): Promise<UnlistenFn> {
+        this.branchHandlers.add(handler);
+        return () => void this.branchHandlers.delete(handler);
+    }
+
+    emitBranchMissing(missing: BranchMissing): void {
+        this.branchHandlers.forEach((handler) => handler(missing));
+    }
+
+    async onQuitRequested(handler: (number: number) => void): Promise<UnlistenFn> {
+        this.quitHandlers.add(handler);
+        return () => void this.quitHandlers.delete(handler);
+    }
+
+    async onSaveRequested(handler: (round: number) => void): Promise<UnlistenFn> {
+        this.saveHandlers.add(handler);
+        return () => void this.saveHandlers.delete(handler);
+    }
+
+    async onAnotherStarted(handler: (name: string) => void): Promise<UnlistenFn> {
+        this.startHandlers.add(handler);
+        return () => void this.startHandlers.delete(handler);
+    }
+
+    emitQuitRequested(number: number): void {
+        this.quitHandlers.forEach((handler) => handler(number));
+    }
+
+    emitSaveRequested(round: number): void {
+        this.saveHandlers.forEach((handler) => handler(round));
+    }
+
+    emitAnotherStarted(name: string): void {
+        this.startHandlers.forEach((handler) => handler(name));
     }
 
     async onCloneProgress(handler: (progress: CloneProgress) => void): Promise<UnlistenFn> {
@@ -55,6 +106,21 @@ export class FakeApiEvents implements ApiEvents {
 
     emitCloneProgress(progress: CloneProgress): void {
         this.cloneHandlers.forEach((handler) => handler(progress));
+    }
+
+    private readonly setupHandlers = new Set<(progress: SetupProgress) => void>();
+
+    async onSyncSetup(handler: (progress: SetupProgress) => void): Promise<UnlistenFn> {
+        this.setupHandlers.add(handler);
+        return () => void this.setupHandlers.delete(handler);
+    }
+
+    emitSyncSetup(progress: SetupProgress): void {
+        this.setupHandlers.forEach((handler) => handler(progress));
+    }
+
+    emitPreviewTaken(taken: PreviewTaken): void {
+        this.previewHandlers.forEach((handler) => handler(taken));
     }
 
     emitOpenSync(): void {

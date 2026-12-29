@@ -4,6 +4,7 @@ import { get, writable, type Readable, type Writable } from "svelte/store";
 import type { FlushRegistry } from "../../components/shell/FlushRegistry";
 import type { RepoTree } from "../../components/shell/RepoTree";
 import type { TreeLine } from "../../components/shell/TreeLine";
+import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import type { Api } from "./services/Api";
 import type { ApiEvents } from "./services/ApiEvents";
@@ -26,6 +27,18 @@ export class TreeManager {
     // A row that the file list brings into view when it has it, and then sets back to `null`.
     readonly brought: Writable<{ repoId: string; path: string } | null> = writable(null);
 
+    // The file that the file list points at, until another screen is shown.
+    private readonly markStore: Writable<{ repoId: string; path: string } | null> = writable(null);
+    public readonly marked: Readable<{ repoId: string; path: string } | null> = {
+        subscribe: this.markStore.subscribe,
+    };
+    private unmark: (() => void) | null = null;
+
+    // Told of a rename before the files are read with the new name.
+    private readonly renames = new Set<
+        (repoId: string, from: string, to: string) => void | (() => void)
+    >();
+
     private readonly reading = new Map<string, Promise<void>>();
     private readonly stale = new Set<string>();
     private restoring: Promise<void> | null = null;
@@ -47,6 +60,7 @@ export class TreeManager {
     }
 
     cleanup(): void {
+        this.clearMark();
         this.unlisten?.();
         this.unlisten = null;
     }
@@ -70,6 +84,25 @@ export class TreeManager {
         if (next) folders.add(path);
         else folders.delete(path);
         this.keep(repoId, [...folders]);
+    }
+
+    mark(repoId: string, path: string): void {
+        this.unmark?.();
+        const screen = () => {
+            const tab = this.tabs.activeTab();
+            return `${tab?.id} ${TabState.target(tab)?.path ?? ""}`;
+        };
+        const at = screen();
+        this.markStore.set({ repoId, path });
+        this.unmark = this.tabs.state.subscribe(() => {
+            if (screen() !== at) this.clearMark();
+        });
+    }
+
+    clearMark(): void {
+        this.unmark?.();
+        this.unmark = null;
+        this.markStore.set(null);
     }
 
     // Opens every folder above the path.
@@ -124,20 +157,40 @@ export class TreeManager {
         return counts;
     }
 
+    // A listener can give back what to call when the rename has ended, also when it failed.
+    onRenamed(
+        listen: (repoId: string, from: string, to: string) => void | (() => void),
+    ): () => void {
+        this.renames.add(listen);
+        return () => this.renames.delete(listen);
+    }
+
     // Renames or moves the files, and the tabs and the open folders with them. A tab changes its
     // screen last, when the tree has the new name.
     async relocate(repoId: string, from: string, to: string, unread: string[]): Promise<void> {
-        await this.flushes.rename(repoId, from, to, () =>
-            this.api.renameEntry(repoId, from, to, unread),
-        );
+        // The new names are open before the files are read with them, which a change that is
+        // told during the rename does too.
         const open = get(this.openStore)[repoId] ?? [];
-        await this.load(repoId);
-        for (const path of open) {
-            if (path === from || path.startsWith(`${from}/`)) {
-                this.toggle(repoId, to + path.slice(from.length), true);
+        const added = open
+            .filter((path) => path === from || path.startsWith(`${from}/`))
+            .map((path) => to + path.slice(from.length))
+            .filter((path) => !open.includes(path));
+        for (const path of added) this.toggle(repoId, path, true);
+        const ends = [...this.renames].map((listen) => listen(repoId, from, to));
+        try {
+            try {
+                await this.flushes.rename(repoId, from, to, () =>
+                    this.api.renameEntry(repoId, from, to, unread),
+                );
+            } catch (error) {
+                for (const path of added) this.toggle(repoId, path, false);
+                throw error;
             }
+            await this.load(repoId);
+            await this.tabs.rename(repoId, from, to);
+        } finally {
+            for (const end of ends) end?.();
         }
-        await this.tabs.rename(repoId, from, to);
     }
 
     // Settles when the open folders are in the store.

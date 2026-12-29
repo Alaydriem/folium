@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MergeRequest, SaveOutcome, SaveRequest } from "../../js/bindings";
 import { FakeApi } from "../fake_api";
 import { OpenNote } from "./open";
@@ -176,5 +176,100 @@ describe("saving", () => {
         const note = await OpenNote.with(text);
         expect(performance.now() - started).toBeLessThan(3000);
         expect(note.editor.view.state.doc.length).toBe(text.length);
+    });
+});
+
+describe("saving while a person types without a rest", () => {
+    afterEach(() => vi.useRealTimers());
+
+    // The time of each save and each merge, from the first key.
+    async function start(text = "Herbs\nMint\n") {
+        const note = await OpenNote.with(text);
+        const saves: number[] = [];
+        const save = note.api.saveDocument.bind(note.api);
+        note.api.saveDocument = (repo, request) => {
+            saves.push(Date.now());
+            return save(repo, request);
+        };
+        note.select(note.text().indexOf("Mint") + 4);
+        vi.useFakeTimers({ now: 0 });
+        return { note, saves };
+    }
+
+    async function type(note: OpenNote, every: number, during: number) {
+        let keys = 0;
+        for (let at = 0; at < during; at += every) {
+            note.type("x");
+            keys += 1;
+            await vi.advanceTimersByTimeAsync(every);
+        }
+        return "x".repeat(keys);
+    }
+
+    const gaps = (times: number[], end: number) =>
+        [0, ...times, end].slice(1).map((time, at) => time - [0, ...times][at]);
+
+    it.each([300, 900])("saves at least each 6 s with a key each %i ms", async (every) => {
+        const { note, saves } = await start();
+        const typed = await type(note, every, 30_000);
+        expect(Math.max(...gaps(saves, Date.now()))).toBeLessThanOrEqual(6000);
+        await vi.advanceTimersByTimeAsync(1001);
+        expect(await note.onDisk()).toBe(`Herbs\nMint${typed}\n`);
+    });
+
+    it("saves once, after the rest, for a short burst", async () => {
+        const { note, saves } = await start();
+        await type(note, 300, 2000);
+        expect(saves).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(saves).toHaveLength(1);
+    });
+
+    it("starts no second save while one runs", async () => {
+        const { note } = await start();
+        const save = note.api.saveDocument.bind(note.api);
+        let running = 0;
+        let most = 0;
+        note.api.saveDocument = async (repo, request) => {
+            running += 1;
+            most = Math.max(most, running);
+            await new Promise((done) => setTimeout(done, 8000));
+            running -= 1;
+            return save(repo, request);
+        };
+        const typed = await type(note, 300, 30_000);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(most).toBe(1);
+        expect(await note.onDisk()).toBe(`Herbs\nMint${typed}\n`);
+    });
+
+    it.each([
+        ["another line", "Herbs", "Garden herbs"],
+        ["the typed line", "Mint", "Spearmint"],
+    ])("ends a merge within the limit, with a change on %s", async (_, old, next) => {
+        const { note } = await start();
+        const disk = (text: string) => text.replace(old, next);
+        note.api.changeOnDisk(FakeApi.REPO_ID, OpenNote.PATH, disk("Herbs\nMint\n"));
+        const merged: number[] = [];
+        let beside = "";
+        note.api.mergeDocument = async (repo, request) => {
+            const there = (await note.api.openDocument(repo, request.path)).text;
+            // Both changed the typed line: the note keeps the text of the person.
+            const clash = old === "Mint";
+            if (clash && merged.length > 0) beside = there;
+            const text = clash && merged.length > 0 ? request.my_text : disk(request.my_text);
+            note.api.changeOnDisk(repo, request.path, text, "Saved");
+            await new Promise((done) => setTimeout(done, 700));
+            merged.push(Date.now());
+            return { document: await note.api.openDocument(repo, request.path), kept_beside: null };
+        };
+        const typed = await type(note, 300, 20_000);
+        expect(merged[0]).toBeLessThanOrEqual(6000);
+        if (old === "Mint") expect(merged[1]).toBeLessThanOrEqual(12_000);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const wanted = old === "Mint" ? `Herbs\nMint${typed}\n` : disk(`Herbs\nMint${typed}\n`);
+        expect(note.text()).toBe(wanted);
+        expect(await note.onDisk()).toBe(wanted);
+        if (old === "Mint") expect(beside).toContain("Spearmint");
     });
 });

@@ -12,6 +12,8 @@ export class Modal {
         this.#trap = new FocusTrap(element);
         this.#onKey = (e) => {
             if (e.key !== "Escape") return;
+            // An open list inside the dialog closes first, by itself.
+            if (e.target instanceof Element && e.target.closest("[data-escape]")) return;
             e.preventDefault();
             e.stopPropagation();
             close();

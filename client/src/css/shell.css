@@ -37,3 +37,8 @@ body {
     font-size: var(--text-ui);
     -webkit-font-smoothing: antialiased;
 }
+
+/* A button that moved the window can miss its release, and must not look pressed. */
+button[data-dragged][data-dragged]:active:not(:disabled) {
+    background: transparent;
+}

@@ -1,6 +1,7 @@
 import type { ViewUpdate } from "@codemirror/view";
 import type { FileImporter } from "../files/FileImporter";
 import type { Overlays } from "../overlay/Overlays";
+import type { PickerChip } from "../search/PickerManager";
 import type { Api } from "../services/Api";
 import type { EditorHost } from "./EditorHost";
 import type { PickerState } from "./PickerState";
@@ -18,6 +19,19 @@ export interface NoteEditorOptions {
     showMarks?: boolean;
     overlays?: Overlays;
     picker?: (state: PickerState | null) => void;
+    // Opens the whole search with the words typed after `[[`. Without it the list has no row for it.
+    oneverything?: (query: string) => void;
+    // True where `[[` opens the whole search at once, with no list.
+    atOnce?: () => boolean;
+    // Opens the picker of links and artifacts. Without it there is no key and no menu entry.
+    // `atEnd` writes the choice under all the text, for a note with no cursor placed in it.
+    openPicker?: (
+        start: PickerChip,
+        given?: string,
+        atEnd?: boolean,
+        // The choice takes the place of the selected link, and reads as `words` where given.
+        over?: { words?: string },
+    ) => void;
     // The text changed, by typing or from the disk.
     changed?: () => void;
     // The parts of the text that are selected. Empty when the last one goes.

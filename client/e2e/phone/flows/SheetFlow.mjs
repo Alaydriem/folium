@@ -71,8 +71,17 @@ export class SheetFlow {
         return this.still(page);
     }
 
-    async repos(w, page) {
-        await page.press(w.repo.name);
+    // The sheet of the menu of a notebook, after a long press on its row.
+    async notebooks(page, finger) {
+        const at = await page.until("the row of the notebook", () =>
+            page.evaluate(() => {
+                const row = document.querySelector("section.files [data-notebook]");
+                if (!row) return null;
+                const { left, right, top, bottom } = row.getBoundingClientRect();
+                return [(left + right) / 2, (top + bottom) / 2];
+            }),
+        );
+        await finger.drag(at, at, 900);
         return this.still(page);
     }
 
@@ -81,8 +90,10 @@ export class SheetFlow {
     }
 
     async top(w, page, finger, scrolled) {
-        let box = await this.repos(w, page);
+        let box = await this.notebooks(page, finger);
         if (scrolled) box = await this.fill(page, 300);
+        // Higher up the bar is under the status bar, and Android takes the drag.
+        w.check(box.top >= 44, `the sheet begins at ${box.top}`);
         const x = box.left + (box.right - box.left) * 0.15;
         const y = box.top + 30;
         await finger.drag([x, y], [x, y + SheetFlow.TRAVEL], 300);
@@ -90,10 +101,10 @@ export class SheetFlow {
     }
 
     async row(w, page, finger) {
-        await this.repos(w, page);
+        await this.notebooks(page, finger);
         await this.fill(page, 0);
         const at = await page.evaluate(() => {
-            const row = document.querySelector("[role=dialog] li button");
+            const row = document.querySelector("[role=dialog] [role=menuitem]");
             const { left, right, top, bottom } = row.getBoundingClientRect();
             return [(left + right) / 2, (top + bottom) / 2];
         });
@@ -102,7 +113,7 @@ export class SheetFlow {
     }
 
     async up(w, page, finger) {
-        await this.repos(w, page);
+        await this.notebooks(page, finger);
         const box = await this.fill(page, 0);
         const x = (box.left + box.right) / 2;
         const y = box.top + 200;
@@ -116,6 +127,10 @@ export class SheetFlow {
     }
 
     async menu(w, page, finger) {
+        const closed = await page.evaluate(
+            () => document.querySelector("section.files [data-notebook]")?.ariaExpanded === "false",
+        );
+        if (closed) await page.press(w.repo.name);
         const row = await page.until("the row of Beds", () => finger.control("Beds"));
         const at = [(row.left + row.right) / 2, (row.top + row.bottom) / 2];
         await finger.drag(at, at, 900);

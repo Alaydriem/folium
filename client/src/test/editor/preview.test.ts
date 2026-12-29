@@ -99,7 +99,7 @@ describe("the link picker", () => {
         const note = await OpenNote.with("go ", { picker: (next) => (state = next) });
         note.select(3);
         note.type("[[soi");
-        await vi.waitFor(() => expect(state?.choices.length).toBeGreaterThan(0));
+        await vi.waitFor(() => expect(state?.query).toBe("soi"));
         return { note, state: () => state };
     }
 
@@ -113,7 +113,7 @@ describe("the link picker", () => {
     it("Ctrl+Enter makes a note with the typed name and links to it", async () => {
         const { note } = await typing();
         note.key("Enter", { ctrlKey: true });
-        expect(note.text()).toBe("go [[soi]]");
+        await vi.waitFor(() => expect(note.text()).toBe("go [[soi]]"));
         await vi.waitFor(async () =>
             expect((await note.api.openDocument(FakeApi.REPO_ID, "soi.md")).text).toBe(""),
         );

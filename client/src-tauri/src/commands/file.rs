@@ -14,6 +14,19 @@ pub(crate) async fn list_tree(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn count_notes(
+    repo_id: String,
+    folder: Option<RepoPath>,
+    state: State<'_, AppState>,
+) -> Result<u32, String> {
+    state
+        .files
+        .count_notes(&repo_id, folder)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn open_document(
     repo_id: String,
     path: RepoPath,

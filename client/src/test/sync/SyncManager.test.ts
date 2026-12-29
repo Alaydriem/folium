@@ -53,7 +53,7 @@ describe("sync manager", () => {
         api.setSyncState(FakeApi.REPO_ID, asking);
         api.setSyncState(FakeApi.REPO_ID, { kind: "Running" });
         expect(get(manager.waiting)).toEqual(asking);
-        api.setSyncState(FakeApi.REPO_ID, { kind: "Idle", at_ms: 1 });
+        api.setSyncState(FakeApi.REPO_ID, { kind: "Idle", at_ms: 1, local: false });
         expect(get(manager.waiting)).toBeNull();
     });
 

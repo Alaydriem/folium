@@ -10,22 +10,61 @@
         // The name for a screen reader, when the hint is not enough.
         label?: string;
         icon?: Snippet;
+        // At the right end, such as a button that empties the field.
+        end?: Snippet;
+        // What is typed. A phone must not treat the last three as prose: it would add a space
+        // after a "." and change the first letter.
+        kind?: "text" | "email" | "address" | "code";
     }
     let {
         value = $bindable(""),
         placeholder = "Search notes and artifacts",
         label,
         icon,
+        end,
+        kind = "text",
         class: extra,
         ...rest
     }: Props = $props();
+
+    // Not the type "url" for an address: its form check refuses git@host:folder/repo.git.
+    const typing = $derived(
+        kind === "text"
+            ? {}
+            : {
+                  type: kind === "email" ? ("email" as const) : ("text" as const),
+                  inputmode:
+                      kind === "email"
+                          ? ("email" as const)
+                          : kind === "address"
+                            ? ("url" as const)
+                            : undefined,
+                  autocapitalize: "none" as const,
+                  spellcheck: false,
+              },
+    );
+
+    // Set as an attribute: where the browser has a property of this name, "off" would turn
+    // it on.
+    function asTyped(input: HTMLInputElement): void {
+        if (kind !== "text") input.setAttribute("autocorrect", "off");
+    }
 </script>
 
 <label class={["field", extra]}>
     <span class="kind">
         {#if icon}{@render icon()}{:else}<Glyph name="search" color="currentColor" />{/if}
     </span>
-    <input type="text" aria-label={label ?? placeholder} {placeholder} {...rest} bind:value />
+    <input
+        type="text"
+        aria-label={label ?? placeholder}
+        {placeholder}
+        {...typing}
+        {...rest}
+        {@attach asTyped}
+        bind:value
+    />
+    {@render end?.()}
 </label>
 
 <style>

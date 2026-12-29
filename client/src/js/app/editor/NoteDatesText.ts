@@ -11,7 +11,7 @@ export class NoteDatesText {
         if (dates === null) return "";
         if (dates === "failed") return NoteDatesText.UNKNOWN;
         if (dates.created_ms !== null) return NoteDetails.day(dates.created_ms, now);
-        return dates.committed ? NoteDatesText.UNKNOWN : "No commit yet";
+        return dates.committed ? NoteDatesText.UNKNOWN : "No version yet";
     }
 
     static updated(dates: NoteDates | null | "failed", now: Date): string {

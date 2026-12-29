@@ -1,5 +1,5 @@
 import { undo } from "@codemirror/commands";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { LineKind } from "../../js/app/editor/LineKind";
 import { FormatTools } from "../../js/app/editor/FormatTools";
 import { LineStyle } from "../../js/app/editor/LineStyle";
@@ -16,6 +16,8 @@ const LINES: Record<LineKind, string> = {
     quote: "> Mint",
 };
 const KINDS = Object.keys(LINES) as LineKind[];
+
+afterEach(() => OpenNote.closeAll());
 
 describe.each([false, true])("text style, marks in sight: %s", (showMarks) => {
     /** One change, its result, and one Undo that gives the old text. */

@@ -1,16 +1,9 @@
 import type { RepoColor } from "../../js/bindings/RepoColor";
+import { RepoDye } from "../repos/RepoDye";
 
-// The token of the look for each color that a repo can have.
+// The token of the look for the mark of a repo.
 export class RepoMark {
-    private static readonly tokens: Record<RepoColor, string> = {
-        Purple: "var(--color-plum)",
-        Red: "var(--color-clay)",
-        Blue: "var(--color-water)",
-        Green: "var(--color-leaf)",
-        Orange: "var(--color-accent)",
-    };
-
-    static of(color: RepoColor | null | undefined): string {
-        return color ? RepoMark.tokens[color] : "var(--color-quiet)";
+    static of(look: { color: RepoColor; dye?: string | null } | null | undefined): string {
+        return RepoDye.of(look);
     }
 }

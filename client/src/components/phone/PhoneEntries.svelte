@@ -6,7 +6,6 @@
     import { ShellContext } from "../shell/ShellContext";
     import { TargetKinds } from "../shell/TargetKinds";
     import TreeSlot from "../shell/TreeSlot.svelte";
-    import { PhoneContext } from "./PhoneContext";
     import { PhoneRowMenus } from "./PhoneRowMenus";
 
     interface Props {
@@ -15,11 +14,13 @@
         detail: (entry: TreeEntry) => string;
         // Null for a row with no icon.
         mark: (entry: TreeEntry) => RowMark | null;
+        onfolder?: (path: string) => void;
     }
-    let { repoId, entries, detail, mark }: Props = $props();
+    let { repoId, entries, detail, mark, onfolder }: Props = $props();
 
     const services = ShellContext.use();
-    const phone = PhoneContext.find()!;
+    const { marked } = services.tree;
+    const pointed = $derived($marked?.repoId === repoId ? $marked.path : null);
     const menus = new PhoneRowMenus(
         services,
         untrack(() => () => repoId),
@@ -27,7 +28,7 @@
     );
 
     function open(entry: TreeEntry): void {
-        if (entry.kind === "Folder") return phone.folder(repoId, entry.path);
+        if (entry.kind === "Folder") return onfolder?.(entry.path);
         const kind = TargetKinds.of(entry.kind);
         if (kind) void services.tabs.open({ kind, repoId, path: entry.path });
         else void services.api.openExternal(repoId, entry.path);
@@ -37,6 +38,7 @@
 {#each entries as entry (entry.path)}
     <TreeSlot
         plain
+        selected={entry.path === pointed}
         label={EntryLook.label(entry.name)}
         detail={detail(entry)}
         mark={mark(entry)}

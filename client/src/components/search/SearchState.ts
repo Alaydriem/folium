@@ -3,14 +3,21 @@ import type { SearchKind } from "./SearchKind";
 
 export interface SearchState {
     query: string;
-    scope: "repo" | "all";
     kind: SearchKind;
-    // Names first.
+    // In the order of the list: group by group.
     hits: SearchHit[];
     matches: number;
     notes: number;
+    // The hits of each notebook that answered, by id.
+    counts: Record<string, number>;
     selected: number;
-    // False until a query was answered.
+    // False until every notebook in view answered a query.
     answered: boolean;
-    failed: boolean;
+    // The notebooks in view that could not be searched.
+    failed: string[];
+    // No notebook in view could be searched.
+    broken: boolean;
+    // The folder that the search is kept inside, else empty.
+    folder: string;
+    titlesOnly: boolean;
 }

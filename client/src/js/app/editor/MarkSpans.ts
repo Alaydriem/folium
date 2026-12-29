@@ -1,6 +1,6 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import type { FormatSpan } from "./FormatSpan";
+import { ParsedState } from "./ParsedState";
 
 /** The runs whose marks stay hidden: bold, italic, strikethrough, inline code and headings. */
 export class MarkSpans {
@@ -11,7 +11,7 @@ export class MarkSpans {
         const low = state.doc.lineAt(from).from;
         const high = state.doc.lineAt(to).to;
         const found: FormatSpan[] = [];
-        syntaxTree(state).iterate({
+        ParsedState.tree(state)?.iterate({
             from: low,
             to: high,
             enter: (node) => {

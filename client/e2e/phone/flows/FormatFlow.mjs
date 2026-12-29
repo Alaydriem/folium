@@ -8,20 +8,27 @@ export class FormatFlow {
     static TEXT = "# Mint bed\n\nWater the mint daily.\n\nCut the sage in spring.\n";
     static TOOLS = ["Text style", "Bold", "Italic", "Strikethrough", "Code", "Link"];
 
-    // A page of 366 units, as on a common phone. The bar does not fit there.
-    static DENSITY = "560";
+    // The width of the page in units, as on a common phone. The bar does not fit there.
+    static UNITS = 366;
     static BAR = ".format-tools";
 
     async run(w) {
         w.phone.home();
         await w.endProcess();
-        w.phone.shell("wm", "density", FormatFlow.DENSITY);
+        // The density that gives this width on the screen of this emulator.
+        const [, width] = w.phone.shell("wm", "size").match(/Physical size: (\d+)x/);
+        const density = Math.round((Number(width) * 160) / FormatFlow.UNITS);
+        w.phone.shell("wm", "density", String(density));
+        // Larger text of the system pushes more of the bar out of sight than the steps expect.
+        const scale = w.phone.shell("settings", "get", "system", "font_scale").trim();
+        w.phone.shell("settings", "put", "system", "font_scale", "1.0");
         try {
             w.phone.open();
             await this.steps(w);
         } finally {
             w.phone.leavePage();
             w.phone.shell("wm", "density", "reset");
+            if (scale !== "null") w.phone.shell("settings", "put", "system", "font_scale", scale);
         }
     }
 
@@ -29,7 +36,7 @@ export class FormatFlow {
         w.server.write(FormatFlow.NOTE, FormatFlow.TEXT);
         const page = await w.phone.page();
         await page.invoke("sync_now", { repo_id: w.repo.id });
-        await page.press("Mint bed");
+        await w.file("Mint bed");
         const finger = new Finger(w, page);
         await page.until("the note", () => finger.words("sage"));
 

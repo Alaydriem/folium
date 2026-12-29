@@ -46,7 +46,8 @@ export class MarkRepair {
         to: number,
         insert: string,
     ): Rewrite | null {
-        const state = ParsedState.upTo(transaction.startState, to) ?? transaction.startState;
+        const state = ParsedState.of(transaction.startState);
+        if (!state) return null;
         const all = MarkSpans.around(state, from, to);
 
         const carried = state.field(MarkRepair.carried);

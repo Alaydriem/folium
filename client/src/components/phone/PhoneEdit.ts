@@ -3,9 +3,8 @@ import { EditorView } from "@codemirror/view";
 import { InlineFormat } from "../../js/app/editor/InlineFormat";
 import type { LineKind } from "../../js/app/editor/LineKind";
 import { LineStyle } from "../../js/app/editor/LineStyle";
-import { LinkFormat } from "../../js/app/editor/LinkFormat";
-import { ParsedState } from "../../js/app/editor/ParsedState";
 import { PasteHandler } from "../../js/app/editor/PasteHandler";
+import { TableCellField } from "../../js/app/editor/TableCellField";
 
 /** The tools of the bar above the keyboard, on the editor that holds the focus. */
 export class PhoneEdit {
@@ -14,8 +13,9 @@ export class PhoneEdit {
         return editor ? EditorView.findFromDOM(editor) : null;
     }
 
-    static link(view: EditorView): void {
-        LinkFormat.make(view);
+    /** True while the focus is in a cell of a table, where only bold and undo work. */
+    static inCell(at: Element | null): boolean {
+        return TableCellField.of(at) !== null;
     }
 
     static list(view: EditorView): void {
@@ -27,7 +27,9 @@ export class PhoneEdit {
     }
 
     static bold(view: EditorView): void {
-        InlineFormat.toggle(view, "bold");
+        const cell = TableCellField.of(document.activeElement);
+        if (cell) cell.mark("bold");
+        else InlineFormat.toggle(view, "bold");
     }
 
     static attach(view: EditorView): void {
@@ -40,8 +42,6 @@ export class PhoneEdit {
 
     // The style of the chosen lines, or normal text when all of them have it.
     private static turn(view: EditorView, kind: LineKind): void {
-        // On a slow phone the line may not be read yet, and its box would not be known.
-        const state = ParsedState.upTo(view.state, view.state.selection.main.to) ?? view.state;
-        LineStyle.set(view, LineStyle.of(state) === kind ? "text" : kind);
+        LineStyle.set(view, LineStyle.of(view.state) === kind ? "text" : kind);
     }
 }

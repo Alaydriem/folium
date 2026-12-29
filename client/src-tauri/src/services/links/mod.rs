@@ -1,4 +1,3 @@
-pub mod choice_finder;
 pub mod file_set;
 pub mod index_keeper;
 pub mod index_slot;
@@ -23,9 +22,10 @@ pub mod restored_links;
 pub mod retarget;
 pub mod sentence;
 pub mod stored_link;
+mod text_feed;
+mod text_step;
 pub mod unread;
 
-pub use choice_finder::ChoiceFinder;
 pub use file_set::FileSet;
 pub use index_keeper::IndexKeeper;
 pub use index_slot::IndexSlot;
@@ -50,4 +50,6 @@ pub use restored_links::RestoredLinks;
 pub use retarget::Retarget;
 pub use sentence::Sentence;
 pub use stored_link::StoredLink;
+use text_feed::TextFeed;
+use text_step::TextStep;
 pub use unread::Unread;

@@ -192,7 +192,7 @@ jobs:
       - name: Client tests (instrumented)
         shell: bash
         run: >
-          cargo llvm-cov nextest -p folium --no-fail-fast
+          cargo llvm-cov nextest -p folium --features test-instance --no-fail-fast
           --remap-path-prefix
           --lcov --output-path lcov-client.info
 

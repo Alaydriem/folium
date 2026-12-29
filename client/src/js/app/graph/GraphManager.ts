@@ -2,6 +2,7 @@ import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import { get, writable, type Readable, type Writable } from "svelte/store";
 import type { GraphData, GraphLayout, GraphLayoutChange, PlacedNode } from "../../bindings";
 import type { LookManager } from "../LookManager";
+import { QuickSearch } from "../search/QuickSearch";
 import type { RepoLook } from "../RepoLook";
 import type { Api } from "../services/Api";
 import type { ApiEvents } from "../services/ApiEvents";
@@ -11,13 +12,15 @@ import { GraphMap } from "./GraphMap";
 import { GraphScene } from "./GraphScene";
 import type { GraphSummary } from "./GraphSummary";
 import { NoteExcerpt } from "./NoteExcerpt";
+import type { PictureSource } from "./PictureSource";
+import type { SceneNode } from "./SceneNode";
 import type { Point } from "./Point";
 
 /**
  * The graph of one repo: its notes and lines, and what the person did with the layout. Only
  * the changes go to the repo, so that places from another device stay.
  */
-export class GraphManager {
+export class GraphManager implements PictureSource {
     readonly scene: Readable<GraphScene>;
     // True when the last read did not work.
     readonly failed: Readable<boolean>;
@@ -105,6 +108,26 @@ export class GraphManager {
     everything(): GraphScene {
         this.#everything ??= new GraphScene(this.#data, this.#layout.left_out, true, this.#look);
         return this.#everything;
+    }
+
+    // With other ids it asks those notebooks too, for a picture of several.
+    finder(repoIds: string[] = [this.#repoId]): QuickSearch {
+        return new QuickSearch(this.#api, {
+            repo_ids: repoIds,
+            folder: null,
+            kinds: ["Note"],
+            fields: ["Title", "Folder"],
+            from_path: null,
+            limit: 0,
+        });
+    }
+
+    noteOf(path: string): { id: string; path: string } {
+        return { id: this.#repoId, path };
+    }
+
+    nodeOf(key: string): string {
+        return key.slice(key.indexOf("\n") + 1);
     }
 
     // `before` is the map that shows now: what is on both stays where it is.
@@ -208,6 +231,19 @@ export class GraphManager {
         this.#layout = { ...this.#layout, left_out: left };
         this.#publish();
         await this.#send({ shown: [folder] });
+    }
+
+    linkable(): boolean {
+        return true;
+    }
+
+    notebooks(): string[] {
+        return [];
+    }
+
+    // One notebook needs no name beside its notes.
+    notebookOf(): string {
+        return "";
     }
 
     // The first words of a note. Empty when it cannot be read.

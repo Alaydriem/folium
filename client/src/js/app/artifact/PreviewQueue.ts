@@ -10,7 +10,8 @@ export class PreviewQueue {
 
     constructor(
         private readonly take: (path: string) => Promise<string | null>,
-        private readonly taken: (path: string, address: string) => void,
+        // False when the picture is out of date by now, so that it is taken again.
+        private readonly taken: (path: string, address: string) => unknown,
     ) {
         document.addEventListener("visibilitychange", this.listener);
     }
@@ -19,6 +20,11 @@ export class PreviewQueue {
         if (this.closed || this.taking === path) return;
         this.waiting.add(path);
         void this.next();
+    }
+
+    // Takes back what was asked and is not being taken yet.
+    drop(path: string): void {
+        this.waiting.delete(path);
     }
 
     close(): void {
@@ -35,7 +41,9 @@ export class PreviewQueue {
         this.taking = path;
         try {
             const address = await this.take(path);
-            if (!this.closed && address) this.taken(path, address);
+            if (!this.closed && address && this.taken(path, address) === false) {
+                this.waiting.add(path);
+            }
         } catch {
             // The library then shows the name and the icon.
         }

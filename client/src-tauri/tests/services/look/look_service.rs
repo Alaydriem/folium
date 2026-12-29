@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use common::structs::{
-    AppEvent, FolderLook, FolderLookChange, LookColor, LookData, LookIcon, RepoPath,
+    AppEvent, FolderLook, FolderLookChange, LookColor, LookData, LookIcon, RepoPath, SetLook,
 };
 use folium_lib::services::look::LookService;
 
@@ -37,6 +37,31 @@ impl LinksFixture {
             )
             .await
             .unwrap();
+    }
+
+    async fn mark(&self, path: &str, marked: bool) {
+        self.look()
+            .mark_set(Fixture::REPO, Fixture::path(path), marked)
+            .await
+            .unwrap();
+    }
+
+    async fn set_cover_of(&self, path: &str, cover: Option<&str>) -> Result<(), anyhow::Error> {
+        self.look()
+            .choose_set_cover(Fixture::REPO, Fixture::path(path), cover.map(Fixture::path))
+            .await
+    }
+
+    // Each set with its cover.
+    async fn sets(&self) -> Vec<(String, Option<String>)> {
+        let sets = self.look_data().await.sets;
+        sets.into_iter()
+            .map(|(path, set)| (path, set.cover))
+            .collect()
+    }
+
+    fn file_json(&self) -> serde_json::Value {
+        serde_json::from_str(&self.text(FILE)).unwrap()
     }
 
     async fn color(&self, path: &str, color: Option<LookColor>) {
@@ -96,6 +121,7 @@ async fn set_values_are_read_again_and_no_note_changes() {
         )]),
         pins: vec!["Attic.md".to_string(), "Garden/Roses.md".to_string()],
         covers: BTreeMap::from([("Garden/Roses.md".to_string(), "Garden/rose.png".to_string())]),
+        sets: BTreeMap::new(),
     };
     assert_eq!(fixture.look_data().await, expected);
     assert_eq!(
@@ -387,4 +413,197 @@ async fn the_page_hears_of_a_new_look_and_not_of_other_changes() {
         .await
         .unwrap();
     assert_eq!(heard(), 0);
+}
+
+fn set(path: &str, cover: Option<&str>) -> (String, Option<String>) {
+    (path.to_string(), cover.map(str::to_string))
+}
+
+#[tokio::test]
+async fn a_folder_is_marked_as_a_set_given_a_cover_and_unmarked() {
+    let fixture = LinksFixture::new(&[("Tools/Icons/big/a.png", "x")]);
+    fixture.mark("Tools/Icons", true).await;
+    fixture.mark("Tools/Icons", true).await;
+    assert_eq!(
+        fixture.look_data().await.sets,
+        BTreeMap::from([("Tools/Icons".to_string(), SetLook { cover: None })])
+    );
+
+    let cover = "Tools/Icons/big/a.png";
+    fixture
+        .set_cover_of("Tools/Icons", Some(cover))
+        .await
+        .unwrap();
+    assert_eq!(fixture.sets().await, [set("Tools/Icons", Some(cover))]);
+
+    // A set without a cover stays a set.
+    fixture.set_cover_of("Tools/Icons", None).await.unwrap();
+    assert_eq!(
+        fixture.text(FILE),
+        "{\"covers\":[],\"folders\":[],\"pins\":[],\"sets\":[\n{\"path\":\"Tools/Icons\"}\n]}\n"
+    );
+
+    fixture.mark("Tools/Icons", false).await;
+    assert_eq!(
+        fixture.text(FILE),
+        "{\"covers\":[],\"folders\":[],\"pins\":[]}\n"
+    );
+}
+
+#[tokio::test]
+async fn the_cover_of_a_set_is_a_file_below_a_marked_folder() {
+    let fixture = LinksFixture::new(&[("Icons/deep/a.png", "x"), ("Iconset.png", "x")]);
+    fixture.mark("Icons", true).await;
+    let before = fixture.text(FILE);
+
+    for cover in ["Iconset.png", "Icons", "Icons/deep", "Icons/gone.png"] {
+        let chosen = fixture.set_cover_of("Icons", Some(cover)).await;
+        assert!(chosen.is_err(), "{cover}");
+    }
+    let unmarked = fixture
+        .set_cover_of("Icons/deep", Some("Icons/deep/a.png"))
+        .await;
+    assert!(unmarked.is_err());
+    fixture.set_cover_of("Icons/deep", None).await.unwrap();
+
+    assert_eq!(fixture.text(FILE), before);
+}
+
+#[tokio::test]
+async fn a_look_file_without_sets_reads_and_gains_only_the_set() {
+    let fixture = LinksFixture::new(&[("Icons/a.png", "x"), ("Old.md", "")]);
+    let older = "{\"pins\":[\"Old.md\"],\"later\":{\"b\":1}}";
+    fixture.base.write(FILE, older.as_bytes());
+    assert!(fixture.look_data().await.sets.is_empty());
+
+    fixture.move_to("Old.md", "New.md").await.unwrap();
+    assert!(fixture.file_json().get("sets").is_none());
+    fixture.mark("Icons", true).await;
+
+    assert_eq!(
+        fixture.file_json(),
+        serde_json::json!({
+            "covers": [],
+            "folders": [],
+            "pins": ["New.md"],
+            "sets": [{"path": "Icons"}],
+            "later": {"b": 1},
+        })
+    );
+}
+
+#[tokio::test]
+async fn what_a_newer_version_wrote_about_a_set_stays() {
+    let fixture = LinksFixture::new(&[("Tools/Icons/a.png", "x")]);
+    let newer = "{\"sets\":[{\"path\":\"Tools/Icons\",\"glow\":2},{\"note\":\"no path\"}],\"later\":{\"b\":1}}";
+    fixture.base.write(FILE, newer.as_bytes());
+
+    fixture
+        .set_cover_of("Tools/Icons", Some("Tools/Icons/a.png"))
+        .await
+        .unwrap();
+    fixture.mark("Tools/Icons", true).await;
+    fixture.move_to("Tools", "Kit").await.unwrap();
+
+    assert_eq!(
+        fixture.file_json(),
+        serde_json::json!({
+            "covers": [],
+            "folders": [],
+            "pins": [],
+            "sets": [
+                {"path": "Kit/Icons", "cover": "Kit/Icons/a.png", "glow": 2},
+                {"note": "no path"},
+            ],
+            "later": {"b": 1},
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_set_and_its_cover_follow_a_move() {
+    let fixture = LinksFixture::new(&[("Old/Icons/a/p.png", "x")]);
+    fixture.mark("Old/Icons", true).await;
+    fixture
+        .set_cover_of("Old/Icons", Some("Old/Icons/a/p.png"))
+        .await
+        .unwrap();
+    // About a folder that is gone.
+    fixture.mark("New/Icons", true).await;
+
+    // The parent of the set, then the set itself.
+    fixture.move_to("Old", "New").await.unwrap();
+    assert_eq!(
+        fixture.sets().await,
+        [set("New/Icons", Some("New/Icons/a/p.png"))]
+    );
+    fixture.move_to("New/Icons", "New/Set").await.unwrap();
+    assert_eq!(
+        fixture.sets().await,
+        [set("New/Set", Some("New/Set/a/p.png"))]
+    );
+
+    // The cover alone, inside the set.
+    fixture
+        .move_to("New/Set/a/p.png", "New/Set/q.png")
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.sets().await,
+        [set("New/Set", Some("New/Set/q.png"))]
+    );
+
+    // Out of the set: the set stays without it.
+    fixture.move_to("New/Set/q.png", "q.png").await.unwrap();
+    assert_eq!(
+        fixture.file_json()["sets"],
+        serde_json::json!([{"path": "New/Set"}])
+    );
+}
+
+#[tokio::test]
+async fn a_delete_removes_the_sets_below_and_a_deleted_cover() {
+    let fixture = LinksFixture::new(&[("Box/In/a.png", "x"), ("Boxes/b.png", "x")]);
+    fixture.mark("Box", true).await;
+    fixture.mark("Box/In", true).await;
+    fixture.mark("Boxes", true).await;
+    fixture
+        .set_cover_of("Boxes", Some("Boxes/b.png"))
+        .await
+        .unwrap();
+
+    let files = &fixture.base.files;
+    files
+        .delete(Fixture::REPO, Fixture::path("Box"))
+        .await
+        .unwrap();
+    assert_eq!(fixture.sets().await, [set("Boxes", Some("Boxes/b.png"))]);
+
+    files
+        .delete(Fixture::REPO, Fixture::path("Boxes/b.png"))
+        .await
+        .unwrap();
+    assert_eq!(fixture.sets().await, [set("Boxes", None)]);
+}
+
+#[tokio::test]
+async fn a_synced_set_that_leads_elsewhere_is_left_out() {
+    let fixture = LinksFixture::new(&[("B/p.png", "x")]);
+    let synced = "{\"sets\":[{\"path\":\"../x\"},{\"path\":\"/a\"},{\"path\":\"\"},{\"path\":\"A\",\"cover\":\"B/p.png\"},{\"path\":\"C\",\"cover\":\"C/../../secret.png\"},{\"path\":\"D\",\"cover\":\"D\"}]}";
+    fixture.base.write(FILE, synced.as_bytes());
+
+    assert_eq!(
+        fixture.sets().await,
+        [set("A", None), set("C", None), set("D", None)]
+    );
+
+    // A move does not clear a cover that it did not take out of a set.
+    fixture.move_to("B/p.png", "B/q.png").await.unwrap();
+    let file = fixture.file_json();
+    let items = file["sets"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|item| item["path"] == "A" && item["cover"] == "B/q.png")
+    );
 }

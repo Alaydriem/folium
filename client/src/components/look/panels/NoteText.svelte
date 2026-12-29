@@ -9,6 +9,10 @@
         ondone?: () => void;
         // The folders of the note, joined with " / ". The middle is cut when it is too long.
         folder?: string;
+        // The name of the notebook, when there are several.
+        notebook?: string;
+        // Goes to the notebook. Without it the name is text.
+        onnotebook?: () => void;
         // The head lies over a cover picture.
         overCover?: boolean;
         meta?: Snippet;
@@ -20,6 +24,8 @@
         onrename,
         ondone,
         folder = "",
+        notebook = "",
+        onnotebook,
         overCover = false,
         meta,
         children,
@@ -33,9 +39,22 @@
 
 <article class="note-text">
     <header>
-        {#if folder}
-            <span class={["folder", { over: overCover }]} title={folder}>
-                {#if head}<span class="start">{head}</span>{/if}<span class="end">{tail}</span>
+        {#if folder || notebook}
+            <span class={["folder", { over: overCover, named: notebook }]}>
+                {#if notebook && onnotebook}
+                    <button type="button" class="notebook" onclick={onnotebook}>{notebook}</button>
+                {:else if notebook}
+                    <span class="notebook">{notebook}</span>
+                {/if}
+                {#if folder}
+                    <span class="path">
+                        {#if notebook}<span class="slash">{" / "}</span>{/if}{#if head}<span
+                                class="start"
+                            >
+                                {head}
+                            </span>{/if}<span class="end">{tail}</span>
+                    </span>
+                {/if}
             </span>
         {/if}
         {#if title}<NoteTitle {title} {onrename} {ondone} />{/if}
@@ -71,6 +90,30 @@
         white-space: pre;
     }
 
+    .notebook {
+        flex: none;
+        max-width: 100%;
+        overflow: hidden;
+        color: inherit;
+        font: inherit;
+        text-overflow: ellipsis;
+    }
+
+    .path {
+        display: flex;
+        min-width: 0;
+    }
+
+    .slash {
+        flex: none;
+    }
+
+    @media (pointer: coarse) {
+        button.notebook {
+            min-height: var(--size-touch);
+        }
+    }
+
     .over {
         color: var(--color-ink);
     }
@@ -86,5 +129,13 @@
         max-width: 100%;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    /* The top bar of a phone names the folder, but not the notebook. */
+    @container folium (max-width: 559.98px) {
+        .folder:not(.named),
+        .path {
+            display: none;
+        }
     }
 </style>

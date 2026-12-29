@@ -9,24 +9,29 @@ describe("search panel", () => {
 
     it("lists names first, then hits in text, and opens a hit", async () => {
         const world = new World();
-        const hit = (title: string, name_match: boolean, excerpt: string) => ({
+        const hit = (title: string, named: boolean, excerpt: string) => ({
             repo_id: "sample",
             path: `Tools/${title}.md`,
             title,
             kind: "Note" as const,
-            name_match,
-            matches: name_match ? 0 : 3,
+            group: named ? ("Name" as const) : ("Text" as const),
+            matches: named ? 0 : 3,
             excerpt,
-            at: name_match ? null : 0,
+            at: named ? null : 0,
             ranges: [] as [number, number][],
+            modified_ms: 0,
+            insert: null,
         });
         vi.spyOn(world.api, "search").mockResolvedValue({
             hits: [hit("Water plan", false, "Let the rain barrel work."), hit("Rain", true, "")],
+            found: 2,
             matches: 1,
             notes: 1,
+            notebooks: [],
         });
         const opened = vi.spyOn(world.services.tabs, "open").mockResolvedValue(undefined as never);
         const onclose = vi.fn();
+        await world.services.repos.start();
         render(Harness, {
             props: {
                 services: world.services,

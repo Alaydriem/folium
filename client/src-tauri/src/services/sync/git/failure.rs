@@ -33,7 +33,7 @@ impl Failure {
             }
             // Trying again does not help here, so it is not a lost connection.
             (_, ErrorClass::Net) if error.message().starts_with("cannot redirect from") => {
-                SyncError::Git("the server sends this repo to another address".to_string())
+                SyncError::Git("the server sends this repository to another address".to_string())
             }
             (_, ErrorClass::Net | ErrorClass::Http | ErrorClass::Ssl | ErrorClass::Ssh) => {
                 SyncError::Network(Redactor::clean(error.message()))

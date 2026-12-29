@@ -618,7 +618,13 @@ async fn a_save_before_the_start_gets_its_mark_and_no_sync() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(world.remote_tip(), tip);
-    assert_eq!(app.state().await, SyncState::Idle { at_ms: None });
+    assert_eq!(
+        app.state().await,
+        SyncState::Idle {
+            at_ms: None,
+            local: false
+        }
+    );
 
     app.started().await;
     app.until(|mark| mark.is_none()).await;
@@ -641,7 +647,7 @@ async fn a_token_that_cannot_be_read_is_not_a_refused_token() {
     assert_eq!(
         app.state().await,
         SyncState::Failed {
-            message: "Folium could not read the token of this repo. Unlock the device, then \
+            message: "Folium could not read the token of this notebook. Unlock the device, then \
                       press Sync now."
                 .to_string(),
             needs_token: false,

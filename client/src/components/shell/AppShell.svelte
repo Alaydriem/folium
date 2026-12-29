@@ -1,7 +1,9 @@
 <script lang="ts">
+    import { derived, get } from "svelte/store";
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
     import { onDestroy, onMount, untrack } from "svelte";
     import { DropGuard } from "../../js/app/files/DropGuard";
+    import { BackgroundMode } from "../../js/app/BackgroundMode";
     import { OverlayContext } from "../../js/app/overlay/OverlayContext";
     import { NoticePrompt } from "../../js/app/NoticePrompt";
     import { RestartOffer } from "../../js/app/RestartOffer";
@@ -15,6 +17,7 @@
     import PhonePages from "../phone/PhonePages.svelte";
     import { PhoneShell } from "../phone/PhoneShell";
     import DesktopFrame from "../look/frames/DesktopFrame.svelte";
+    import { NoteWidth } from "../look/frames/NoteWidth";
     import OverlayHost from "../overlay/OverlayHost.svelte";
     import AuthorStep from "../repos/AuthorStep.svelte";
     import ReposView from "../repos/ReposView.svelte";
@@ -46,7 +49,11 @@
     const tabState = tabs.state;
     const searches = shell.searches;
     const { repos: list, current, ready, failure } = repos;
+    const shownRepos = shell.shown.shown;
+    const openRepos = shell.opened.open;
     const { trees } = tree;
+    // The repos of a backup, which take the place of the screens while they show.
+    const restoring = repos.waiting.screen;
 
     const active = $derived($tabState.tabs.find((tab) => tab.id === $tabState.activeId));
     const target = $derived(TabState.target(active));
@@ -65,6 +72,7 @@
     const phone = $derived(width > 0 && width < PHONE);
     const phoneShell = PhoneContext.provide(new PhoneShell(shell));
     const places = phoneShell.state;
+    const picking = phoneShell.picking;
     $effect.pre(() => {
         phoneShell.narrow = phone;
     });
@@ -73,13 +81,15 @@
     const backButton = new PhoneBackButton(() => void phoneShell.back());
     $effect(() => {
         const open = !!($menu || $question || $panel);
-        const somewhere = $places.canBack || $places.covered || open;
-        backButton.take(shell.platform.mobile && phone && somewhere);
+        const somewhere = $restoring
+            ? open || $list.length > 0
+            : open || $places.canBack || $places.covered;
+        // A wide phone or tablet has the back gesture too, for the picking of cards.
+        const wanted = phone || !!$restoring || $picking;
+        backButton.take(shell.platform.mobile && wanted && somewhere);
     });
     let covered = $state(0);
     let editing = $state(false);
-    // The text of a note has moved under the top bar of a phone.
-    let scrolled = $state(false);
     // A place that is left loses the keyboard and saves what was typed. This runs before the
     // new place draws, so that the field it focuses keeps the focus.
     const place = $derived($places.place);
@@ -89,7 +99,6 @@
             if (!phone) return;
             (document.activeElement as HTMLElement | null)?.blur();
             editing = false;
-            scrolled = false;
             void shell.flushes.flushAll().catch(() => {});
         });
     });
@@ -121,21 +130,35 @@
         await store.save();
     }
 
-    // The sidebar shows the repo of the tab that is chosen.
+    // The notebook of the chosen tab is the one used last, and the sidebar opens it.
+    let followed = false;
     const shownRepo = $derived(target?.repoId ?? "");
     const shownPath = $derived(target?.path ?? "");
+    // The artifacts and the graph of all notebooks belong to none of them.
+    const ofAll = $derived(
+        (target?.kind === "library" || target?.kind === "graph") && !target.path,
+    );
     $effect(() => {
-        const [repoId, path, loaded] = [shownRepo, shownPath, $ready];
-        if (!repoId || !loaded) return;
+        const [repoId, path, loaded, all] = [shownRepo, shownPath, $ready, ofAll];
+        if (!loaded) return;
         untrack(() => {
+            // At the start the open notebooks stay as they were saved.
+            const first = !followed;
+            followed = true;
+            if (!repoId || (all && get(list).length > 1)) return;
             void repos.select(repoId);
+            if (!first) void shell.opened.toggle(repoId, true);
             if (path) tree.expandTo(repoId, path);
         });
     });
 
-    // The files of the repo that shows and of every repo with a screen are read once.
+    // The files of each open notebook and of every one with a screen are read once. A closed
+    // notebook is not read. The phone shows the files of the one used last.
     $effect(() => {
-        const wanted = [$current, ...alive.map((tab) => TabState.target(tab)?.repoId)];
+        const open = phone
+            ? [$current]
+            : $shownRepos.map((repo) => repo.id).filter((id) => $openRepos.includes(id));
+        const wanted = [...open, ...alive.map((tab) => TabState.target(tab)?.repoId)];
         const loaded = $trees;
         for (const repoId of new Set(wanted)) {
             if (repoId && !loaded[repoId] && $list.some((repo) => repo.id === repoId)) {
@@ -164,12 +187,28 @@
         untrack(() => overlays.panel.open({ label: "Search", content: search, bare: true }));
     });
 
+    // A file that Files points at is shown: in the sidebar, or on a phone in the list.
+    const { marked } = tree;
+    $effect(() => {
+        const mark = $marked;
+        if (!mark) return;
+        untrack(() => {
+            if (!phone) {
+                if (!sidebarOpen) void toggleSidebar();
+                return;
+            }
+            phoneShell.showFile(mark.repoId, mark.path);
+        });
+    });
+
     const pickers = shell.pickers;
     let picker = $state.raw<PickerRequest | null>(null);
 
     // The card opens beside the row of the folder.
-    function besideRow(path: string): { x: number; y: number } {
-        const row = document.querySelector(`[role="tree"] [data-path="${CSS.escape(path)}"]`);
+    function besideRow(repoId: string, path: string): { x: number; y: number } {
+        const row = document.querySelector(
+            `[role="tree"][data-repo="${CSS.escape(repoId)}"] [data-path="${CSS.escape(path)}"]`,
+        );
         const box = row?.getBoundingClientRect();
         return { x: (box?.right ?? 0) + 8, y: (box?.top ?? 0) - 6 };
     }
@@ -182,34 +221,42 @@
             picker = request;
             overlays.panel.open({
                 label: "Icon and color",
-                point: besideRow(request.path),
+                point: besideRow(request.repoId, request.path),
                 content: folderLook,
             });
         });
     });
 
-    // Saves the open notes, then ends the window as `end` says.
-    async function closeWindow(end = () => shell.window.destroy()): Promise<void> {
-        try {
-            await shell.flushes.flushAll();
-        } catch {
-            const close = await overlays.confirm.ask({
-                title: "Close without saving?",
-                body: "Folium could not save a change.",
-                action: "Close",
-                cancel: "Keep it open",
-                danger: true,
-            });
-            if (!close) return;
-        }
-        await tabs.saved();
-        await end();
-    }
-
-    const restarts = new RestartOffer(shell.api, overlays.confirm, () =>
-        closeWindow(() => shell.window.restart()),
+    const background = new BackgroundMode(
+        shell.api,
+        shell.window,
+        overlays.confirm,
+        shell.flushes,
+        tabs,
+        shell.platform.mac,
     );
 
+    const restarts = new RestartOffer(shell.api, overlays.confirm, () =>
+        background.end(() => shell.window.restart()),
+    );
+
+    // The question about notices waits for the screen of a backup, for a setup that runs, and
+    // while the page of a setup is in front.
+    const noAsking = derived(
+        [restoring, repos.setups.jobs, tabs.state, places, phoneShell.small],
+        ([screen, jobs, , { place }, small]) => {
+            const front = small
+                ? place.view === "screen"
+                    ? place.target
+                    : null
+                : TabState.target(tabs.activeTab());
+            return (
+                !!screen ||
+                Object.values(jobs).some((job) => !job.outcome) ||
+                front?.kind === "setup"
+            );
+        },
+    );
     const notices = new NoticePrompt(
         shell.platform.mobile,
         shell.api,
@@ -236,25 +283,58 @@
         stops.push(restarts.attach(window));
         phoneShell.start();
         try {
+            // Before the notes are read, so that an early close and Quit are taken too.
+            // Without them the window still has to start.
+            if (!shell.platform.mobile) {
+                await takeTheEnd().catch((error) =>
+                    warn("the ways to end were not set up", { error: String(error) }),
+                );
+            }
+            void shell.lost
+                .again()
+                .catch((error) =>
+                    warn("the unsaved texts were not offered", { error: String(error) }),
+                );
             const kept = await (await AppStore.load()).get<boolean>("sidebar");
             beside = kept ?? true;
-            sideWidth = await SideWidth.kept();
+            // Read before the first note is drawn, so that no note changes its width.
+            [sideWidth] = await Promise.all([SideWidth.kept(), NoteWidth.kept()]);
             await shell.looks.start();
             await shell.graphFolders.start();
             await tree.start();
             await tabs.restore();
             await repos.start();
-            if (!shell.platform.mobile) {
-                const stop = await shell.window.onCloseRequested(() => closeWindow());
-                if (destroyed) stop();
-                else stops.push(stop);
-            }
-            await notices.start(list);
+            await notices.start(list, noAsking);
             if (destroyed) notices.stop();
         } catch (error) {
             await warn("the window did not start", { error: String(error) });
         }
     });
+
+    // The ways in which the window and Folium are asked to end.
+    async function takeTheEnd(): Promise<void> {
+        const taken = await Promise.all([
+            shell.window.onCloseRequested(() => background.close()),
+            shell.events.onQuitRequested((number) => {
+                // Said first, before any question: a page that does not say it is taken for dead.
+                void shell.api.quitTaken(number);
+                void background.quit();
+            }),
+            // The computer ends the session and waits for this answer, and for no question.
+            shell.events.onSaveRequested((round) => {
+                void shell.flushes
+                    .flushAll()
+                    .catch(() => {})
+                    .finally(() => shell.api.savedForEnd(round));
+            }),
+            shell.events.onAnotherStarted((name) => void background.anotherStarted(name)),
+        ]);
+        for (const stop of taken) {
+            if (destroyed) stop();
+            else stops.push(stop);
+        }
+        await shell.api.listensForQuit();
+    }
 
     onDestroy(() => {
         destroyed = true;
@@ -312,8 +392,8 @@
         {notice}
         tabs={phone ? undefined : bar}
     >
-        {#if phone && phoneTarget}
-            <PhoneBar target={phoneTarget} {scrolled} />
+        {#if phone && phoneTarget && !$restoring}
+            <PhoneBar target={phoneTarget} />
         {/if}
         <div
             class="content"
@@ -321,17 +401,13 @@
             onfocusin={(event) =>
                 (editing = !!(event.target as HTMLElement).closest(".cm-content"))}
             onfocusout={() => (editing = false)}
-            onscrollcapture={(event) => {
-                const part = event.target as HTMLElement;
-                if (part.parentElement?.classList.contains("note-page")) {
-                    scrolled = part.scrollTop > 40;
-                }
-            }}
         >
             {#if $failure}
-                <StateView title="The list of repos did not open" message={$failure} />
+                <StateView title="The list of notebooks did not open" message={$failure} />
             {:else if !$ready}
                 <div></div>
+            {:else if $restoring}
+                <ReposView />
             {:else}
                 {#each alive as tab (tab.id)}
                     {const shown = $derived(TabState.target(tab))}
@@ -360,7 +436,7 @@
                 {/if}
             {/if}
         </div>
-        {#if phone && $ready && $list.length > 0}
+        {#if phone && $ready && $list.length > 0 && !$picking && !$restoring}
             <PhoneBottom target={phoneTarget} {editing} raised={covered > 0} />
         {/if}
     </DesktopFrame>

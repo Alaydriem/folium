@@ -2,29 +2,20 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import {
     deleteMarkupBackward,
     insertNewlineContinueMarkupCommand,
-    markdown,
-    markdownLanguage,
 } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import {
-    Annotation,
-    ChangeSet,
-    Compartment,
-    EditorState,
-    Prec,
-    Text,
-    Transaction,
-} from "@codemirror/state";
+import { ChangeSet, Compartment, EditorState, Prec, Text, Transaction } from "@codemirror/state";
 import {
     drawSelection,
     dropCursor,
     EditorView,
     keymap,
+    placeholder,
     rectangularSelection,
     type ViewUpdate,
 } from "@codemirror/view";
 import type { Document } from "../../bindings";
+import type { PickerChip } from "../search/PickerManager";
 import { EditorLook } from "./EditorLook";
 import { EditorMenu } from "./EditorMenu";
 import { EmbedBlocks } from "./EmbedBlocks";
@@ -34,6 +25,7 @@ import { EmbedSelector } from "./EmbedSelector";
 import { FormatKeys } from "./FormatKeys";
 import { HiddenMarks } from "./HiddenMarks";
 import { HeadingRename } from "./HeadingRename";
+import { InsertChoice } from "./InsertChoice";
 import { LinkCache } from "./LinkCache";
 import { LinkOpener } from "./LinkOpener";
 import { LinkFormat } from "./LinkFormat";
@@ -43,14 +35,17 @@ import { MediaSource } from "./MediaSource";
 import { NoteDrop } from "./NoteDrop";
 import type { NoteEditorOptions } from "./NoteEditorOptions";
 import type { NoteHandOver } from "./NoteHandOver";
+import { NoteMarkdown } from "./NoteMarkdown";
+import { NoteOrigin } from "./NoteOrigin";
+import { ParsedState } from "./ParsedState";
 import { PasteHandler } from "./PasteHandler";
 import { SaveQueue } from "./SaveQueue";
 import type { SaveTarget } from "./SaveTarget";
+import { TableBlocks } from "./TableBlocks";
 
 /** The editor of one note. The document is the text of the file; only edits change it. */
 export class NoteEditor {
-    // Marks a change that came from the disk, which is not saved back.
-    static readonly fromDisk = Annotation.define<boolean>();
+    static readonly fromDisk = NoteOrigin.fromDisk;
 
     #view: EditorView | null = null;
     #queue: SaveQueue | null = null;
@@ -64,9 +59,12 @@ export class NoteEditor {
     #opener: LinkOpener | null = null;
     #paste: PasteHandler | null = null;
     #drop: NoteDrop | null = null;
+    #tables: TableBlocks | null = null;
     #selecting = false;
     #showMarks = false;
     readonly #marks = new Compartment();
+    #hint = "";
+    readonly #hints = new Compartment();
 
     constructor(private readonly options: NoteEditorOptions) {}
 
@@ -78,6 +76,11 @@ export class NoteEditor {
     /** The menu of the open note, for a tool that is not in the menu itself. */
     get menu(): EditorMenu | null {
         return this.#menu;
+    }
+
+    /** The tables of the open note. */
+    get tables(): TableBlocks | null {
+        return this.#tables;
     }
 
     /** Takes what is dropped on the page of the open note. */
@@ -113,13 +116,31 @@ export class NoteEditor {
         const opener = new LinkOpener(api, repoId, document.path, links, host, overlays, (name) =>
             this.focusHeading(name),
         );
-        const menu = new EditorMenu(api, repoId, document.path, opener, overlays);
+        const menu = new EditorMenu(
+            api,
+            repoId,
+            document.path,
+            opener,
+            overlays,
+            () => this.options.openPicker,
+            () => !!this.options.atOnce?.(),
+        );
         this.#menu = menu;
         const failed = (message: string) => this.options.failed?.(message);
+        const tables = new TableBlocks(opener, menu, failed, () => {
+            void this.flush().catch(() => {});
+        });
+        this.#tables = tables;
         const paste = new PasteHandler(this.options.importer, repoId, document.path, failed);
         this.#paste = paste;
-        const picker = new LinkPicker(api, repoId, document.path, (state) =>
-            this.options.picker?.(state),
+        const picker = new LinkPicker(
+            api,
+            repoId,
+            document.path,
+            (state) => this.options.picker?.(state),
+            () => this.options.oneverything,
+            failed,
+            () => !!this.options.atOnce?.(),
         );
         this.#links = links;
         this.#frames = frames;
@@ -135,6 +156,7 @@ export class NoteEditor {
             () => title,
             (name) => this.options.heading?.(name),
         );
+        this.#hint = "";
         const view = new EditorView({
             parent: this.options.parent,
             state: EditorState.create({
@@ -143,22 +165,22 @@ export class NoteEditor {
                     EditorState.readOnly.of(readOnly),
                     EditorState.allowMultipleSelections.of(true),
                     history(),
+                    this.#hints.of([]),
                     drawSelection(),
                     dropCursor(),
                     rectangularSelection(),
                     EditorView.lineWrapping,
                     EditorView.contentAttributes.of({ spellcheck: "true" }),
                     picker.extension(),
+                    LinkFormat.picks.of(() => this.#pickWords()),
+                    ParsedState.ahead,
+                    PasteHandler.inCode,
+                    // Before the pictures, so that an arrow beside a table goes into it.
+                    tables.extension(),
                     selector.extension(),
                     FormatKeys.extension,
                     this.#marks.of(this.#showMarks ? [] : HiddenMarks.extension()),
-                    markdown({
-                        base: markdownLanguage,
-                        addKeymap: false,
-                        codeLanguages: languages,
-                        // Text in angle brackets is a stage direction, never a block of HTML.
-                        extensions: { remove: ["HTMLBlock", "HTMLTag"] },
-                    }),
+                    NoteMarkdown.extension(),
                     Prec.high(
                         keymap.of([
                             // Enter on an empty item ends the list at once.
@@ -171,6 +193,9 @@ export class NoteEditor {
                     ),
                     keymap.of([
                         { key: "Mod-k", run: (view) => LinkFormat.make(view) },
+                        // Before the search keys, one of which is this one.
+                        { key: "Mod-Shift-l", run: (view) => this.#openPicker(view, "all") },
+                        { key: "Mod-Shift-a", run: (view) => this.#openPicker(view, "artifacts") },
                         ...searchKeymap,
                         ...historyKeymap,
                         ...defaultKeymap,
@@ -179,12 +204,13 @@ export class NoteEditor {
                     search({ top: true }),
                     highlightSelectionMatches(),
                     EditorLook.extension(),
-                    LivePreview.extension(links, media, () => this.#showMarks),
+                    LivePreview.extension(links, media, tables, () => this.#showMarks),
                     blocks.field(),
                     paste.extension(),
                     heading.extension(),
                     EditorView.domEventHandlers({
                         mousedown: (event, view) => opener.click(view, event),
+                        pointerdown: (event) => menu.pressed(event),
                         contextmenu: (event, view) => menu.open(view, event),
                         paste: (event, view) => paste.paste(view, event),
                         // The page around the text takes these. The editor would read the file.
@@ -270,6 +296,15 @@ export class NoteEditor {
         });
     }
 
+    /** Quiet words that show while the note has no text. They are no part of it. */
+    setHint(words: string): void {
+        if (!this.#view || words === this.#hint) return;
+        this.#hint = words;
+        this.#view.dispatch({
+            effects: this.#hints.reconfigure(words ? placeholder(words) : []),
+        });
+    }
+
     /** Goes where a link of this note goes. */
     async followLink(
         raw: string,
@@ -278,6 +313,22 @@ export class NoteEditor {
         label: string,
     ): Promise<void> {
         await this.#opener?.followRaw(raw, newTab, event, label);
+    }
+
+    // Nothing is written first, so a picker that is closed leaves the words as they were.
+    #pickWords(): boolean {
+        const { openPicker } = this.options;
+        if (!this.options.atOnce?.() || !openPicker) return false;
+        openPicker("all");
+        return true;
+    }
+
+    // True also in a table, where nothing opens, so that no other command takes the key.
+    #openPicker(view: EditorView, start: PickerChip): boolean {
+        const { openPicker } = this.options;
+        if (view.state.readOnly || !openPicker) return false;
+        if (!InsertChoice.touchesTable(view.state)) openPicker(start);
+        return true;
     }
 
     insertLink(target: string): void {
@@ -294,13 +345,34 @@ export class NoteEditor {
             const line = doc.line(number);
             const heading = /^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/.exec(line.text);
             if (heading?.[1].toLowerCase() !== wanted) continue;
-            this.view.dispatch({
-                selection: { anchor: line.to },
-                effects: EditorView.scrollIntoView(line.from, { y: "start" }),
-            });
-            this.view.focus();
+            this.goToLine(number);
             return;
         }
+    }
+
+    /** Puts the caret at the end of a line and that line at the top. The first line is 1. */
+    goToLine(number: number, focus = true): void {
+        const { doc } = this.view.state;
+        const line = doc.line(Math.min(Math.max(number, 1), doc.lines));
+        this.view.dispatch({
+            selection: { anchor: line.to },
+            effects: EditorView.scrollIntoView(line.from, { y: "start" }),
+        });
+        // Without the focus a phone does not open its keyboard.
+        if (focus) this.view.focus();
+    }
+
+    /**
+     * The numbers of the lines at two heights of the window, drawn or not. The first is 0 while
+     * the text starts under the upper height.
+     */
+    linesAt(top: number, bottom: number): [number, number] {
+        const { view } = this;
+        const at = (height: number) => {
+            const block = view.lineBlockAtHeight(height - view.documentTop);
+            return view.state.doc.lineAt(block.from).number;
+        };
+        return [top < view.documentTop ? 0 : at(top), at(bottom)];
     }
 
     /** Draws again what depends on the layout, after the note was out of sight. */
@@ -312,6 +384,8 @@ export class NoteEditor {
 
     /** Settles after the last save. Text that this save could not write goes to `lost`. */
     async destroy(): Promise<void> {
+        // An answer that is on its way must not show a list over the next note.
+        this.#picker?.dismiss();
         this.#selector?.destroy();
         this.#selector = null;
         this.#frames?.destroy();

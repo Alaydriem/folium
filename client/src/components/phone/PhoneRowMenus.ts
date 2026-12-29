@@ -29,7 +29,9 @@ export class PhoneRowMenus {
             kind: EntryLook.icon(kind),
             entries: () => {
                 const now = this.entry(path);
-                return now ? new PhoneMenus(this.services).entry(this.repoId(), now) : [];
+                if (!now) return [];
+                const lines = new PhoneMenus(this.services).entry(this.repoId(), now);
+                return MenuBuilder.inFiles(lines);
             },
             overlays: this.services.overlays,
         });

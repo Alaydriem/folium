@@ -1,13 +1,17 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use common::errors::SyncError;
 use common::structs::sync::backend::{
-    Author, CloneWatch, Credentials, FileHistory, IncomingChanges, LockState, MergeReport,
-    PushResult, ScanResult, StopFlag,
+    Author, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges, LockState,
+    MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag, VersionContents,
 };
-use common::structs::{GitIdentity, HiddenGroup, HistoryEntry, RepoPath};
+use common::structs::{
+    GitIdentity, HiddenGroup, HistoryEntry, NoteVersions, RepoPath, VersionPlace,
+};
 use common::traits::SyncBackend;
 use git2::{ErrorCode, Repository};
+use parking_lot::Mutex;
 
 use super::checkout::Checkout;
 use super::cloner::Cloner;
@@ -21,18 +25,22 @@ use super::long_paths::LongPaths;
 use super::merger::Merger;
 use super::outgoing_reader::OutgoingReader;
 use super::remote_link::RemoteLink;
+use super::remote_looker::RemoteLooker;
 use super::repo_probe::RepoProbe;
 use super::scan_snapshot::ScanSnapshot;
 use super::scanner::Scanner;
+use super::version_reader::VersionReader;
 use super::workdir::Workdir;
 
 // Sync through libgit2. It starts no git program and runs no hooks.
 pub struct GitBackend {
     repo: Repository,
     credentials: Credentials,
+    helper: bool,
     author: Option<Author>,
     snapshot: Option<ScanSnapshot>,
     stop: StopFlag,
+    answered: Arc<Mutex<Option<HelperLogin>>>,
 }
 
 impl GitBackend {
@@ -44,9 +52,11 @@ impl GitBackend {
         Ok(Self {
             repo,
             credentials,
+            helper: true,
             author: None,
             snapshot: None,
             stop: StopFlag::new(),
+            answered: Arc::default(),
         })
     }
 
@@ -65,6 +75,11 @@ impl GitBackend {
     pub(crate) fn token(&self) -> Option<&str> {
         self.credentials.token.as_deref()
     }
+
+    // How a fetch or a push signs in: the credentials, and whether a helper may be asked.
+    fn login(&self) -> (&Credentials, bool) {
+        (&self.credentials, self.helper)
+    }
 }
 
 impl SyncBackend for GitBackend {
@@ -82,7 +97,17 @@ impl SyncBackend for GitBackend {
         credentials: Credentials,
         watch: CloneWatch,
     ) -> Result<Self, SyncError> {
-        let (repo, credentials) = Cloner::run(url, root, credentials, &watch)?;
+        Self::clone_branch(url, root, credentials, watch, None)
+    }
+
+    fn clone_branch(
+        url: &str,
+        root: &Path,
+        credentials: Credentials,
+        watch: CloneWatch,
+        branch: Option<&str>,
+    ) -> Result<Self, SyncError> {
+        let (repo, credentials) = Cloner::run(url, root, credentials, &watch, branch)?;
         Self::wrap(repo, credentials)
     }
 
@@ -100,6 +125,10 @@ impl SyncBackend for GitBackend {
 
     fn set_credentials(&mut self, credentials: Credentials) {
         self.credentials = credentials;
+    }
+
+    fn ask_no_helper(&mut self) {
+        self.helper = false;
     }
 
     fn set_author(&mut self, author: Option<Author>) {
@@ -152,9 +181,35 @@ impl SyncBackend for GitBackend {
         RepoProbe::supported(&self.repo)?;
         LongPaths::prepare(&self.repo)?;
         match RemoteLink::find(&self.repo)? {
-            Some(link) => link.fetch(&self.repo, &self.credentials, &self.stop),
+            Some(link) => {
+                *self.answered.lock() = None;
+                link.fetch(&self.repo, self.login(), &self.stop, &self.answered)
+            }
             None => Ok(()),
         }
+    }
+
+    fn remote_tip(&mut self, kept: Option<&HelperLogin>) -> Result<Option<String>, SyncError> {
+        match RemoteLink::find(&self.repo)? {
+            Some(link) => link.tip(&self.repo, &self.credentials, kept, &self.stop),
+            None => Ok(None),
+        }
+    }
+
+    fn look(&mut self, address: &str) -> Result<RemoteLook, SyncError> {
+        RemoteLooker::look(&self.repo, address, &self.credentials, &self.stop)
+    }
+
+    fn helper_login(&self) -> Option<HelperLogin> {
+        self.answered.lock().clone()
+    }
+
+    fn tracked_tip(&self) -> Result<Option<String>, SyncError> {
+        let Some(link) = RemoteLink::find(&self.repo)? else {
+            return Ok(None);
+        };
+        let commit = link.tracking_commit(&self.repo)?;
+        Ok(commit.map(|commit| commit.id().to_string()))
     }
 
     fn incoming(&self) -> Result<IncomingChanges, SyncError> {
@@ -184,11 +239,11 @@ impl SyncBackend for GitBackend {
         Merger::new(&self.repo, self.author.as_ref()).run(&branch, device, tip)
     }
 
-    fn push(&mut self, tip: &str) -> Result<PushResult, SyncError> {
+    fn push(&mut self, tip: &str, watch: &PushWatch) -> Result<PushResult, SyncError> {
         RepoProbe::ready(&self.repo)?;
         LongPaths::prepare(&self.repo)?;
         match RemoteLink::find(&self.repo)? {
-            Some(link) => link.push(&self.repo, &self.credentials, tip, &self.stop),
+            Some(link) => link.push(&self.repo, self.login(), tip, &self.stop, watch),
             None => Ok(PushResult::NoRemote),
         }
     }
@@ -203,6 +258,19 @@ impl SyncBackend for GitBackend {
         known: Option<&FileHistory>,
     ) -> Result<FileHistory, SyncError> {
         FileHistoryReader::read(&self.repo, path, known)
+    }
+
+    fn versions(&self, path: &RepoPath, limit: usize) -> Result<NoteVersions, SyncError> {
+        VersionReader::read(&self.repo, path, limit)
+    }
+
+    fn version_contents(
+        &self,
+        path: &RepoPath,
+        id: Option<&str>,
+        since: Option<&VersionPlace>,
+    ) -> Result<VersionContents, SyncError> {
+        VersionReader::contents(&self.repo, path, id, since)
     }
 
     fn file_at(&self, id: &str, path: &RepoPath) -> Result<Vec<u8>, SyncError> {

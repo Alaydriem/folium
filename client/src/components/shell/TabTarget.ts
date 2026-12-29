@@ -5,4 +5,6 @@ export interface TabTarget {
     kind: TabKind;
     repoId: string;
     path?: string;
+    // The set that a file was opened from, whose files it steps through.
+    set?: string;
 }

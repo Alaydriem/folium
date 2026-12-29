@@ -1,3 +1,4 @@
+import type { BranchMissing } from "../../js/bindings/BranchMissing";
 import type { CloneJob } from "../../js/app/CloneJob";
 import type { ClonePhase } from "../../js/bindings/ClonePhase";
 import type { CloneStepWords } from "./CloneStepWords";
@@ -46,12 +47,25 @@ export class CloneText {
 
     /** Before Rust said the name, a plain word stands for it. */
     static name(job: CloneJob): string {
-        return job.progress?.name ?? "New repo";
+        return job.progress?.name ?? job.name ?? "New notebook";
     }
 
     /** The address without the login that a person may have typed into it. */
     static address(url: string): string {
         return url.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*@/i, "$1");
+    }
+
+    /** The address as a person reads it, with no scheme and no ".git". */
+    static short(url: string): string {
+        return this.address(url)
+            .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+            .replace(/\.git\/?$/, "");
+    }
+
+    /** For a download that took another branch than the one of the backup. */
+    static gone({ wanted, used }: BranchMissing): string {
+        const gone = `The branch ${wanted} is not on the server any more.`;
+        return used ? `${gone} Folium uses ${used}.` : gone;
     }
 
     private static count(done: number, total: number): string {

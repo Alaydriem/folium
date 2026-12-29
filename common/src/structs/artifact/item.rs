@@ -13,4 +13,6 @@ pub struct ArtifactItem {
     pub modified_ms: u64,
     // The address of the kept picture on the artifact protocol. None when there is none.
     pub preview: Option<String>,
+    // True for a large picture file with no small copy yet: its card does not load the file.
+    pub waits: bool,
 }

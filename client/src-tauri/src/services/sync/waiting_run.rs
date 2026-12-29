@@ -66,6 +66,7 @@ impl WaitingRun {
     // are half changed, so nothing of that repo is sent.
     fn waits(context: &SyncContext, repo: &Repo) -> bool {
         repo.settings.sync_on
+            && !context.paused()
             && context.unsent.load(&repo.id).is_some_and(|mark| !mark.hold)
             && !context.journal.is_open(&repo.id)
     }

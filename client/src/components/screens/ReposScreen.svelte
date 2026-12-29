@@ -6,7 +6,7 @@
         path: string;
         active: boolean;
     }
-    let {}: Props = $props();
+    let { active }: Props = $props();
 </script>
 
-<ReposView />
+<ReposView {active} />

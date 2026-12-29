@@ -25,7 +25,7 @@
         services.flushes.flushRepo(repo),
     );
     const { state: sync, waiting, hidden, busy, failure } = manager;
-    const { repos } = services.repos;
+    const { repos, paused } = services.repos;
 
     let now = $state(Date.now());
     let name = $state("");
@@ -39,6 +39,8 @@
     const known = $derived($repos.some((entry) => entry.id === repo));
     const headline = $derived($sync && !$waiting ? SyncText.headline($sync, now) : null);
     const needsToken = $derived($sync?.kind === "Failed" && $sync.needs_token);
+    // With no address there is nothing to send yet.
+    const local = $derived($sync?.kind === "Idle" && $sync.local);
 
     void manager.start();
     onDestroy(() => manager.cleanup());
@@ -89,7 +91,7 @@
                     <InputField bind:value={name} placeholder="Name">
                         {#snippet icon()}<Glyph name="pencil" />{/snippet}
                     </InputField>
-                    <InputField bind:value={email} placeholder="Email">
+                    <InputField kind="email" bind:value={email} placeholder="Email">
                         {#snippet icon()}<Glyph name="pencil" />{/snippet}
                     </InputField>
                     <div>
@@ -121,17 +123,38 @@
                 {/if}
             </section>
         {/if}
+        {#if $paused && $sync && $sync.kind !== "Off"}
+            <p>
+                Sync of all notebooks is off on this device. Your answers are kept and sent when you
+                turn it on again.
+            </p>
+        {/if}
         {#if $sync && known}
             <div class="actions">
                 {#if $sync.kind === "Off"}
                     <PillButton
-                        label="Open Repos"
-                        onclick={() => services.tabs.reveal({ kind: "repos", repoId: "" })}
+                        label="Notebook settings"
+                        onclick={() => services.openSettings(repo)}
                     />
                 {:else if !$waiting && $sync.kind !== "Running"}
-                    <PillButton label="Sync now" disabled={$busy} onclick={() => manager.syncNow()}>
+                    {#if local}
+                        <PillButton label="Set up sync" onclick={() => services.setUpSync(repo)} />
+                    {/if}
+                    <PillButton
+                        kind={local ? "quiet" : "main"}
+                        label="Sync now"
+                        disabled={$busy || $paused}
+                        onclick={() => manager.syncNow()}
+                    >
                         {#snippet children()}<Glyph name="sync" />Sync now{/snippet}
                     </PillButton>
+                {/if}
+                {#if $paused && $sync.kind !== "Off"}
+                    <PillButton
+                        kind="quiet"
+                        label="Open settings"
+                        onclick={() => services.openSettings(null, "sync")}
+                    />
                 {/if}
                 <PillButton kind="quiet" onclick={history}>
                     {#snippet children()}<Glyph name="clock" />Sync history{/snippet}
@@ -203,7 +226,7 @@
 
     @container folium (max-width: 559.98px) {
         .sync-tab {
-            padding: var(--size-16) var(--size-20);
+            padding: var(--size-16) var(--inset-phone);
         }
     }
 </style>

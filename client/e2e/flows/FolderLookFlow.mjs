@@ -52,6 +52,8 @@ export class FolderLookFlow {
         // There are five colors for folders. With a sixth folder two of them share one.
         fs.rmSync(path.join(root, "Orchard"), { recursive: true, force: true });
         await s.useRepo("shed");
+        // The dots that are counted are those of one notebook.
+        await s.notebook("garden", false);
         const before = NoteFiles.read(root);
         const dots = await this.dots(s);
         await s.reset();

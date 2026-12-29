@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { PhoneKeyboard } from "../../components/phone/PhoneKeyboard";
-import { PhoneLinks } from "../../components/phone/PhoneLinks";
 import { PhoneMenus } from "../../components/phone/PhoneMenus";
 import { PhoneWords } from "../../components/phone/PhoneWords";
 import { SentenceText } from "../../js/app/graph/SentenceText";
@@ -34,20 +33,6 @@ describe("phone logic", () => {
         expect(SentenceText.clean("  2. Sow beans.")).toBe("Sow beans.");
         expect(SentenceText.clean("> ## Autumn work")).toBe("Autumn work");
         expect(SentenceText.clean("Sow - then water.")).toBe("Sow - then water.");
-    });
-});
-
-describe("phone graph card", () => {
-    it("counts the notes near one note and the folders that they are in", () => {
-        const lines = [
-            { a: "Plants/Basil.md", b: "Welcome.md" },
-            { a: "Welcome.md", b: "Plants/Mint.md" },
-            { a: "Welcome.md", b: "Beds/North bed.md" },
-            { a: "Plants/Mint.md", b: "Plants/Basil.md" },
-        ];
-
-        expect(PhoneLinks.label("Welcome.md", lines)).toBe("3 linked notes in 2 folders");
-        expect(PhoneLinks.label("Beds/North bed.md", lines)).toBe("1 linked note in 1 folder");
     });
 });
 

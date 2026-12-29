@@ -6,9 +6,10 @@ use common::structs::{
 
 use super::{LookFile, LookItems};
 use crate::events::EventBus;
+use crate::services::files::ItemFile;
 use crate::services::repos::RepoService;
 
-// The icons and colors of folders, the pins and the covers of a repo.
+// The icons and colors of folders, the pins, the covers and the sets of a repo.
 pub struct LookService {
     repos: Arc<RepoService>,
     events: EventBus,
@@ -87,6 +88,49 @@ impl LookService {
         self.change(repo_id, set, move |items| {
             items.set_cover(&path, cover.as_ref());
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn mark_set(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+        marked: bool,
+    ) -> Result<(), anyhow::Error> {
+        let set = marked.then(|| path.clone()).into_iter().collect();
+        self.change(repo_id, set, move |items| {
+            items.mark_set(&path, marked);
+            Ok(())
+        })
+        .await
+    }
+
+    // The cover is a file below the folder. None takes it away.
+    pub async fn choose_set_cover(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+        cover: Option<RepoPath>,
+    ) -> Result<(), anyhow::Error> {
+        if let Some(cover) = cover.clone() {
+            let below = ItemFile::below(cover.as_str(), &path).is_some_and(|rest| !rest.is_empty());
+            let is_file = self
+                .repos
+                .on_disk(repo_id, move |repo| {
+                    Ok(repo.guard.target(&cover)?.is_file())
+                })
+                .await?;
+            if !below || !is_file {
+                anyhow::bail!("the cover of a set is a file in its folder");
+            }
+        }
+        let set = match &cover {
+            Some(cover) => vec![path.clone(), cover.clone()],
+            None => Vec::new(),
+        };
+        self.change(repo_id, set, move |items| {
+            items.choose_set_cover(&path, cover.as_ref())
         })
         .await
     }

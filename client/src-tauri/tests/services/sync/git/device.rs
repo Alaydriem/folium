@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use common::errors::SyncError;
 use common::structs::RepoPath;
-use common::structs::sync::backend::{Credentials, MergeReport, PushResult, ScanResult};
+use common::structs::sync::backend::{Credentials, MergeReport, PushResult, PushWatch, ScanResult};
 use common::traits::SyncBackend;
 use folium_lib::services::sync::SyncBackendType;
 
@@ -93,7 +93,7 @@ impl<'a> Device<'a> {
     // Pushes what `outgoing` reads now.
     pub fn try_push(&mut self) -> Result<PushResult, SyncError> {
         let tip = self.backend.outgoing()?.tip.expect("a commit");
-        self.backend.push(&tip)
+        self.backend.push(&tip, &PushWatch::silent())
     }
 
     // One whole sync, without the safety question.

@@ -27,3 +27,16 @@ fn the_window_is_never_shown_never_takes_focus_and_has_no_sound() {
     let loaded = SOURCE.find("self.window.navigate(").expect("navigate");
     assert!(muted < loaded);
 }
+
+// Closing a webview lets the messages of other programs in. Left to the end of its window, it
+// closes while the runtime holds its list of windows, and a message that asks for the list then
+// ends the app.
+#[test]
+fn the_webview_is_closed_before_its_window_is_destroyed() {
+    let end = SOURCE.split("fn end(").nth(1).expect("the end of a window");
+    let closed = end.find(".Close()").expect("a close");
+    let destroyed = end.find("window.destroy()").expect("a destroy");
+
+    assert!(closed < destroyed);
+    assert!(SOURCE.contains("Self::end(&self.window)"));
+}

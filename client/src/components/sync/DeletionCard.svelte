@@ -2,17 +2,31 @@
     import type { DeletionAnswer, DeletionQuestion } from "../../js/bindings";
     import Glyph from "../look/parts/Glyph.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
+    import ProgressBar from "../look/parts/ProgressBar.svelte";
     import { SyncText } from "./SyncText";
 
     interface Props {
         question: DeletionQuestion;
         busy: boolean;
-        onanswer: (answer: DeletionAnswer) => void;
+        // Settles when the sync that the answer starts has ended.
+        onanswer: (answer: DeletionAnswer) => Promise<void>;
     }
     let { question, busy, onanswer }: Props = $props();
 
     const SHOWN = 8;
     const rows = $derived(SyncText.folders(question));
+
+    // What the answer of this card does, for as long as it runs.
+    let work = $state("");
+
+    async function choose(answer: DeletionAnswer): Promise<void> {
+        work = SyncText.deletionWork(question, answer);
+        try {
+            await onanswer(answer);
+        } finally {
+            work = "";
+        }
+    }
 </script>
 
 <section class="deletion">
@@ -38,24 +52,33 @@
             {SyncText.ruleLead(question.rule)} <code>{question.rule.pattern}</code>
         </p>
     {/if}
-    <div class="answers">
-        <PillButton
-            kind="quiet"
-            label="Decide later"
-            disabled={busy}
-            onclick={() => onanswer("Later")}
-        />
-        <PillButton
-            kind="danger"
-            label={question.incoming ? "Remove them here too" : "Remove them from the repo"}
-            disabled={busy}
-            onclick={() => onanswer("Remove")}
-        />
-        <PillButton
-            label="Keep the files in this repo"
-            disabled={busy}
-            onclick={() => onanswer("Keep")}
-        />
+    <div>
+        <p class="work" role="status">{work}</p>
+        {#if work}
+            <ProgressBar label={work} />
+        {:else}
+            <div class="answers">
+                <PillButton
+                    kind="quiet"
+                    label="Decide later"
+                    disabled={busy}
+                    onclick={() => choose("Later")}
+                />
+                <PillButton
+                    kind="danger"
+                    label={question.incoming
+                        ? "Remove them here too"
+                        : "Remove them from the notebook"}
+                    disabled={busy}
+                    onclick={() => choose("Remove")}
+                />
+                <PillButton
+                    label="Keep the files in this notebook"
+                    disabled={busy}
+                    onclick={() => choose("Keep")}
+                />
+            </div>
+        {/if}
     </div>
 </section>
 
@@ -137,6 +160,13 @@
         margin-left: var(--size-6);
         color: var(--color-sun);
         font-family: var(--font-mono);
+    }
+
+    .work:not(:empty) {
+        margin-bottom: var(--size-10);
+        color: var(--color-ink);
+        font-size: var(--type-14);
+        line-height: var(--leading-22);
     }
 
     .answers {

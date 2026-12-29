@@ -4,11 +4,14 @@ import type {
     ArtifactAccess,
     ArtifactItem,
     Attachment,
+    BroughtBack,
     ChangeSource,
     ConflictAnswer,
+    ConnectSync,
     DeletionAnswer,
     Document,
     EntryKind,
+    FolderCheck,
     FolderLookChange,
     GitIdentity,
     GraphData,
@@ -18,25 +21,33 @@ import type {
     HiddenGroup,
     HistoryEntry,
     Link,
-    LinkChoice,
     LookData,
     MergeOutcome,
     MergeRequest,
     NoteDates,
     NoteLinks,
+    NoteVersions,
+    NotebookPlace,
+    VersionPlace,
+    VersionText,
+    RelayStatus,
     RenamePreview,
     Repo,
     RepoSettings,
     ResolvedLink,
     SaveOutcome,
     SaveRequest,
+    SearchField,
     SearchHit,
+    SearchKind,
     SearchRequest,
     SearchResponse,
     SyncState,
+    SetupOutcome,
     SyncTrouble,
     TrashItem,
     TreeEntry,
+    WaitingRepo,
 } from "../js/bindings";
 import type { Api } from "../js/app/services/Api";
 import { FakeApiEvents } from "./fake_api_events";
@@ -58,9 +69,62 @@ export class FakeApi implements Api {
         device_name: "This computer",
         show_marks: false,
         external_content: false,
+        keep_running: true,
+        start_with_system: false,
+        sync_paused: false,
+        relay_address: null,
+        ideas_repo: null,
         author_name: null,
         author_email: null,
     };
+    // Whether there is an icon by the clock, what was asked of the window, and whether the page
+    // said that it takes Quit.
+    trayIcon = false;
+    /** What `noteVersion` answers. A test sets its own. */
+    noteVersionText: VersionText = {
+        parts: [
+            { change: "Same", text: "Water the mint " },
+            { change: "Removed", text: "daily" },
+            { change: "Added", text: "at dusk" },
+            { change: "Same", text: ".\n" },
+        ],
+    };
+    /** What `noteVersions` answers, for each note. A test sets its own. */
+    noteVersionList: NoteVersions = {
+        versions: [
+            {
+                id: "7c41d0e",
+                path: "Garden/Herbs.md",
+                at_ms: 1_700_086_400_000,
+                device: "Phone",
+                lines: 4,
+                first: false,
+                since: null,
+            },
+            {
+                id: "1f0c2a9",
+                path: "Garden/Herbs.md",
+                at_ms: 1_700_000_000_000,
+                device: "PC",
+                lines: 6,
+                first: true,
+                since: null,
+            },
+        ],
+        more: false,
+        cut: false,
+        unkept: null,
+    };
+    /** The text that `bringBackVersion` writes, for each version. A test sets its own. */
+    broughtText = "Water the mint daily.\n";
+    windowCalls: string[] = [];
+    pageListens = false;
+    quitsTaken: number[] = [];
+    // What the sync server would say, and whether it can be told that this device leaves.
+    relayStatus: RelayStatus = { state: { kind: "Off" }, repos_left_out: 0 };
+    relayReached = true;
+    // The key that a join keeps. No call gives it back.
+    relayKey: string | null = null;
     private clock = Date.UTC(2026, 0, 15, 9, 0);
 
     constructor(readonly events: FakeApiEvents = new FakeApiEvents()) {
@@ -69,6 +133,62 @@ export class FakeApi implements Api {
             sample.files.set(path, this.file(text));
         }
         this.repos.set(FakeApi.REPO_ID, sample);
+    }
+
+    async joinRelay(address: string, code: string): Promise<void> {
+        if (code !== "GOOD-CODE-0001") {
+            throw "This code does not work. It may be used already, or too old.";
+        }
+        this.settings.relay_address = address;
+        this.relayKey = "made-up-key";
+        this.relayStatus = { state: { kind: "Connected" }, repos_left_out: 0 };
+    }
+
+    async leaveRelay(): Promise<boolean> {
+        this.settings.relay_address = null;
+        this.relayKey = null;
+        this.relayStatus = { state: { kind: "Off" }, repos_left_out: 0 };
+        return this.relayReached;
+    }
+
+    async relayState(): Promise<RelayStatus> {
+        return this.relayStatus;
+    }
+
+    async relayDeviceCode(): Promise<string> {
+        return "NEXT-CODE-0002";
+    }
+
+    async windowStays(): Promise<boolean> {
+        return this.settings.keep_running && this.trayIcon;
+    }
+
+    async hideWindow(): Promise<void> {
+        this.windowCalls.push("hide");
+    }
+
+    async showWindow(): Promise<void> {
+        this.windowCalls.push("show");
+    }
+
+    async quitApp(): Promise<void> {
+        this.windowCalls.push("quit");
+    }
+
+    async quitTaken(number: number): Promise<void> {
+        this.quitsTaken.push(number);
+    }
+
+    async savedForEnd(round: number): Promise<void> {
+        this.windowCalls.push(`saved ${round}`);
+    }
+
+    async restartApp(): Promise<void> {
+        this.windowCalls.push("restart");
+    }
+
+    async listensForQuit(): Promise<void> {
+        this.pageListens = true;
     }
 
     /** Stands for another program that writes the file. */
@@ -113,20 +233,69 @@ export class FakeApi implements Api {
     }
 
     async addRepo(request: AddRepo): Promise<Repo> {
-        const id = `repo-${this.repos.size + 1}`;
+        const claimed = request.kind === "Clone" ? (request.waiting ?? null) : null;
+        if (claimed === null) return this.listNew(request);
+        if (this.claimed.has(claimed)) throw "This notebook is downloading already.";
+        this.claimed.add(claimed);
+        try {
+            await Promise.resolve();
+            const waiting = this.waitingRepos.find((entry) => entry.id === claimed);
+            if (!waiting || this.repos.has(claimed)) throw "This notebook is not waiting any more.";
+            return this.listNew(request, waiting);
+        } finally {
+            this.claimed.delete(claimed);
+        }
+    }
+
+    // As Rust: the repo is listed while it still waits, and each change of a list is told.
+    private listNew(request: AddRepo, waiting?: WaitingRepo): Repo {
+        const id = waiting?.id ?? `repo-${this.repos.size + 1}`;
         const root = request.root ?? `C:/app-data/repos/${id}`;
-        const name = FakeLinks.title(root.replaceAll("\\", "/"));
+        const made = request.kind === "New" ? request : null;
+        const name = waiting?.name ?? made?.name ?? FakeLinks.title(root.replaceAll("\\", "/"));
         const added = this.emptyRepo(id, name, root);
+        added.repo.settings.dye = made?.dye ?? null;
+        added.repo.settings.icon = made?.icon ?? null;
+        if (request.kind === "Open" && this.plainFolders.has(request.root)) {
+            if (this.insideFolders.has(request.root) || !request.make) throw "not a git repository";
+            this.plainFolders.delete(request.root);
+        }
         const remote =
             request.kind === "Clone" || (request.kind === "Open" && this.remotes.has(request.root));
-        if (request.kind !== "New" && request.sync && remote) {
+        // The backup decides for a repo that waited, not the request.
+        // With no address the page never asks, and the switch starts on.
+        const sync = waiting
+            ? !this.unsynced.has(id)
+            : !remote || ("sync" in request && request.sync);
+        if (sync) {
             const settings = { ...added.repo.settings, sync_on: true, sync_branch: "main" };
             added.repo = { ...added.repo, settings };
         }
+        // A clone and a folder with a remote have an address.
+        if (remote) {
+            const address = request.kind === "Clone" ? request.url : "";
+            this.addresses.set(id, address || "https://git.example.com/you/notebook.git");
+        }
+        if (!remote) {
+            this.onlyHere.add(id);
+            added.sync = { kind: "Idle", at_ms: null, local: true };
+        }
+        if (waiting) added.repo.settings.color = waiting.color;
         this.repos.set(id, added);
         this.events.emitReposChanged();
+        if (waiting) {
+            this.waitingRepos.splice(this.waitingRepos.indexOf(waiting), 1);
+            this.events.emitReposChanged();
+            const missing = this.missingBranches.get(id);
+            if (missing) this.events.emitBranchMissing({ repo_id: id, ...missing });
+        }
         return structuredClone(added.repo);
     }
+
+    private readonly claimed = new Set<string>();
+    // The waiting repos that did not sync, and those whose branch is gone. A test adds to them.
+    readonly unsynced = new Set<string>();
+    readonly missingBranches = new Map<string, { wanted: string; used: string | null }>();
 
     async cancelClone(_cloneId: string): Promise<void> {}
 
@@ -137,11 +306,42 @@ export class FakeApi implements Api {
         return { ...this.identity };
     }
 
+    // The repos that have no address, so their versions stay on this device.
+    private readonly onlyHere = new Set<string>();
+
     // The folders that have a remote. A test adds to them.
     readonly remotes = new Set<string>();
 
-    async folderSyncs(root: string): Promise<boolean> {
-        return this.remotes.has(root);
+    // The repos of a backup that are not downloaded. A test adds to them.
+    readonly waitingRepos: WaitingRepo[] = [];
+
+    async listWaitingRepos(): Promise<WaitingRepo[]> {
+        return structuredClone(this.waitingRepos);
+    }
+
+    async removeWaitingRepo(id: string): Promise<void> {
+        const at = this.waitingRepos.findIndex((entry) => entry.id === id);
+        if (at >= 0) this.waitingRepos.splice(at, 1);
+        this.events.emitReposChanged();
+    }
+
+    // The folders that have no git, and those inside a larger git folder. A test adds to them.
+    readonly plainFolders = new Set<string>();
+    readonly insideFolders = new Set<string>();
+
+    async lookAtFolder(root: string): Promise<FolderCheck> {
+        return {
+            git: !this.plainFolders.has(root),
+            remote: this.remotes.has(root),
+            inside: this.insideFolders.has(root),
+        };
+    }
+
+    async notebookPlace(name: string, parent: string | null): Promise<NotebookPlace> {
+        if (!name.trim()) throw "A notebook needs a name.";
+        const above = parent ?? "C:/samples/Documents";
+        const shown = `${FakeLinks.title(above.replaceAll("\\", "/"))} / ${name}`;
+        return { root: `${above}/${name}`, shown };
     }
 
     async removeRepo(repoId: string): Promise<void> {
@@ -155,7 +355,9 @@ export class FakeApi implements Api {
         this.events.emitReposChanged();
         this.setSyncState(
             repoId,
-            settings.sync_on ? { kind: "Idle", at_ms: null } : { kind: "Off" },
+            settings.sync_on
+                ? { kind: "Idle", at_ms: null, local: this.onlyHere.has(repoId) }
+                : { kind: "Off" },
         );
         return structuredClone(entry.repo);
     }
@@ -180,6 +382,7 @@ export class FakeApi implements Api {
         }
         const before = this.addresses.get(repoId);
         this.addresses.set(repoId, address);
+        this.onlyHere.delete(repoId);
         if (!before && !entry.repo.settings.sync_on) {
             const settings = { ...entry.repo.settings, sync_on: true, sync_branch: "main" };
             entry.repo = { ...entry.repo, settings };
@@ -187,6 +390,27 @@ export class FakeApi implements Api {
         this.events.emitReposChanged();
         return !!before && new URL(before).host !== new URL(address).host;
     }
+
+    // What the next connect gives. A test sets a failure.
+    setupOutcome: SetupOutcome = { kind: "Done" };
+
+    async connectSync(request: ConnectSync): Promise<SetupOutcome> {
+        this.repo(request.repo_id);
+        const outcome = this.setupOutcome;
+        if (outcome.kind === "Done" || outcome.kind === "SendsLater") {
+            await this.setRepoAddress(request.repo_id, request.address);
+        }
+        if (outcome.kind === "Done") {
+            this.setSyncState(request.repo_id, {
+                kind: "Idle",
+                at_ms: this.tick(),
+                local: false,
+            });
+        }
+        return structuredClone(outcome);
+    }
+
+    async cancelConnect(_repoId: string): Promise<void> {}
 
     async getAppSettings(): Promise<AppSettings> {
         return { ...this.settings };
@@ -216,6 +440,12 @@ export class FakeApi implements Api {
             rows.push(this.row(path, this.kind(path), file.modified_ms, 0));
         }
         return rows.filter((row) => visible(row.path)).sort((a, b) => a.path.localeCompare(b.path));
+    }
+
+    async countNotes(repoId: string, folder?: string): Promise<number> {
+        const tree = await FakeApi.prototype.listTree.call(this, repoId);
+        const below = folder ? `${folder}/` : "";
+        return tree.filter((entry) => entry.kind === "Note" && entry.path.startsWith(below)).length;
     }
 
     async openDocument(repoId: string, path: string): Promise<Document> {
@@ -372,7 +602,15 @@ export class FakeApi implements Api {
         this.events.emitRepoChanged({ repo_id: repoId, paths: [path], source: "Action" });
         const look = entry.look;
         const pins = look.pins.filter((pin) => !this.isWithin(pin, path));
-        this.changeLook(repoId, { ...look, pins });
+        const sets = Object.fromEntries(
+            Object.entries(look.sets)
+                .filter(([folder]) => !this.isWithin(folder, path))
+                .map(([folder, { cover }]) => [
+                    folder,
+                    { cover: this.isWithin(cover, path) ? null : cover },
+                ]),
+        );
+        this.changeLook(repoId, { ...look, pins, sets });
         return { ...item };
     }
 
@@ -400,22 +638,6 @@ export class FakeApi implements Api {
             outgoing: all.filter((link) => link.from_path === path),
             incoming: all.filter((link) => link.to_path === path),
         };
-    }
-
-    async linkChoices(repoId: string, query: string, fromPath: string): Promise<LinkChoice[]> {
-        const paths = this.paths(repoId);
-        const wanted = this.fold(query);
-        return paths
-            .filter(
-                (path) => path !== fromPath && this.fold(FakeLinks.title(path)).includes(wanted),
-            )
-            .slice(0, 20)
-            .map((path) => ({
-                path,
-                title: FakeLinks.title(path),
-                insert: `[[${FakeLinks.title(path)}]]`,
-                folder: FakeLinks.folder(path),
-            }));
     }
 
     async resolveLink(repoId: string, raw: string, fromPath = ""): Promise<ResolvedLink> {
@@ -507,24 +729,137 @@ export class FakeApi implements Api {
         this.changeLook(repoId, { ...look, covers });
     }
 
+    async markSet(repoId: string, path: string, marked: boolean): Promise<void> {
+        const look = this.repo(repoId).look;
+        const sets = { ...look.sets };
+        if (marked) sets[path] ??= { cover: null };
+        else delete sets[path];
+        this.changeLook(repoId, { ...look, sets });
+    }
+
+    async chooseSetCover(repoId: string, path: string, cover: string | null): Promise<void> {
+        const look = this.repo(repoId).look;
+        const inSet = cover?.startsWith(`${path}/`) && this.repo(repoId).files.has(cover);
+        if (cover !== null && !inSet) throw "the cover of a set is a file in its folder";
+        if (!look.sets[path]) {
+            if (cover !== null) throw "the folder is not marked as a set";
+            return;
+        }
+        this.changeLook(repoId, { ...look, sets: { ...look.sets, [path]: { cover } } });
+    }
+
+    /** The rules of the Rust search in the plainest way. A page is found by its name only. */
     async search(request: SearchRequest): Promise<SearchResponse> {
-        const query = this.fold(request.query);
-        const hits: SearchHit[] = [];
+        const words = this.words(request.query);
+        // A word that is asked twice counts once in the text.
+        const once = [...new Set(words)];
+        const kinds: SearchKind[] = request.kinds.length ? request.kinds : ["Note", "Artifact"];
+        const fields: SearchField[] = request.fields.length
+            ? request.fields
+            : ["Title", "Folder", "Text"];
+        const from = request.from_path === null ? null : FakeLinks.folder(request.from_path);
+        const below = request.folder ? `${request.folder}/` : "";
+
+        const found: { hit: SearchHit; level: number; left: number }[] = [];
         for (const repoId of request.repo_ids) {
+            if (!kinds.some((kind) => kind !== "Notebook")) break;
             for (const [path, file] of this.repo(repoId).files) {
-                const hit = query ? this.hit(repoId, path, file.text, query) : null;
-                if (hit) hits.push(hit);
+                const kind = this.kind(path);
+                // The note that asks is not an answer to itself.
+                if (path === request.from_path || !path.startsWith(below)) continue;
+                if (!kinds.includes(kind === "Note" ? "Note" : "Artifact")) continue;
+                const title = FakeLinks.title(path);
+                const name = fields.includes("Title") ? this.fold(title) : "";
+                // Only the folders below the asked one count for a word.
+                const inside = FakeLinks.folder(path.slice(below.length));
+                const folder = fields.includes("Folder") ? this.fold(inside) : "";
+                const text = fields.includes("Text") && kind === "Note" ? file.text : "";
+                const folded = this.fold(text);
+                const left = words.filter((w) => !name.includes(w) && !folder.includes(w));
+                if (!left.every((word) => folded.includes(word))) continue;
+
+                const query = words.join(" ");
+                let level = 2;
+                if (left.length) level = 5;
+                else if (words.length && name === query) level = 0;
+                else if (words.length && name.startsWith(query)) level = 1;
+                else if (!words.every((word) => name.includes(word))) {
+                    // A title of typed words only, or one of them as a whole.
+                    const only =
+                        words.includes(name) ||
+                        name.split(" ").every((part) => words.includes(part));
+                    if (name && only) level = 3;
+                    else level = words.some((word) => name.includes(word)) ? 4 : 6;
+                }
+                if (level === 6 && words.every((word) => folded.includes(word))) level = 5;
+                const group = level === 5 ? "Text" : level === 6 ? "Folder" : "Name";
+
+                const matches = once.reduce((sum, w) => sum + folded.split(w).length - 1, 0);
+                const lines = text.split("\n");
+                const excerpt = matches
+                    ? (lines.find((line) => words.some((w) => this.fold(line).includes(w))) ?? "")
+                    : "";
+                const ranges = once
+                    .map((word) => [this.fold(excerpt).indexOf(word), word.length])
+                    .filter(([at]) => at >= 0)
+                    .map(([at, length]): [number, number] => [at, at + length])
+                    .sort((a, b) => a[0] - b[0]);
+                const hit: SearchHit = {
+                    repo_id: repoId,
+                    path,
+                    title,
+                    kind,
+                    group,
+                    matches,
+                    excerpt,
+                    at: ranges.length ? text.indexOf(excerpt) + ranges[0][0] : null,
+                    ranges,
+                    modified_ms: file.modified_ms,
+                    insert: from === null ? null : `[[${title}]]`,
+                };
+                found.push({ hit, level, left: left.length });
             }
         }
 
-        hits.sort((a, b) => Number(b.name_match) - Number(a.name_match) || b.matches - a.matches);
-        const matches = hits.reduce((sum, hit) => sum + hit.matches, 0);
-        return { hits, matches, notes: hits.filter((hit) => hit.kind === "Note").length };
+        const elsewhere = (hit: SearchHit) =>
+            Number(from !== null && FakeLinks.folder(hit.path) !== from);
+        const newest = (a: SearchHit, b: SearchHit) =>
+            b.modified_ms - a.modified_ms ||
+            a.title.localeCompare(b.title) ||
+            a.path.localeCompare(b.path);
+        found.sort((a, b) => {
+            if (!words.length) return newest(a.hit, b.hit);
+            return (
+                a.level - b.level ||
+                a.left - b.left ||
+                (a.level === 5 ? b.hit.matches - a.hit.matches : 0) ||
+                elsewhere(a.hit) - elsewhere(b.hit) ||
+                newest(a.hit, b.hit)
+            );
+        });
+        const hits = found.map((entry) => entry.hit);
+        const notebooks = kinds.includes("Notebook")
+            ? request.repo_ids.filter((id) => {
+                  const name = this.fold(this.repo(id).repo.name);
+                  return words.every((word) => name.includes(word));
+              })
+            : [];
+        return {
+            hits: request.limit ? hits.slice(0, request.limit) : hits,
+            found: hits.length,
+            matches: hits.reduce((sum, hit) => sum + hit.matches, 0),
+            notes: hits.filter((hit) => hit.kind === "Note").length,
+            notebooks,
+        };
     }
 
     async syncNow(repoId: string): Promise<SyncState> {
         if (this.repo(repoId).sync.kind !== "Off") {
-            this.setSyncState(repoId, { kind: "Idle", at_ms: this.tick() });
+            this.setSyncState(repoId, {
+                kind: "Idle",
+                at_ms: this.tick(),
+                local: this.onlyHere.has(repoId),
+            });
         }
         return this.getSyncState(repoId);
     }
@@ -538,7 +873,9 @@ export class FakeApi implements Api {
     }
 
     async answerDeletions(repoId: string, answer: DeletionAnswer): Promise<SyncState> {
-        if (answer !== "Later") this.setSyncState(repoId, { kind: "Idle", at_ms: this.tick() });
+        if (answer !== "Later") {
+            this.setSyncState(repoId, { kind: "Idle", at_ms: this.tick(), local: false });
+        }
         return this.getSyncState(repoId);
     }
 
@@ -553,7 +890,7 @@ export class FakeApi implements Api {
             const done = conflicts.length === 0 && !state.deletions && !state.author_missing;
             this.setSyncState(
                 repoId,
-                done ? { kind: "Idle", at_ms: this.tick() } : { ...state, conflicts },
+                done ? { kind: "Idle", at_ms: this.tick(), local: false } : { ...state, conflicts },
             );
         }
         return this.getSyncState(repoId);
@@ -592,8 +929,69 @@ export class FakeApi implements Api {
         return { created_ms: null, committed: false, updated_ms: modified_ms };
     }
 
+    async noteVersions(_repoId: string, _path: string, limit: number): Promise<NoteVersions> {
+        const { versions, more, cut, unkept } = this.noteVersionList;
+        return {
+            versions: versions.slice(0, limit),
+            more: more || versions.length > limit,
+            cut,
+            unkept,
+        };
+    }
+
+    async noteVersion(
+        _repoId: string,
+        _path: string,
+        _id: string | null,
+        _since: VersionPlace | null,
+    ): Promise<VersionText> {
+        return this.noteVersionText;
+    }
+
+    async bringBackVersion(
+        repoId: string,
+        path: string,
+        _id: string,
+        _versionPath: string,
+    ): Promise<BroughtBack> {
+        const entry = this.repo(repoId);
+        const file = entry.files.get(path);
+        if (file?.text === this.broughtText) return { trash_id: null };
+        let trash_id: string | null = null;
+        if (file) {
+            trash_id = `trash-${this.tick()}`;
+            const size = new TextEncoder().encode(file.text).length;
+            const item: TrashItem = { id: trash_id, path, deleted_ms: this.clock, size };
+            entry.trash.unshift({ item, file });
+        }
+        this.write(repoId, path, this.broughtText, "Action");
+        return { trash_id };
+    }
+
+    async undoBringBack(
+        repoId: string,
+        path: string,
+        _id: string,
+        _versionPath: string,
+        trashId: string,
+    ): Promise<boolean> {
+        const entry = this.repo(repoId);
+        const index = entry.trash.findIndex((trashed) => trashed.item.id === trashId);
+        if (index < 0 || entry.files.get(path)?.text !== this.broughtText) return false;
+        const [{ file }] = entry.trash.splice(index, 1);
+        this.write(repoId, path, file.text, "Action");
+        return true;
+    }
+
     async restoreVersion(repoId: string, _entryId: string, path: string): Promise<void> {
         this.write(repoId, path, this.existing(repoId, path).text, "Action");
+    }
+
+    /** The notebooks of the notes that the page said were left. */
+    notesLeft: string[] = [];
+
+    async noteLeft(repoId: string): Promise<void> {
+        this.notesLeft.push(repoId);
     }
 
     async listArtifacts(repoId: string): Promise<ArtifactItem[]> {
@@ -604,6 +1002,7 @@ export class FakeApi implements Api {
                 kind: this.kind(path),
                 modified_ms: file.modified_ms,
                 preview: this.kind(path) === "Image" ? this.dataUrl(path, file.text) : null,
+                waits: false,
             }))
             .filter((item) => item.kind !== "Note" && item.kind !== "Other");
     }
@@ -669,6 +1068,8 @@ export class FakeApi implements Api {
                 missing: false,
                 settings: {
                     color: "Purple",
+                    dye: null,
+                    icon: null,
                     sync_on: false,
                     sync_branch: null,
                     sync_idle_secs: 30,
@@ -681,14 +1082,14 @@ export class FakeApi implements Api {
             folders: new Set(),
             trash: [],
             layout: { placed: [], left_out: [], damaged_copy: null },
-            look: { folders: {}, pins: [], covers: {} },
+            look: { folders: {}, pins: [], covers: {}, sets: {} },
             sync: { kind: "Off" },
         };
     }
 
     private repo(repoId: string): FakeRepo {
         const entry = this.repos.get(repoId);
-        if (!entry) throw "there is no such repo";
+        if (!entry) throw "there is no such notebook";
         return entry;
     }
 
@@ -699,6 +1100,7 @@ export class FakeApi implements Api {
             folders: this.byPath(look.folders),
             pins: look.pins,
             covers: this.byPath(look.covers),
+            sets: this.byPath(look.sets),
         };
         if (JSON.stringify(sorted) === JSON.stringify(entry.look)) return;
         entry.look = sorted;
@@ -711,10 +1113,11 @@ export class FakeApi implements Api {
     }
 
     private moveLook(repoId: string, from: string, to: string): void {
-        const { folders, pins, covers } = this.repo(repoId).look;
+        const { folders, pins, covers, sets } = this.repo(repoId).look;
         const within = (path: string) => this.isWithin(path, from);
         const covered = Object.entries(covers).flat();
-        if (![...Object.keys(folders), ...pins, ...covered].some(within)) return;
+        const setPaths = Object.entries(sets).flatMap(([path, { cover }]) => [path, cover ?? path]);
+        if (![...Object.keys(folders), ...pins, ...covered, ...setPaths].some(within)) return;
         const moved = (path: string) => (within(path) ? to + path.slice(from.length) : path);
         // What is still said about the new place is about something that is gone.
         const stays = (path: string) => within(path) || !this.isWithin(path, to);
@@ -729,6 +1132,15 @@ export class FakeApi implements Api {
                 Object.entries(covers)
                     .filter(([path]) => stays(path))
                     .map(([path, cover]) => [moved(path), moved(cover)]),
+            ),
+            sets: Object.fromEntries(
+                Object.entries(sets)
+                    .filter(([path]) => stays(path))
+                    .map(([path, { cover }]) => {
+                        const folder = moved(path);
+                        const next = cover === null ? null : moved(cover);
+                        return [folder, { cover: next?.startsWith(`${folder}/`) ? next : null }];
+                    }),
             ),
         });
     }
@@ -821,29 +1233,10 @@ export class FakeApi implements Api {
             .join("");
     }
 
-    private hit(repoId: string, path: string, text: string, query: string): SearchHit | null {
-        const kind = this.kind(path);
-        const title = FakeLinks.title(path);
-        const nameMatch = this.fold(title).includes(query);
-        const lines = kind === "Note" ? text.split("\n") : [];
-        const matches = lines.reduce(
-            (sum, line) => sum + this.fold(line).split(query).length - 1,
-            0,
-        );
-        if (!nameMatch && matches === 0) return null;
-
-        const excerpt = lines.find((line) => this.fold(line).includes(query)) ?? "";
-        const at = this.fold(excerpt).indexOf(query);
-        return {
-            repo_id: repoId,
-            path,
-            title,
-            kind,
-            name_match: nameMatch,
-            matches,
-            excerpt,
-            at: at < 0 ? null : text.indexOf(excerpt) + at,
-            ranges: at < 0 ? [] : [[at, at + query.length]],
-        };
+    /** Words are split at spaces, and words in quotes stay together. */
+    private words(query: string): string[] {
+        return Array.from(query.matchAll(/"([^"]*)"|(\S+)/g), (match) =>
+            this.fold(match[1] ?? match[2]),
+        ).filter((word) => word.trim() !== "");
     }
 }

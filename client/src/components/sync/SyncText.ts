@@ -1,10 +1,14 @@
-import type { DeletionQuestion, IgnoreRule, SyncState } from "../../js/bindings";
+import type { DeletionAnswer, DeletionQuestion, IgnoreRule, SyncState } from "../../js/bindings";
 import { RelativeAge } from "../look/parts/RelativeAge";
+import { SyncReason } from "../shell/SyncReason";
 import type { FolderRow } from "./FolderRow";
 import type { Headline } from "./Headline";
 
 /** The words of the Sync tab. */
 export class SyncText {
+    // What the switch does in a notebook with no address.
+    static readonly KEEPS = "Folium keeps a version of each changed file here.";
+
     static count(value: number): string {
         return value.toLocaleString("en-US");
     }
@@ -34,21 +38,30 @@ export class SyncText {
 
     static deletionBody(question: DeletionQuestion): string {
         const start = question.incoming
-            ? "Nothing has changed on this computer."
+            ? "Nothing has changed on this device."
             : "Nothing has been sent.";
         const there = question.still_on_disk;
         if (there === 0) return start;
         const found =
             `${SyncText.count(there)} of these files ${there === 1 ? "is" : "are"} still on ` +
-            "this computer in other folders";
+            "this device in other folders";
         const hidden = question.rule
             ? ", but an ignore rule hides at least one of those folders from git."
             : ".";
         return `${start} ${found}${hidden}`;
     }
 
+    // Nothing is done for a later answer, so it has no words.
+    static deletionWork(question: DeletionQuestion, answer: DeletionAnswer): string {
+        if (answer === "Later") return "";
+        const files = SyncText.files(question.count);
+        if (answer === "Keep") return `Keeping ${files}…`;
+        const from = question.incoming ? "" : " from the notebook";
+        return `Removing ${files}${from}…`;
+    }
+
     static folderName(folder: string): string {
-        return folder ? folder.split("/").join(" / ") : "Top of the repo";
+        return folder ? folder.split("/").join(" / ") : "Top of the notebook";
     }
 
     static folders(question: DeletionQuestion): FolderRow[] {
@@ -74,9 +87,11 @@ export class SyncText {
                 return {
                     title: "Sync is off",
                     message:
-                        "Turn it on in Repos. Folium then commits and pushes every changed file.",
+                        "Turn it on in the settings of this notebook. " +
+                        "Folium then sends every changed file.",
                 };
             case "Idle":
+                if (state.local) return { title: SyncReason.LOCAL, message: SyncText.KEEPS };
                 return {
                     title:
                         state.at_ms === null
@@ -96,7 +111,7 @@ export class SyncText {
             case "Failed":
                 return { title: "Sync failed", message: state.message };
             case "NeedsYou":
-                return { title: "Sync needs you", message: "" };
+                return { title: SyncReason.question(state), message: "" };
         }
     }
 }

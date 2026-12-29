@@ -57,8 +57,17 @@ export class RareStatesFlow {
         // The page error of the refused request is the one this flow made.
         s.app.errors.length = 0;
 
-        await s.sidebar().getByRole("button", { name: "Repos and settings" }).click();
-        await s.page.getByRole("button", { name: "Clone from a link" }).first().click();
+        // The settings page behind the form shows the name, the email address and the device.
+        await s.app.invoke("set_app_settings", {
+            settings: {
+                ...(await s.app.invoke("get_app_settings")),
+                author_name: "E2E",
+                author_email: "e2e@example.invalid",
+                device_name: "E2E PC",
+            },
+        });
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
+        await s.page.getByRole("button", { name: "Clone a notebook" }).first().click();
         await s.page
             .getByRole("dialog")
             .getByRole("textbox", { name: "Address", exact: true })

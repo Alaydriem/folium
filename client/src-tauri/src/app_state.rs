@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use common::structs::{AppEvent, AppSettings, RepoPath};
+#[cfg(desktop)]
+use tauri::Manager;
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_curia::curia;
 use tokio_util::sync::CancellationToken;
@@ -13,6 +15,7 @@ use crate::services::files::FileService;
 use crate::services::graph::GraphService;
 use crate::services::links::LinkService;
 use crate::services::look::LookService;
+use crate::services::relay::{RelayService, RelayTimes};
 use crate::services::remote_images::RemoteImageService;
 use crate::services::repos::RepoService;
 use crate::services::search::SearchService;
@@ -20,6 +23,8 @@ use crate::services::sync::SyncEngine;
 use crate::services::trash::TrashService;
 use crate::sync_core::SyncCore;
 use crate::system_opener::SystemOpener;
+#[cfg(desktop)]
+use crate::tray::{LoginEntry, LoginItem, LoginStart};
 
 // Not behind one lock: a long sync must not stop a save. Each service guards its own state.
 pub struct AppState {
@@ -31,6 +36,7 @@ pub struct AppState {
     pub graph: Arc<GraphService>,
     pub look: Arc<LookService>,
     pub sync: Arc<SyncEngine>,
+    pub relay: Arc<RelayService>,
     pub artifacts: Arc<ArtifactService>,
     pub remote_images: Arc<RemoteImageService>,
     pub opener: SystemOpener,
@@ -50,6 +56,7 @@ impl AppState {
             sync,
             host,
             shutdown,
+            tokens,
             ..
         } = &*core;
         OpenRequest::listen(events.clone());
@@ -78,7 +85,17 @@ impl AppState {
         );
         let remote_images = RemoteImageService::new_shared();
 
+        let relay = RelayService::new_shared(
+            repos.clone(),
+            sync.clone(),
+            tokens.clone(),
+            events.clone(),
+            shutdown.child_token(),
+            RelayTimes::default(),
+        );
+
         Self {
+            relay,
             repos: repos.clone(),
             files: files.clone(),
             trash: trash.clone(),
@@ -100,12 +117,20 @@ impl AppState {
     pub async fn start(&self) {
         // First, so that no save goes without its mark while the notes are read.
         self.sync.listen();
+        // Its first round waits, and it hears the changes from here on.
+        let ahead = self
+            .artifacts
+            .ahead(self.events.clone(), self.shutdown.child_token());
+        tokio::spawn(ahead.run());
         // Before the list is used, so that no clone of this run is older.
         self.repos.sweep_clones().await;
+        self.repos.settle_backup().await;
         self.files.start().await;
         self.links.start().await;
         self.artifacts.sweep().await;
         self.sync.start().await;
+        // A phone that was started unseen waits for its screen.
+        self.relay.screen(self.sync.surface().is_some()).await;
     }
 
     // The network block of the window follows the setting at once.
@@ -114,10 +139,31 @@ impl AppState {
         settings: AppSettings,
         window: &WebviewWindow,
     ) -> Result<AppSettings, anyhow::Error> {
+        // First, so that a setting is kept only when the system took it.
+        #[cfg(desktop)]
+        LoginStart::new(&LoginEntry::of(window.app_handle())).follow(settings.start_with_system)?;
+        let paused = self.repos.sync_paused();
         let saved = self.repos.set_app_settings(settings).await?;
+        if saved.sync_paused != paused {
+            self.sync.paused_changed().await;
+            self.relay.paused_changed().await;
+        }
         self.artifacts
             .apply_platform_block(window, saved.external_content);
         Ok(saved)
+    }
+
+    // Whether Folium starts at a sign-in is what the system says, not what the file says.
+    pub async fn app_settings(&self, app: &AppHandle) -> Result<AppSettings, anyhow::Error> {
+        #[allow(unused_mut)]
+        let mut settings = self.repos.app_settings().await?;
+        #[cfg(desktop)]
+        {
+            settings.start_with_system = LoginEntry::of(app).is_on().unwrap_or(false);
+        }
+        #[cfg(mobile)]
+        let _ = app;
+        Ok(settings)
     }
 
     // None names the repo folder itself.
@@ -136,6 +182,7 @@ impl AppState {
         curia::info!("the app came back");
         self.sync.came_back();
         self.events.publish(AppEvent::Resumed);
+        self.follow_screen(true);
     }
 
     // Saves what waits in memory, because the app can end without a word from here on.
@@ -147,12 +194,23 @@ impl AppState {
     pub fn left(&self) {
         self.backgrounded();
         self.sync.leave();
+        self.follow_screen(false);
+    }
+
+    // Only a phone lets go of the sync server when Folium is not on the screen.
+    fn follow_screen(&self, on: bool) {
+        if self.host.is_phone() {
+            tauri::async_runtime::spawn(self.relay.screen(on));
+        }
     }
 
     pub async fn stop(&self) {
         // First, so that a slow sync cannot cost the last writes.
         self.artifacts.flush();
-        self.shutdown.cancel();
+        // Before the cancel below: the engine makes the last versions, and then cancels the
+        // token that all services share.
         self.sync.stop().await;
+        self.shutdown.cancel();
+        self.relay.stop().await;
     }
 }

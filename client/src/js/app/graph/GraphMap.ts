@@ -212,6 +212,11 @@ export class GraphMap {
         return inside ? { x: center.x + inside.x, y: center.y + inside.y } : center;
     }
 
+    // The open circle that holds a note, if it is a dot of it.
+    circleOf(path: string): string | null {
+        return this.#inside.has(path) ? this.open : null;
+    }
+
     // A dot stays inside its island, which does not move.
     hold(path: string, at: Point): void {
         if (this.#inside.has(path)) {

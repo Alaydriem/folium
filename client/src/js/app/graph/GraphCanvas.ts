@@ -4,7 +4,7 @@ import { GraphPainter } from "./GraphPainter";
 import { GraphStyle } from "./GraphStyle";
 import type { Insets } from "./Insets";
 import type { GraphTarget } from "./GraphTarget";
-import type { GraphView } from "./GraphView";
+import type { PictureView } from "./PictureView";
 import type { Point } from "./Point";
 import type { Press } from "./Press";
 
@@ -15,6 +15,8 @@ import type { Press } from "./Press";
 export class GraphCanvas {
     // A pointer that moves less than this many pixels is a click.
     static readonly SLOP = 4;
+    // A finger slides more than a mouse does while it taps.
+    static readonly TOUCH_SLOP = 10;
     static readonly HOLD = 500;
     // The picture is at rest this long after the last move by a hand.
     static readonly REST = 150;
@@ -22,13 +24,15 @@ export class GraphCanvas {
     static readonly DOUBLE = 500;
     // The names of a map keep their size, so a small map can fill more of the picture.
     static readonly MAP = 1.6;
-    static readonly PLUS = "Drag to a note, or click to link";
 
     readonly camera = new GraphCamera();
     // True when the ground is left open, so that what is behind the picture shows.
     clear = false;
     // What lies over the picture at this time. With it, the first view keeps the names clear.
     insets: (() => Insets) | null = null;
+
+    // Called after each frame, for what lies over the picture at places of the graph.
+    painted: (() => void) | null = null;
 
     #painter: GraphPainter | null = null;
     #observer: ResizeObserver | null = null;
@@ -42,8 +46,8 @@ export class GraphCanvas {
     // A note that the next picture puts in the middle.
     #centre: Point | null = null;
     #press: Press | null = null;
-    // The island that was clicked last. The next click there may be half of a double click.
-    #clicked: { at: Point; time: number } | null = null;
+    // What was clicked last. The next click there may be half of a double click.
+    #clicked: { at: Point; time: number; path: string; waits: boolean } | null = null;
     #pointers = new Map<number, Point>();
     #holdTimer: ReturnType<typeof setTimeout> | null = null;
     #restTimer: ReturnType<typeof setTimeout> | null = null;
@@ -53,7 +57,7 @@ export class GraphCanvas {
 
     constructor(
         private readonly canvas: HTMLCanvasElement,
-        private readonly view: GraphView,
+        private readonly view: PictureView,
         private readonly hooks: CanvasHooks,
     ) {
         const context = canvas.getContext("2d");
@@ -115,6 +119,20 @@ export class GraphCanvas {
         this.draw();
     }
 
+    // Runs a change of the picture, with the note at the same place on the screen after it.
+    keepAt(path: string, change: () => void): void {
+        const before = this.view.positionOf(path);
+        const screen = before && this.camera.toScreen(before);
+        this.#follow = false;
+        this.#found = null;
+        change();
+        const after = this.view.positionOf(path);
+        // A note that one of the two pictures does not have leaves nothing to hold on to.
+        if (screen && after) this.camera.hold(after, screen);
+        else this.#follow = true;
+        this.draw();
+    }
+
     unpick(): void {
         this.#picked = null;
         this.draw();
@@ -140,7 +158,8 @@ export class GraphCanvas {
         this.#size();
         const focused = this.view.focused;
         this.camera.frame = this.insets?.() ?? null;
-        this.camera.most = this.view.steps === "map" ? GraphCanvas.MAP : 1;
+        const map = this.view.steps === "map" && !this.view.grounds;
+        this.camera.most = map ? GraphCanvas.MAP : 1;
         // An island that opened under the pointer is not lit any more.
         if (this.#hovered && this.view.node(this.#hovered)?.island?.open) this.#hovered = null;
         if (this.#follow) this.#fit(focused);
@@ -159,6 +178,7 @@ export class GraphCanvas {
             clear: this.clear,
             moving: moved || this.#handled(),
         });
+        this.painted?.();
         if (moved) this.draw();
     }
 
@@ -180,6 +200,16 @@ export class GraphCanvas {
     }
 
     #fit(focused: string | null): void {
+        // A circle around a notebook holds its notes, so its edges are what must show.
+        const grounds = this.view.grounds;
+        if (grounds) {
+            const corners = grounds.flatMap(({ center, radius }) => [
+                { x: center.x - radius, y: center.y - radius },
+                { x: center.x + radius, y: center.y + radius },
+            ]);
+            const none = corners.map(() => ({ side: 0, up: 0, down: 0 }));
+            return this.camera.fit(corners, none);
+        }
         const points = this.#points();
         const painter = this.#painter;
         if (!this.camera.frame || !painter) return this.camera.fit(points);
@@ -273,6 +303,7 @@ export class GraphCanvas {
         this.#pointers.set(event.pointerId, at);
         if (this.#pointers.size > 1) {
             this.#clearHold();
+            this.#putBack();
             this.#press = null;
             return;
         }
@@ -282,6 +313,7 @@ export class GraphCanvas {
             path: null,
             line: null,
             grip: { x: 0, y: 0 },
+            place: null,
             start: at,
             last: at,
             moved: false,
@@ -296,7 +328,10 @@ export class GraphCanvas {
             if (!ground || this.#named(at) === target.path) press.kind = "node";
             press.path = target.path;
             const [middle, spot] = [this.view.positionOf(target.path), this.camera.toGraph(at)];
-            if (middle) press.grip = { x: middle.x - spot.x, y: middle.y - spot.y };
+            if (middle) {
+                press.grip = { x: middle.x - spot.x, y: middle.y - spot.y };
+                press.place = { ...middle };
+            }
         } else if (target?.kind === "line") {
             press.line = { a: target.a, b: target.b };
         }
@@ -315,7 +350,6 @@ export class GraphCanvas {
         const press = this.#press;
         if (!press) {
             const plus = this.#onHandle(at);
-            this.canvas.title = plus ? GraphCanvas.PLUS : "";
             if (plus) {
                 this.canvas.style.cursor = "pointer";
                 return;
@@ -328,7 +362,8 @@ export class GraphCanvas {
             this.canvas.style.cursor = node?.island?.open && this.#named(at) ? "grab" : cursor;
             return;
         }
-        const far = Math.hypot(at.x - press.start.x, at.y - press.start.y) > GraphCanvas.SLOP;
+        const slop = event.pointerType === "touch" ? GraphCanvas.TOUCH_SLOP : GraphCanvas.SLOP;
+        const far = Math.hypot(at.x - press.start.x, at.y - press.start.y) > slop;
         if (!press.moved && !far) return;
         press.moved = true;
         this.#clearHold();
@@ -352,7 +387,7 @@ export class GraphCanvas {
         if (!press) return;
         this.#press = null;
         const at = this.#point(event);
-        if (!press.moved && this.#isSecond(at)) return;
+        if (!press.moved && this.#isSecond(at, event)) return this.#again();
         if (press.kind === "link" && !press.moved) {
             this.hooks.ask(press.path as string);
         } else if (press.kind === "link") {
@@ -374,28 +409,52 @@ export class GraphCanvas {
             this.#picked = press.line;
             this.#found = null;
             this.hooks.pick(press.line);
+            if (!press.line) this.hooks.bare?.(event);
         }
         this.draw();
     }
 
     #click(path: string, at: Point): void {
-        const island = this.view.node(path)?.island;
-        this.#clicked = island ? { at, time: performance.now() } : null;
-        this.hooks.open(path);
+        const clicked = { at, time: performance.now(), path, waits: false };
+        this.#clicked = clicked;
+        if (!this.hooks.open(path)) return;
+        clicked.waits = true;
+        // A note that was found before is not the chosen one any more.
+        this.#found = null;
+    }
+
+    // The second tap of a double tap is for the note of the first one, also when the picture
+    // changed and something else is under it now.
+    #again(): void {
+        const first = this.#clicked as { path: string; waits: boolean };
+        if (!first.waits) return;
+        first.waits = false;
+        this.hooks.open(first.path);
+        this.draw();
     }
 
     // The first click changed what shows, so something else can be under the second one.
-    #isSecond(at: Point): boolean {
+    #isSecond(at: Point, event: PointerEvent): boolean {
         const first = this.#clicked;
         if (!first || performance.now() - first.time > GraphCanvas.DOUBLE) return false;
-        return Math.hypot(first.at.x - at.x, first.at.y - at.y) <= 2 * GraphCanvas.SLOP;
+        const slop = event.pointerType === "touch" ? GraphCanvas.TOUCH_SLOP : GraphCanvas.SLOP;
+        return Math.hypot(first.at.x - at.x, first.at.y - at.y) <= 2 * slop;
     }
 
     #cancel(event: PointerEvent): void {
         this.#pointers.delete(event.pointerId);
         this.#clearHold();
+        this.#putBack();
         this.#press = null;
         this.draw();
+    }
+
+    // What a finger began to move goes back when its press ends with no drop: a second finger
+    // makes a pinch of it, or the pointer is canceled.
+    #putBack(): void {
+        const press = this.#press;
+        if (press?.kind !== "node" || !press.moved || !press.place) return;
+        this.view.putBack(press.path as string, press.place);
     }
 
     #pinch(id: number, at: Point): void {

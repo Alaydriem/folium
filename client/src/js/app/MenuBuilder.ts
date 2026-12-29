@@ -1,16 +1,19 @@
 import { get } from "svelte/store";
+import { LibraryFolders } from "../../components/library/LibraryFolders";
 import type { MenuTargetKind } from "../../components/search/MenuTargetKind";
 import type { ShellServices } from "../../components/shell/ShellServices";
 import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import { FileActions } from "./FileActions";
-import { MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
+import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
 
 /**
  * The right-click menus of files, folders, repos and tabs. The menus of selected text and of a
  * link are in the editor, and the menu of a note in the graph is in the graph.
  */
 export class MenuBuilder {
+    private static readonly OPEN_FOLDER = "Open its folder";
+
     private readonly actions: FileActions;
 
     constructor(private readonly services: ShellServices) {
@@ -85,9 +88,9 @@ export class MenuBuilder {
                 pick: () => void this.actions.duplicate(repoId, entry),
             },
             {
-                label: "Sync history",
+                label: "History",
                 icon: "clock",
-                pick: () => void this.actions.history(repoId),
+                pick: () => void this.actions.versions(repoId, entry.path),
             },
             ...this.reveal(repoId, entry.path),
             MENU_DIVIDER,
@@ -115,10 +118,11 @@ export class MenuBuilder {
                 glyph: "palette",
                 pick: () => this.actions.chooseLook(repoId, entry.path),
             },
+            ...this.asSet(repoId, entry.path),
             {
                 label: "Search in this folder",
                 icon: "search",
-                pick: () => this.actions.searchIn(entry.path),
+                pick: () => this.actions.searchIn(repoId, entry.path),
             },
             MENU_DIVIDER,
             ...this.map(repoId, entry.path),
@@ -132,6 +136,19 @@ export class MenuBuilder {
             ...this.reveal(repoId, entry.path),
             MENU_DIVIDER,
             this.remove(repoId, entry),
+        ];
+    }
+
+    // Not for the top of the repo, and not for the folders of attached pictures.
+    private asSet(repoId: string, folder: string): MenuEntry[] {
+        if (!folder || folder.split("/").includes(LibraryFolders.ATTACHMENTS)) return [];
+        const marked = this.services.looks.setOf(repoId, folder) !== null;
+        return [
+            {
+                label: marked ? "Show the files one by one" : "Show as one artifact",
+                icon: "library",
+                pick: () => void this.actions.markSet(repoId, folder, !marked),
+            },
         ];
     }
 
@@ -166,6 +183,7 @@ export class MenuBuilder {
             MENU_DIVIDER,
             this.rename(repoId, entry),
             this.moveTo(repoId, entry),
+            ...this.openFolder(repoId, entry.path),
             ...this.reveal(repoId, entry.path),
             MENU_DIVIDER,
             this.remove(repoId, entry),
@@ -180,16 +198,21 @@ export class MenuBuilder {
             {
                 label: "Sync now",
                 icon: "sync",
-                disabled: !sync || sync.kind === "Off",
+                disabled: !sync || sync.kind === "Off" || get(this.services.repos.paused),
                 pick: () => void this.actions.syncNow(repoId),
             },
+            ...this.actions.syncOff(),
             {
                 label: "Sync history",
                 icon: "clock",
                 pick: () => void this.actions.history(repoId),
             },
             ...(repo.missing ? [] : [this.addFiles(repoId, null)]),
-            { label: "Repo settings", icon: "settings", pick: () => void this.actions.settings() },
+            {
+                label: "Notebook settings",
+                icon: "settings",
+                pick: () => void this.actions.settings(repoId),
+            },
             ...(repo.missing ? [] : this.reveal(repoId, null)),
             MENU_DIVIDER,
             {
@@ -278,21 +301,59 @@ export class MenuBuilder {
         };
     }
 
-    // The folders of the repo, without the one that holds the entry and those inside it.
+    // The menus of Files itself have no line that leads to Files.
+    static inFiles(entries: MenuEntry[]): MenuEntry[] {
+        return entries.filter(
+            (entry) => !Menu.isItem(entry) || entry.label !== MenuBuilder.OPEN_FOLDER,
+        );
+    }
+
+    // The folders that several entries can move to.
+    moveAllTo(
+        repoId: string,
+        entries: TreeEntry[],
+        move: (folder: string | null) => void,
+    ): MenuEntry[] {
+        return this.targets(repoId, entries).map((folder) => ({
+            label: folder || "Top of the notebook",
+            icon: "folder" as const,
+            pick: () => move(folder || null),
+        }));
+    }
+
     private moveTo(repoId: string, entry: TreeEntry): MenuItem {
-        const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+        const submenu: MenuEntry[] = this.targets(repoId, [entry]).map((folder) => ({
+            label: folder || "Top of the notebook",
+            icon: "folder" as const,
+            pick: () => void this.actions.move(repoId, entry.path, folder || null),
+        }));
+        return { label: "Move to", icon: "folder", submenu, disabled: submenu.length === 0 };
+    }
+
+    // The folders of the repo, without those inside an entry and the one that holds them all.
+    // Empty for the top of the repo.
+    private targets(repoId: string, entries: TreeEntry[]): string[] {
         const folders = (get(this.services.tree.trees)[repoId]?.entries ?? [])
             .filter((one) => one.kind === "Folder")
             .map((one) => one.path)
-            .filter((path) => path !== entry.path && !path.startsWith(`${entry.path}/`));
-        const submenu: MenuEntry[] = ["", ...folders]
-            .filter((folder) => folder !== parent)
-            .map((folder) => ({
-                label: folder || "Top of the repo",
-                icon: "folder" as const,
-                pick: () => void this.actions.move(repoId, entry.path, folder || null),
-            }));
-        return { label: "Move to", icon: "folder", submenu, disabled: submenu.length === 0 };
+            .filter((path) =>
+                entries.every((entry) => path !== entry.path && !path.startsWith(`${entry.path}/`)),
+            );
+        return ["", ...folders].filter((folder) =>
+            entries.some((entry) => FileActions.canMove(entry.path, folder || null)),
+        );
+    }
+
+    // The folder of the attached files of a note is not listed in Files.
+    openFolder(repoId: string, path: string): MenuEntry[] {
+        if (path.split("/").includes(LibraryFolders.ATTACHMENTS)) return [];
+        return [
+            {
+                label: MenuBuilder.OPEN_FOLDER,
+                icon: "files",
+                pick: () => void this.actions.openFolder(repoId, path),
+            },
+        ];
     }
 
     // A phone has no window of files to show.

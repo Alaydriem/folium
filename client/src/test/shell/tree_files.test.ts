@@ -17,7 +17,7 @@ describe("files for the file tree", () => {
     let world: World;
 
     const row = (name: string) => screen.getByRole("treeitem", { name });
-    const list = () => screen.getByRole("tree", { name: "Files" });
+    const list = () => screen.getByRole("tree", { name: /^Files/ });
     const show = async () => {
         await world.services.tree.start();
         await world.services.repos.start();
@@ -180,6 +180,7 @@ describe("files for the file tree", () => {
                 kind: "Open",
                 root: "C:/samples/work",
                 sync: false,
+                make: false,
             });
             await world.services.repos.start();
             await world.services.repos.select(REPO);
@@ -195,8 +196,9 @@ describe("files for the file tree", () => {
             });
 
             await send(row("Alpha"));
-            await world.services.repos.select(other.id);
-            expect(await screen.findByText("This repo has no files yet.")).toBeInTheDocument();
+            await world.services.opened.toggle(REPO, false);
+            await world.services.opened.toggle(other.id, true);
+            expect(await screen.findByText("This notebook has no files yet.")).toBeInTheDocument();
             release();
 
             await waitFor(async () => expect(await paths()).toContain("Alpha/leaf.png"));
@@ -212,7 +214,7 @@ describe("files for the file tree", () => {
         await world.api.deleteEntry(REPO, FakeNotes.IMAGE_PATH);
         expect(await paths()).toEqual([]);
         render(AppShell, { props: { services: world.services } });
-        expect(await screen.findByText("This repo has no files yet.")).toBeInTheDocument();
+        expect(await screen.findByText("This notebook has no files yet.")).toBeInTheDocument();
 
         await fireEvent.drop(list(), { dataTransfer: leaf() });
 

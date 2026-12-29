@@ -1,7 +1,7 @@
 import type { GraphCamera } from "./GraphCamera";
 import type { GraphPaint } from "./GraphPaint";
 import type { GraphStyle } from "./GraphStyle";
-import type { GraphView } from "./GraphView";
+import type { PictureView } from "./PictureView";
 import type { LabelBox } from "./LabelBox";
 import { LabelPlacer } from "./LabelPlacer";
 import type { Point } from "./Point";
@@ -47,7 +47,7 @@ export class GraphPainter {
         return this.style.token("--graph-ground") || this.style.token("--color-surface");
     }
 
-    paint(view: GraphView, camera: GraphCamera, paint: GraphPaint): void {
+    paint(view: PictureView, camera: GraphCamera, paint: GraphPaint): void {
         const context = this.context;
         if (paint.clear) {
             context.clearRect(0, 0, camera.width, camera.height);
@@ -55,6 +55,7 @@ export class GraphPainter {
             context.fillStyle = this.#ground();
             context.fillRect(0, 0, camera.width, camera.height);
         }
+        this.#grounds(view, camera);
         const at = new Map<string, Point>();
         const nodes = new Map<string, SceneNode>();
         for (const node of view.nodes) {
@@ -82,6 +83,19 @@ export class GraphPainter {
         this.#names(camera, at, nodes, near, paint, light);
         for (const node of open) this.#title(node, camera, at);
         this.#handle(camera, at, nodes, paint);
+    }
+
+    // The circle of each notebook, under everything else.
+    #grounds(view: PictureView, camera: GraphCamera): void {
+        const context = this.context;
+        for (const ground of view.grounds ?? []) {
+            context.beginPath();
+            this.#circle(camera.toScreen(ground.center), ground.radius * camera.scale);
+            context.globalAlpha = 0.035;
+            context.fillStyle = this.style.token("--color-ink");
+            context.fill();
+            context.globalAlpha = 1;
+        }
     }
 
     // The room around the notes of an open island.
@@ -196,7 +210,7 @@ export class GraphPainter {
     // Each line has its own stroke: one path with thousands of lines takes much longer to draw.
     // A large graph that moves takes straight lines.
     #lines(
-        view: GraphView,
+        view: PictureView,
         camera: GraphCamera,
         at: Map<string, Point>,
         paint: GraphPaint,

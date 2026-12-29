@@ -5,6 +5,7 @@ import { EmbedLine } from "./EmbedLine";
 import { ImageWidget } from "./ImageWidget";
 import type { MediaSource } from "./MediaSource";
 import { PageWidget } from "./PageWidget";
+import { ParsedState } from "./ParsedState";
 
 /**
  * The images and pages under the lines that embed them. A widget always comes after its line, so
@@ -34,18 +35,15 @@ export class EmbedBlocks {
 
     #define(): StateField<DecorationSet> {
         return StateField.define<DecorationSet>({
-            create: (state) => {
-                const builder = new RangeSetBuilder<Decoration>();
-                for (let number = 1; number <= state.doc.lines; number += 1) {
-                    const found = this.#line(state, number);
-                    if (found) builder.add(found.from, found.to, found.value);
-                }
-                return builder.finish();
-            },
+            create: (state) => this.#all(state),
             // Only the changed lines are read again, so that a large note stays fast.
             update: (value, transaction) => {
-                if (!transaction.docChanged) return value;
-                const { state } = transaction;
+                const { state, startState } = transaction;
+                if (!transaction.docChanged) {
+                    // The parser got further, so a line that was left out can be judged now.
+                    const further = syntaxTree(startState) !== syntaxTree(state);
+                    return further ? this.#all(state) : value;
+                }
                 let next = value.map(transaction.changes);
                 transaction.changes.iterChangedRanges((_a, _b, from, to) => {
                     const first = state.doc.lineAt(from);
@@ -68,6 +66,15 @@ export class EmbedBlocks {
         });
     }
 
+    #all(state: EditorState): DecorationSet {
+        const builder = new RangeSetBuilder<Decoration>();
+        for (let number = 1; number <= state.doc.lines; number += 1) {
+            const found = this.#line(state, number);
+            if (found) builder.add(found.from, found.to, found.value);
+        }
+        return builder.finish();
+    }
+
     #line(state: EditorState, number: number): Range<Decoration> | null {
         const line = state.doc.line(number);
         // Most lines hold no link, and are not worth a parse.
@@ -81,8 +88,11 @@ export class EmbedBlocks {
         return Decoration.widget({ widget, block: true, side: 1 }).range(line.to);
     }
 
+    /** True also where this is not known yet, so that nothing treats code as an embed. */
     static inCode(state: EditorState, at: number): boolean {
-        for (let node = syntaxTree(state).resolveInner(at, 1); node.parent; node = node.parent) {
+        const tree = ParsedState.tree(state);
+        if (!tree) return true;
+        for (let node = tree.resolveInner(at, 1); node.parent; node = node.parent) {
             if (node.name === "FencedCode" || node.name === "CodeBlock") return true;
         }
         return false;

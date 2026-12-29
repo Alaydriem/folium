@@ -22,6 +22,27 @@ impl AppleBlock {
 {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}}
 ]"#;
 
+    // Compiles the rules and gives the list to `done` on the main thread, null when they did not
+    // compile. `done` is dropped when there is no rule store.
+    pub(crate) fn compile(
+        main_thread: MainThreadMarker,
+        done: impl Fn(*mut WKContentRuleList) + 'static,
+    ) {
+        let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(main_thread) }) else {
+            curia::warn!("the network rules have no store");
+            return;
+        };
+        let compiled =
+            RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| done(list));
+        unsafe {
+            store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
+                Some(&NSString::from_str(Self::NAME)),
+                Some(&NSString::from_str(Self::RULES)),
+                Some(&compiled),
+            );
+        }
+    }
+
     pub fn apply(window: &WebviewWindow, external: bool) {
         let installed = window.with_webview(move |webview| {
             let Some(main_thread) = MainThreadMarker::new() else {
@@ -31,32 +52,22 @@ impl AppleBlock {
             // The controller of the webview lives as long as the webview.
             let controller =
                 unsafe { Retained::retain(webview.controller() as *mut WKUserContentController) };
-            let store = unsafe { WKContentRuleListStore::defaultStore(main_thread) };
-            let (Some(controller), Some(store)) = (controller, store) else {
-                curia::warn!("the network block was not set: no rule store");
+            let Some(controller) = controller else {
+                curia::warn!("the network block was not set: no controller");
                 return;
             };
             if external {
                 unsafe { controller.removeAllContentRuleLists() };
                 return;
             }
-            let done = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
-                match unsafe { list.as_ref() } {
-                    // Removed only now, so that no save leaves a moment with no rules.
-                    Some(list) => unsafe {
-                        controller.removeAllContentRuleLists();
-                        controller.addContentRuleList(list);
-                    },
-                    None => curia::warn!("the network rules did not compile"),
-                }
+            Self::compile(main_thread, move |list| match unsafe { list.as_ref() } {
+                // Removed only now, so that no save leaves a moment with no rules.
+                Some(list) => unsafe {
+                    controller.removeAllContentRuleLists();
+                    controller.addContentRuleList(list);
+                },
+                None => curia::warn!("the network rules did not compile"),
             });
-            unsafe {
-                store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-                    Some(&NSString::from_str(Self::NAME)),
-                    Some(&NSString::from_str(Self::RULES)),
-                    Some(&done),
-                );
-            }
         });
         if let Err(e) = installed {
             curia::warn!("the network block was not set", {

@@ -16,6 +16,8 @@ export class SlowGitServer {
         this.folder = folder;
         // Bytes in one second. 0 sends as fast as it can.
         this.rate = 0;
+        // Bytes in one second that it takes of a request. 0 takes them as fast as they come.
+        this.taking = 0;
         this.refusing = false;
     }
 
@@ -94,11 +96,33 @@ export class SlowGitServer {
         });
         // The app hangs up when the person cancels.
         child.stdin.on("error", () => {});
-        request.pipe(child.stdin);
+        if (this.taking) void this.feed(request, child.stdin);
+        else request.pipe(child.stdin);
         const parts = [];
         child.stdout.on("data", (part) => parts.push(part));
         child.on("close", () => void this.send(response, Buffer.concat(parts)));
         response.on("close", () => child.kill());
+    }
+
+    // While it waits, nothing more is read, so the sender has to wait too.
+    async feed(request, into) {
+        try {
+            for await (const part of request) {
+                let at = 0;
+                while (at < part.length) {
+                    const size = this.taking
+                        ? (this.taking * SlowGitServer.TICK) / 1000
+                        : part.length;
+                    into.write(part.subarray(at, at + size));
+                    at += size;
+                    if (this.taking) await new Promise((d) => setTimeout(d, SlowGitServer.TICK));
+                }
+            }
+            into.end();
+        } catch {
+            // The app hung up in the middle.
+            into.destroy();
+        }
     }
 
     async send(response, all) {

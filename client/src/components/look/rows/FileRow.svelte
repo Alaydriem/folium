@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
+    import Glyph from "../parts/Glyph.svelte";
     import type { HTMLButtonAttributes } from "svelte/elements";
 
     interface Props extends HTMLButtonAttributes {
@@ -18,6 +19,8 @@
         dropTarget?: boolean;
         // A row that is not in a tree, such as a pinned one, is a plain button.
         plain?: boolean;
+        // A folder shows whether it is open, and a file keeps the room of that arrow.
+        arrows?: boolean;
         // Folders and pinned items have one, notes do not.
         icon?: Snippet;
     }
@@ -32,6 +35,7 @@
         menuOpen = false,
         dropTarget = false,
         plain = false,
+        arrows = false,
         icon,
         class: extra,
         ...rest
@@ -44,7 +48,7 @@
     type="button"
     role={plain ? undefined : "treeitem"}
     {...rest}
-    class={["file-row", state, { selected, folder, "menu-open": menuOpen }, extra]}
+    class={["file-row", state, { selected, folder, arrows, "menu-open": menuOpen }, extra]}
     style:--depth={depth}
     data-drop-target={dropTarget || undefined}
     aria-label={label}
@@ -54,6 +58,11 @@
     aria-current={plain && selected ? "page" : undefined}
     aria-expanded={folder ? open : undefined}
 >
+    {#if arrows}
+        <span class="arrow">
+            {#if folder}<Glyph name={open ? "down" : "right"} color="var(--color-quiet)" />{/if}
+        </span>
+    {/if}
     {@render icon?.()}
     <span class="label" title={label}>{label}</span>
     {#if detail}<span class="detail" id="{id}-detail">{detail}</span>{/if}
@@ -71,9 +80,16 @@
         --indent: calc(
             min(var(--depth), 1) * var(--size-28) + max(var(--depth) - 1, 0) * var(--size-14)
         );
-        padding: 0 var(--size-9) 0 calc(var(--size-9) + var(--indent));
+        padding: 0 var(--size-9) 0 calc(var(--size-9) + var(--lead, 0px) + var(--indent));
         border-radius: var(--radius-control);
         color: var(--color-soft);
+    }
+
+    .arrow {
+        --glyph-size: var(--size-12);
+        display: flex;
+        flex: none;
+        width: var(--size-12);
     }
 
     .label {
@@ -106,6 +122,11 @@
         color: var(--color-clay);
     }
 
+    /* The row for the files that a big folder does not show. */
+    .file-row:global(.more) {
+        color: var(--color-accent);
+    }
+
     @media (hover: hover) {
         .file-row:hover:not(.selected, :disabled) {
             background: var(--color-lift);
@@ -132,16 +153,33 @@
         .file-row {
             --glyph-size: var(--size-22);
             gap: var(--size-14);
+            /* Two lines of a name fit, also when the device makes the text larger. */
+            font-size: var(--type-16);
+            line-height: var(--leading-24);
             height: var(--size-50);
+            height: max(var(--size-50), 2lh);
+            /* No deeper than five levels. */
             --indent: calc(
-                min(var(--depth), 1) * var(--size-36) + max(var(--depth) - 1, 0) * var(--size-18)
+                min(var(--depth), 1) * var(--size-36) + min(max(var(--depth) - 1, 0), 4) *
+                    var(--size-18)
             );
             padding: 0 var(--size-18) 0 calc(var(--size-18) + var(--indent));
             border-radius: var(--radius-row-large);
             color: var(--color-ink);
         }
 
+        /* The arrow steps each level in by itself. No deeper than five levels. */
+        .file-row.arrows {
+            --indent: calc(min(var(--depth), 5) * var(--size-18));
+        }
+
         .label {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow-wrap: anywhere;
+            white-space: normal;
             font-size: var(--type-16);
             line-height: var(--leading-24);
         }
@@ -150,7 +188,8 @@
             font-size: var(--type-14);
         }
 
-        .file-row.selected {
+        .file-row.selected,
+        .file-row:global(.more) {
             color: var(--color-accent);
         }
 

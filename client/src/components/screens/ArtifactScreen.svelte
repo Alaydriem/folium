@@ -7,6 +7,7 @@
     import RoundButton from "../look/parts/RoundButton.svelte";
     import { PageChange } from "../library/PageChange";
     import ScreenBar from "../library/ScreenBar.svelte";
+    import SetSteps from "../library/SetSteps.svelte";
     import { PhoneContext } from "../phone/PhoneContext";
     import { ShellContext } from "../shell/ShellContext";
 
@@ -14,8 +15,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        set?: string;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, set, active }: Props = $props();
 
     const services = ShellContext.use();
     // The frame loads again when one of its props is set. These pass on only a new value.
@@ -97,6 +99,7 @@
             />
         {/key}
     </div>
+    {#if set && !full}<SetSteps {repoId} {path} {set} {active} />{/if}
     {#if full}
         <div class="leave">
             <PillButton label="Exit full screen" kind="quiet" onclick={() => (full = false)} />

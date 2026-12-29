@@ -1,4 +1,3 @@
-import { syntaxTree } from "@codemirror/language";
 import { ChangeSet, type EditorState, type Line } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ChosenLines } from "./ChosenLines";
@@ -36,10 +35,11 @@ export class LineStyle {
 
     /** False in code, in a table and on a divider, where the mark would break the block. */
     static can(state: EditorState): boolean {
-        if (state.readOnly) return false;
+        const tree = ParsedState.tree(state);
+        if (state.readOnly || !tree) return false;
         return ChosenLines.of(state).every(({ line }) => {
             let open = true;
-            syntaxTree(state).iterate({
+            tree.iterate({
                 from: line.from,
                 to: line.to,
                 enter: ({ name }) => {
@@ -52,9 +52,7 @@ export class LineStyle {
 
     static set(view: EditorView, kind: LineKind): boolean {
         const { doc } = view.state;
-        // The line below counts too.
-        const below = Math.min(doc.length, doc.lineAt(view.state.selection.main.to).to + 1);
-        const state = ParsedState.upTo(view.state, below);
+        const state = ParsedState.of(view.state);
         if (!state || !LineStyle.can(state)) return false;
         const { selection } = state;
         const lines = LineStyle.#lines(state);
@@ -93,7 +91,7 @@ export class LineStyle {
         const changes = apart
             ? marked.compose(ChangeSet.of({ from, insert: "\n" }, marked.newLength))
             : marked;
-        const after = ParsedState.upTo(state.update({ changes }).state, from);
+        const after = ParsedState.of(state.update({ changes }).state);
         if (!after) return false;
         // A word that would become a mark would be gone for the person. Then nothing changes.
         for (const line of lines) {

@@ -15,4 +15,9 @@ pub enum ArtifactGrant {
         repo_id: String,
         path: RepoPath,
     },
+    // One image, and the page that shows only it.
+    Copy {
+        repo_id: String,
+        path: RepoPath,
+    },
 }

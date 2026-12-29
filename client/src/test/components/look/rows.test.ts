@@ -6,7 +6,6 @@ import FileRow from "../../../components/look/rows/FileRow.svelte";
 import MenuItem from "../../../components/look/rows/MenuItem.svelte";
 import NavItem from "../../../components/look/rows/NavItem.svelte";
 import PageTab from "../../../components/look/rows/PageTab.svelte";
-import RepoHead from "../../../components/look/rows/RepoHead.svelte";
 import SyncLine from "../../../components/look/rows/SyncLine.svelte";
 
 describe("NavItem", () => {
@@ -94,26 +93,12 @@ describe("Backlink", () => {
     });
 });
 
-describe("RepoHead", () => {
-    it("has a button for the repo list and a button for search", async () => {
-        const onswitch = vi.fn();
-        const onsearch = vi.fn();
-        render(RepoHead, { name: "Garden journal", onswitch, onsearch });
-
-        await userEvent.click(screen.getByRole("button", { name: "Garden journal" }));
-        await userEvent.click(screen.getByRole("button", { name: "Search" }));
-
-        expect(onswitch).toHaveBeenCalledOnce();
-        expect(onsearch).toHaveBeenCalledOnce();
-    });
-});
-
 describe("SyncLine", () => {
     it("announces a question and offers the settings", async () => {
         const onsettings = vi.fn();
         render(SyncLine, { state: "question", onsettings });
 
-        expect(screen.getByRole("status")).toHaveTextContent("Sync needs you");
+        expect(screen.getByRole("status")).toHaveTextContent("Needs your answer");
         await userEvent.click(screen.getByRole("button", { name: "Settings" }));
 
         expect(onsettings).toHaveBeenCalledOnce();

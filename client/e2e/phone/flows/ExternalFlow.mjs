@@ -36,7 +36,7 @@ export class ExternalFlow {
         );
         const page = await w.phone.page();
         await page.invoke("sync_now", { repo_id: w.repo.id });
-        await page.press("Seed shop");
+        await w.file("Seed shop");
         const finger = new Finger(w, page);
 
         await this.frame(page);
@@ -69,7 +69,7 @@ export class ExternalFlow {
         });
         const before = heard.length;
         await page.press("Back");
-        await page.press("Seed shop");
+        await w.file("Seed shop");
         await this.frame(page);
         await this.line(page, `Blocked: ${host}`);
         await w.sleep(ExternalFlow.QUIET);

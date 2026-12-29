@@ -18,7 +18,7 @@ function put(marked: string, links = [LEAF], named?: "start" | "end"): string {
     const from = parts[0].length;
     const to = parts.length > 2 ? from + parts[1].length : from;
     const place: DropPlace = named ?? { from, to };
-    return state.update(EmbedPlace.changes(state, place, links)).state.doc.toString();
+    return state.update(EmbedPlace.changes(state, place, links)!).state.doc.toString();
 }
 
 describe("the place of an embed", () => {
@@ -65,7 +65,7 @@ describe("the place of an embed", () => {
         });
         for (const at of [1, table.length, table.length + 1]) {
             const spec = EmbedPlace.changes(state, { from: at, to: at }, [LEAF]);
-            const text = state.update(spec).state.doc.toString();
+            const text = state.update(spec!).state.doc.toString();
             expect(text.startsWith(`${table}\n\n[[leaf.png]]\n`)).toBe(true);
             expect(text.endsWith("\nend")).toBe(true);
         }

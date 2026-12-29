@@ -218,7 +218,7 @@
 
     @container folium (max-width: 559.98px) {
         .history {
-            padding: var(--size-16) var(--size-20);
+            padding: var(--size-16) var(--inset-phone);
         }
 
         /* The top bar of a phone names the page. */

@@ -154,7 +154,11 @@ async fn a_stop_does_not_touch_the_sync_of_another_repo() {
     let root = world.phone.root.to_string_lossy().into_owned();
     let other = app
         .repos
-        .add(AddRepo::Open { root, sync: false })
+        .add(AddRepo::Open {
+            root,
+            sync: false,
+            make: false,
+        })
         .await
         .unwrap();
     let mut settings = other.settings.clone();

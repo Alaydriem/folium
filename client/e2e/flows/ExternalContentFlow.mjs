@@ -144,7 +144,7 @@ export class ExternalContentFlow {
         this.say(s, `on: heard ${heard.length}, line "Loads from ${host}", no badge`);
         await s.shot("external-on");
 
-        await s.sidebar().getByRole("button", { name: "Repos and settings" }).click();
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
         const setting = s.page.getByRole("switch", { name: ExternalContentFlow.SWITCH });
         await setting.click();
         await this.restart(s);

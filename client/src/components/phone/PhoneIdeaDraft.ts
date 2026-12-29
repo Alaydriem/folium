@@ -21,7 +21,7 @@ export class PhoneIdeaDraft {
     constructor(
         private readonly api: Api,
         private readonly repoId: string,
-        private readonly report: (saved: boolean) => void = () => {},
+        private readonly report: (saved: boolean, why: string) => void = () => {},
     ) {}
 
     get empty(): boolean {
@@ -82,9 +82,9 @@ export class PhoneIdeaDraft {
                 await this.create(text);
             }
             this.saved = text;
-            if (!this.stopped) this.report(true);
+            if (!this.stopped) this.report(true, "");
         } catch (error) {
-            if (!this.stopped) this.report(false);
+            if (!this.stopped) this.report(false, String(error).replace(/^Error: /, ""));
             await warn("an idea was not saved", { repo_id: this.repoId });
             throw error;
         }

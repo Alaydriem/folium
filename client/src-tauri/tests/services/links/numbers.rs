@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use common::request::SearchRequest;
 use common::structs::{AppEvent, ChangeSource, RepoChanged};
+use common::structs::{SearchField, SearchKind};
 use folium_lib::services::graph::GraphService;
 use folium_lib::services::links::LinkService;
 use folium_lib::services::search::SearchService;
@@ -132,6 +133,11 @@ impl Numbers {
                 let request = SearchRequest {
                     query: query.to_string(),
                     repo_ids: vec![Fixture::REPO.to_string()],
+                    folder: None,
+                    kinds: SearchKind::files(),
+                    fields: SearchField::all(),
+                    from_path: None,
+                    limit: 0,
                 };
                 let response = search.search(request).await.unwrap();
                 times.push(started.elapsed());
@@ -240,6 +246,7 @@ impl Numbers {
 }
 
 #[tokio::test]
+#[ignore = "measures a release build; run it by hand"]
 async fn numbers_of_five_thousand_small_notes() {
     // The numbers are for a release build.
     if !cfg!(debug_assertions) {
@@ -248,6 +255,7 @@ async fn numbers_of_five_thousand_small_notes() {
 }
 
 #[tokio::test]
+#[ignore = "measures a release build; run it by hand"]
 async fn numbers_of_a_hundred_megabytes() {
     if !cfg!(debug_assertions) {
         Numbers::new(20_000).run("large.txt").await;

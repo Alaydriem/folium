@@ -159,7 +159,7 @@ impl HttpSession {
             .and_then(|place| place.to_str().ok())
             .and_then(|place| from.join(place).ok())
             .map(Self::bare)
-            .ok_or_else(|| HttpFailure::refused("the server moved the repo to nowhere"))
+            .ok_or_else(|| HttpFailure::refused("the server moved the repository to nowhere"))
     }
 
     fn repo_of(target: &Url, answer: &Response, service: &str) -> Result<Url, git2::Error> {
@@ -190,7 +190,7 @@ impl HttpSession {
         let sign = b"report-status";
         if !refs.windows(sign.len()).any(|part| part == sign) {
             return Err(HttpFailure::refused(
-                "the server does not report what it did with a push",
+                "the server does not report what it did with the sent versions",
             ));
         }
         Ok((answer, refs.freeze()))

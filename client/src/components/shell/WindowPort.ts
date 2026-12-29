@@ -2,6 +2,8 @@
 export interface WindowPort {
     minimize(): Promise<void>;
     toggleMaximize(): Promise<void>;
+    // The window follows the mouse until its button is let go.
+    startDragging(): Promise<void>;
     close(): Promise<void>;
     destroy(): Promise<void>;
     // Ends Folium and starts it again.

@@ -40,7 +40,7 @@ async fn sync_off_makes_no_commit() {
 }
 
 #[tokio::test]
-async fn a_new_repo_has_sync_off() {
+async fn a_new_repo_with_no_address_has_sync_on() {
     let sandbox = Sandbox::new(false);
     let world = World::new(&sandbox, &[("a.md", b"a\n")]);
     let app = world.app();
@@ -50,12 +50,15 @@ async fn a_new_repo_has_sync_off() {
         .repos
         .add(AddRepo::New {
             root: Some(root.to_string_lossy().into_owned()),
+            name: None,
+            dye: None,
+            icon: None,
         })
         .await
         .unwrap();
 
-    assert!(!repo.settings.sync_on);
-    assert_eq!(app.engine.state(&repo.id).await.unwrap(), SyncState::Off);
+    assert!(repo.settings.sync_on);
+    assert_ne!(app.engine.state(&repo.id).await.unwrap(), SyncState::Off);
 }
 
 #[tokio::test]

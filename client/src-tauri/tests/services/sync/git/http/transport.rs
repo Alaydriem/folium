@@ -1,8 +1,10 @@
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use common::errors::SyncError;
-use common::structs::sync::backend::{Credentials, PushResult};
+use common::structs::sync::backend::{Credentials, PushResult, PushWatch};
 use common::traits::SyncBackend;
 use folium_lib::services::sync::{
     GitNetwork, HttpTransport, NetworkLimits, PlainHttp, SyncBackendType,
@@ -55,7 +57,7 @@ impl Phone {
         backend.scan().expect("scan");
         backend.commit("Update", "Phone").expect("commit");
         let tip = backend.outgoing().expect("outgoing").tip.expect("a commit");
-        backend.push(&tip)
+        backend.push(&tip, &PushWatch::silent())
     }
 }
 
@@ -193,6 +195,36 @@ fn a_redirect_to_plain_http_elsewhere_is_not_followed() {
 }
 
 #[test]
+fn a_push_that_the_server_forbids_is_told_apart_from_a_refused_login() {
+    let phone = Phone::new();
+    let remote = phone.sandbox.remote();
+    let whole = Arc::new(AtomicBool::new(true));
+    let now = whole.clone();
+    // It says no at the question of the push, or only at the upload.
+    let server = WebServer::answering(move |request| {
+        let push = request.target.contains("git-receive-pack");
+        if push && (now.load(Ordering::SeqCst) || request.method == "POST") {
+            return WebServer::reply("403 Forbidden", "X-Test: 1", b"");
+        }
+        if request.login.as_deref() != Some(LOGIN) {
+            let asks = "WWW-Authenticate: Basic realm=\"t\"";
+            return WebServer::reply("401 Unauthorized", asks, b"");
+        }
+        WebServer::serve(&remote, request)
+    });
+    let mut backend = phone
+        .clone(&server.url(), Phone::credentials())
+        .expect("clone");
+
+    let at_the_question = phone.send(&mut backend, b"b\n");
+    whole.store(false, Ordering::SeqCst);
+    let at_the_upload = phone.send(&mut backend, b"c\n");
+
+    assert_eq!(at_the_question, Err(SyncError::Forbidden));
+    assert_eq!(at_the_upload, Err(SyncError::Forbidden));
+}
+
+#[test]
 fn a_refused_token_is_sent_once_and_is_an_auth_error() {
     let phone = Phone::new();
     let server = WebServer::status("401 Unauthorized");
@@ -282,7 +314,11 @@ fn a_push_to_a_server_that_reports_nothing_is_not_called_good() {
 
     let result = phone.send(&mut backend, b"b\n");
 
-    assert!(matches!(result, Err(SyncError::Git(_))), "{result:?}");
+    let Err(SyncError::Git(text)) = result else {
+        panic!("{result:?}");
+    };
+    // The server refused nothing, so nobody is told that it did.
+    assert!(text.starts_with("the server does not report"), "{text}");
 }
 
 #[test]

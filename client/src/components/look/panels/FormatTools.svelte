@@ -7,6 +7,7 @@
     import { LinkFormat } from "../../../js/app/editor/LinkFormat";
     import Glyph from "../parts/Glyph.svelte";
     import RoundButton from "../parts/RoundButton.svelte";
+    import { SearchSeeds } from "../../search/SearchSeeds";
     import FormatMenu from "./FormatMenu.svelte";
 
     interface Props {
@@ -174,7 +175,9 @@
                         {
                             label: "Search for this",
                             glyph: "search",
-                            disabled: !LinkFormat.oneLine(shown),
+                            disabled: !SearchSeeds.phrase(
+                                shown.sliceDoc(shown.selection.main.from, shown.selection.main.to),
+                            ),
                             run: () => pick(() => ask(() => menu.searchFor(view))),
                         },
                     ]}

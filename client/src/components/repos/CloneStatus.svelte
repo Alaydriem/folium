@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { CloneJob } from "../../js/app/CloneJob";
     import Glyph from "../look/parts/Glyph.svelte";
+    import ProgressBar from "../look/parts/ProgressBar.svelte";
+    import RepoTile from "../look/parts/RepoTile.svelte";
     import { CloneText } from "./CloneText";
     import { RepoDye } from "./RepoDye";
 
@@ -13,11 +15,12 @@
     const total = $derived(job.progress?.total ?? 0);
     const done = $derived(job.progress?.done ?? 0);
     const numbers = $derived(CloneText.numbers(job));
+    const color = $derived(RepoDye.of({ color: job.color ?? "Purple", dye: job.dye }));
 </script>
 
 <div class="status">
     <div class="head">
-        <span class="mark" aria-hidden="true" style:background={RepoDye.of("Purple")}></span>
+        <RepoTile {color} icon={RepoDye.shownIcon(job)} />
         <div class="words">
             <p class="name">{CloneText.name(job)}</p>
             <p class="address">{CloneText.address(job.url)}</p>
@@ -41,18 +44,12 @@
                         {index < at ? step.done : index === at ? step.now : step.later}
                     </span>
                     {#if index === at}
-                        <div
-                            class={["bar", { waiting: !total }]}
-                            role="progressbar"
-                            aria-label="Cloning {CloneText.name(job)}"
-                            aria-valuemin="0"
-                            aria-valuemax={total || undefined}
-                            aria-valuenow={total ? done : undefined}
-                            aria-valuetext={CloneText.row(job)}
-                        >
-                            <span style:width={total ? `${(100 * done) / total}%` : undefined}
-                            ></span>
-                        </div>
+                        <ProgressBar
+                            label="Cloning {CloneText.name(job)}"
+                            {done}
+                            {total}
+                            text={CloneText.row(job)}
+                        />
                         {#if numbers}<span class="numbers">{numbers}</span>{/if}
                     {/if}
                 </div>
@@ -74,13 +71,8 @@
         align-items: center;
         gap: var(--size-14);
         min-width: 0;
-    }
-
-    .mark {
-        flex: none;
-        width: var(--size-44);
-        height: var(--size-44);
-        border-radius: var(--size-40) var(--size-40) var(--size-40) var(--size-8);
+        --tile-size: var(--size-44);
+        --tile-mark: var(--size-24);
     }
 
     .words,
@@ -163,36 +155,5 @@
         color: var(--color-soft);
         font-size: var(--type-13);
         font-weight: 400;
-    }
-
-    .bar {
-        overflow: hidden;
-        height: var(--size-8);
-        border-radius: var(--radius-round);
-        background: var(--color-hair);
-    }
-
-    .bar span {
-        display: block;
-        height: 100%;
-        border-radius: var(--radius-round);
-        background: var(--color-accent);
-    }
-
-    .waiting span {
-        width: 30%;
-        animation: sweep 1.4s ease-in-out infinite alternate;
-    }
-
-    @keyframes sweep {
-        to {
-            transform: translateX(233%);
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .waiting span {
-            animation: none;
-        }
     }
 </style>

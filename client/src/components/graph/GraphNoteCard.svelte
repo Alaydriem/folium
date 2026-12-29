@@ -10,15 +10,13 @@
         title: string;
         // The first words of the note.
         excerpt: string;
-        // How many notes are near it, for a narrow window.
-        near: string;
         // The notes that link to it.
         from: SceneNode[];
         onopen: () => void;
         onpick: (path: string) => void;
         onclose: () => void;
     }
-    let { title, excerpt, near, from, onopen, onpick, onclose }: Props = $props();
+    let { title, excerpt, from, onopen, onpick, onclose }: Props = $props();
 </script>
 
 <section class="note-card" aria-label={title}>
@@ -28,7 +26,6 @@
             {#snippet icon()}<Glyph name="close" />{/snippet}
         </RoundButton>
     </div>
-    <p class="near">{near}</p>
     {#if excerpt}<p class="excerpt">{excerpt}</p>{/if}
     {#if from.length > 0}
         <SectionLabel text="Linked from" />
@@ -92,11 +89,6 @@
         line-clamp: 4;
     }
 
-    .near {
-        display: none;
-        color: var(--color-quiet);
-    }
-
     ul {
         display: flex;
         flex-direction: column;
@@ -120,19 +112,6 @@
     @media (pointer: coarse) {
         .from {
             min-height: var(--size-touch);
-        }
-    }
-
-    /* A phone has no room for the words of the note; it counts the notes near it. */
-    @container folium (max-width: 559.98px) {
-        .near {
-            display: block;
-        }
-
-        .excerpt,
-        ul,
-        .note-card :global(.section) {
-            display: none;
         }
     }
 </style>

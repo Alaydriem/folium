@@ -10,9 +10,8 @@ export class Finger {
     // Where the page starts on the screen. The status bar of Android lies above it.
     start() {
         const { phone } = this.world;
-        phone.shell("uiautomator", "dump", "/sdcard/window.xml");
         const web = phone
-            .shell("cat", "/sdcard/window.xml")
+            .screen()
             .match(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]/);
         this.world.check(web, "no page on the screen");
         return web.slice(1).map(Number);

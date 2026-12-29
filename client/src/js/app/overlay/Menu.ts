@@ -71,6 +71,21 @@ export class Menu {
         };
     }
 
+    // Under a button. It moves to the left to stay in the window, and never covers the button:
+    // a list that is higher than the room scrolls in itself.
+    static below(
+        under: { left: number; top: number },
+        width: number,
+        bounds: MenuSize,
+    ): { left: number; top: number; height: number } {
+        const last = bounds.width - width - Menu.MARGIN;
+        return {
+            left: Math.max(Menu.MARGIN, Math.min(under.left, last)),
+            top: under.top,
+            height: bounds.height - under.top - Menu.MARGIN,
+        };
+    }
+
     // A submenu sits right of its row, or left of it when the right side has no room. It
     // slides up from the bottom edge, so it stays beside the row.
     static beside(
@@ -94,8 +109,13 @@ export class Menu {
         return Math.max(Menu.MARGIN, Math.min(start, max));
     }
 
+    // A list that marks the row of what is open starts there, with that row in the middle.
     focusFirst(): void {
-        this.#items(this.#levels().at(-1))[0]?.focus({ preventScroll: true });
+        const items = this.#items(this.#levels().at(-1));
+        const current = items.find((item) => item.dataset.current !== undefined);
+        const item = current ?? items[0];
+        item?.focus({ preventScroll: true });
+        if (current) this.#reveal(current, true);
     }
 
     destroy(): void {
@@ -149,7 +169,24 @@ export class Menu {
         }
         if (next === null || items.length === 0) return;
         this.#take(e);
-        items[(next + items.length) % items.length].focus({ preventScroll: true });
+        const item = items[(next + items.length) % items.length];
+        item.focus({ preventScroll: true });
+        this.#reveal(item, false);
+    }
+
+    // Scrolls only the list. `scrollIntoView` would also move what is around it, such as the
+    // window under a sheet that still slides in.
+    #reveal(item: HTMLElement, middle: boolean): void {
+        let list = item.parentElement;
+        while (list && list !== this.root && list.scrollHeight <= list.clientHeight) {
+            list = list.parentElement;
+        }
+        if (!list || list.scrollHeight <= list.clientHeight) return;
+        const row = item.getBoundingClientRect();
+        const view = list.getBoundingClientRect();
+        if (middle) list.scrollTop += row.top + row.height / 2 - (view.top + view.height / 2);
+        else if (row.top < view.top) list.scrollTop -= view.top - row.top;
+        else if (row.bottom > view.bottom) list.scrollTop += row.bottom - view.bottom;
     }
 
     #typed(items: HTMLElement[], at: number, letter: string): number | null {

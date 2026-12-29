@@ -67,6 +67,19 @@ impl FileService {
             .await
     }
 
+    // With a folder, the notes of that folder and below it.
+    pub async fn count_notes(
+        &self,
+        repo_id: &str,
+        folder: Option<RepoPath>,
+    ) -> Result<u32, anyhow::Error> {
+        self.watchers.watch(repo_id).await;
+        self.run(repo_id, move |repo| {
+            TreeBuilder::new(repo.guard).count_notes(folder.as_ref())
+        })
+        .await
+    }
+
     pub async fn open(&self, repo_id: &str, path: RepoPath) -> Result<Document, anyhow::Error> {
         self.run(repo_id, move |repo| DocumentStore::new(repo).open(&path))
             .await
@@ -243,17 +256,19 @@ impl FileService {
         beside: Vec<RepoPath>,
     ) -> Result<TrashItem, anyhow::Error> {
         let mut paths: Vec<String> = beside.iter().map(RepoPath::to_string).collect();
-        let item = self.trash.add_with(repo_id, path.clone(), beside).await?;
+        let mut gone = beside.clone();
+        gone.push(path.clone());
+        let item = self.trash.add_with(repo_id, path, beside).await?;
         paths.push(item.path.clone());
-        let unpinned = self
-            .write(repo_id, move |repo| LookFile::new(repo).unpin(&path))
+        let cleared = self
+            .write(repo_id, move |repo| LookFile::new(repo).deleted(&gone))
             .await;
-        match unpinned {
+        match cleared {
             Ok(true) => paths.push(LookFile::PATH.to_string()),
             Ok(false) => {}
-            // The entry is in the trash, so a pin that stays is not a failure.
+            // The entry is in the trash, so a look that stays is not a failure.
             Err(e) => {
-                curia::warn!("the pin of a deleted entry stays", {
+                curia::warn!("the look of a deleted entry stays", {
                     "repo_id": repo_id,
                     "error": e.to_string(),
                 });

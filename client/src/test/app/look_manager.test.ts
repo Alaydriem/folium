@@ -57,4 +57,26 @@ describe("look of a repo", () => {
 
         await vi.waitFor(() => expect(seen.at(-1)).toBe(true));
     });
+
+    it("keeps a set and its cover through a rename, and drops a deleted cover", async () => {
+        const { api, looks } = await open();
+        await api.createFolder(REPO, null, "Icons");
+        const note = await api.createIdea(REPO, "Sow the peas").then((made) => made.path);
+        await api.renameEntry(REPO, note, "Icons/peas.md");
+
+        await looks.markSet(REPO, "Icons", true);
+        await looks.chooseSetCover(REPO, "Icons", "Icons/peas.md");
+        await vi.waitFor(() =>
+            expect(looks.setOf(REPO, "Icons")).toEqual({ cover: "Icons/peas.md" }),
+        );
+
+        await api.renameEntry(REPO, "Icons", "Symbols");
+        await vi.waitFor(() =>
+            expect(looks.setOf(REPO, "Symbols")).toEqual({ cover: "Symbols/peas.md" }),
+        );
+        expect(looks.setOf(REPO, "Icons")).toBeNull();
+
+        await api.deleteEntry(REPO, "Symbols/peas.md");
+        await vi.waitFor(() => expect(looks.setOf(REPO, "Symbols")).toEqual({ cover: null }));
+    });
 });

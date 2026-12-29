@@ -11,7 +11,7 @@ export class LinkFlow {
         await s.page.keyboard.type("Good with [[Basi");
         await s.page
             .getByRole("listbox", { name: "Link to a note" })
-            .getByRole("option", { name: "Basil", exact: true })
+            .getByRole("option", { name: /^Basil\b/ })
             .waitFor();
         await s.page.waitForTimeout(300);
         await s.page.keyboard.press("Enter");

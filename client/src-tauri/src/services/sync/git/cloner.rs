@@ -33,6 +33,7 @@ impl Cloner {
         root: &Path,
         mut credentials: Credentials,
         watch: &CloneWatch,
+        branch: Option<&str>,
     ) -> Result<(Repository, Credentials), SyncError> {
         let existed = root.exists();
         if existed && fs::read_dir(root).map_err(Failure::io)?.next().is_some() {
@@ -53,7 +54,7 @@ impl Cloner {
             _ => url.to_string(),
         };
         let place = Self::real_place(root)?;
-        Self::build(&url, &place, &credentials, watch)?;
+        Self::build(&url, &place, &credentials, watch, branch)?;
         let repo = Repository::open(root).map_err(Failure::git)?;
         LongPaths::use_if_present(&repo)?;
         Ok((repo, credentials))
@@ -77,6 +78,7 @@ impl Cloner {
         root: &Path,
         credentials: &Credentials,
         watch: &CloneWatch,
+        branch: Option<&str>,
     ) -> Result<(), SyncError> {
         let parent = root
             .parent()
@@ -84,6 +86,10 @@ impl Cloner {
         fs::create_dir_all(parent).map_err(Failure::io)?;
         let staging = parent.join(format!("{}{}", RepoService::STAGING, uuid::Uuid::new_v4()));
         let built = Self::fetch(url, &staging, credentials, watch)
+            .and_then(|()| match branch {
+                Some(branch) => Self::take_branch(&staging, branch),
+                None => Ok(()),
+            })
             .and_then(|()| Self::check_out(&staging, watch))
             .and_then(|()| {
                 // The files cannot be stopped while they are written, so a stop counts here.
@@ -191,6 +197,27 @@ impl Cloner {
                 stats.total_deltas(),
             ));
         }
+    }
+
+    // Makes `branch` the one that the check out writes. A branch that the server does not have
+    // changes nothing.
+    fn take_branch(root: &Path, branch: &str) -> Result<(), SyncError> {
+        // `HEAD` or `-x` names no branch, though the server has a ref of the first name.
+        if !git2::Branch::name_is_valid(branch).unwrap_or(false) {
+            return Ok(());
+        }
+        let repo = Repository::open(root).map_err(Failure::git)?;
+        if RepoProbe::branch(&repo)?.as_deref() == Some(branch) {
+            return Ok(());
+        }
+        let Ok(theirs) = repo.find_reference(&format!("refs/remotes/origin/{branch}")) else {
+            return Ok(());
+        };
+        let commit = theirs.peel_to_commit().map_err(Failure::git)?;
+        repo.branch(branch, &commit, false)
+            .and_then(|mut local| local.set_upstream(Some(&format!("origin/{branch}"))))
+            .and_then(|()| repo.set_head(&format!("refs/heads/{branch}")))
+            .map_err(Failure::git)
     }
 
     // The repo is closed again when this returns, so that its folder can move.

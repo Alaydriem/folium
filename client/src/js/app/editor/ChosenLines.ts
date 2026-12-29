@@ -1,6 +1,6 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Line } from "@codemirror/state";
 import type { ChosenLine } from "./ChosenLine";
+import { ParsedState } from "./ParsedState";
 
 type Mark = { name: string; from: number; to: number };
 
@@ -42,7 +42,7 @@ export class ChosenLines {
     // Only the parser knows if a number or a sign is a mark or a word of the person.
     static #marks(state: EditorState, start: number, end: number): Mark[] {
         const found: Mark[] = [];
-        syntaxTree(state).iterate({
+        ParsedState.tree(state)?.iterate({
             from: start,
             to: end,
             enter: ({ name, from, to, node }) => {

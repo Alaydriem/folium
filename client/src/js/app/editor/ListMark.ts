@@ -1,5 +1,4 @@
 import { indentLess } from "@codemirror/commands";
-import { syntaxTree } from "@codemirror/language";
 import {
     EditorSelection,
     EditorState,
@@ -7,6 +6,7 @@ import {
     type TransactionSpec,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { ParsedState } from "./ParsedState";
 
 /** The hidden mark of a list line: a bullet, a box, or both. It is one thing for the caret. */
 export class ListMark {
@@ -28,7 +28,7 @@ export class ListMark {
         const line = state.doc.lineAt(at);
         let from = -1;
         let open = -1;
-        syntaxTree(state).iterate({
+        ParsedState.tree(state)?.iterate({
             from: line.from,
             to: line.to,
             enter: ({ name, from: start, to: end, node }) => {

@@ -1,6 +1,6 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { ChosenLines } from "./ChosenLines";
+import { ParsedState } from "./ParsedState";
 
 /** A block of code around whole lines. */
 export class CodeFence {
@@ -85,8 +85,10 @@ export class CodeFence {
         at: number,
         names = /^FencedCode$/,
     ): { from: number; to: number; closed: boolean } | null {
+        const tree = ParsedState.tree(state);
+        if (!tree) return null;
         for (const side of [1, -1] as const) {
-            let node = syntaxTree(state).resolveInner(at, side);
+            let node = tree.resolveInner(at, side);
             while (!names.test(node.name) && node.parent) node = node.parent;
             if (!names.test(node.name)) continue;
             const closed = node.getChildren("CodeMark").length === 2;

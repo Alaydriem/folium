@@ -9,4 +9,6 @@ pub(crate) struct RepoWorker {
     pub triggers: Sender<Trigger>,
     pub cancel: CancellationToken,
     pub task: JoinHandle<()>,
+    // Where its looks lie in the period.
+    pub place: u32,
 }

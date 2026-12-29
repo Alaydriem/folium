@@ -2,10 +2,12 @@ use std::path::Path;
 
 use common::errors::SyncError;
 use common::structs::sync::backend::{
-    Author, CloneWatch, Credentials, FileHistory, IncomingChanges, LockState, MergeReport,
-    PushResult, ScanResult, StopFlag,
+    Author, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges, LockState,
+    MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag, VersionContents,
 };
-use common::structs::{GitIdentity, HiddenGroup, HistoryEntry, RepoPath};
+use common::structs::{
+    GitIdentity, HiddenGroup, HistoryEntry, NoteVersions, RepoPath, VersionPlace,
+};
 use common::traits::SyncBackend;
 
 use super::git::GitBackend;
@@ -36,6 +38,16 @@ impl SyncBackend for SyncBackendType {
         GitBackend::clone_watched(url, root, credentials, watch).map(Self::Git)
     }
 
+    fn clone_branch(
+        url: &str,
+        root: &Path,
+        credentials: Credentials,
+        watch: CloneWatch,
+        branch: Option<&str>,
+    ) -> Result<Self, SyncError> {
+        GitBackend::clone_branch(url, root, credentials, watch, branch).map(Self::Git)
+    }
+
     fn take_back_clone(root: &Path, existed: bool) -> Result<(), SyncError> {
         GitBackend::take_back_clone(root, existed)
     }
@@ -47,6 +59,12 @@ impl SyncBackend for SyncBackendType {
     fn set_credentials(&mut self, credentials: Credentials) {
         match self {
             Self::Git(b) => b.set_credentials(credentials),
+        }
+    }
+
+    fn ask_no_helper(&mut self) {
+        match self {
+            Self::Git(b) => b.ask_no_helper(),
         }
     }
 
@@ -90,6 +108,30 @@ impl SyncBackend for SyncBackendType {
         }
     }
 
+    fn remote_tip(&mut self, kept: Option<&HelperLogin>) -> Result<Option<String>, SyncError> {
+        match self {
+            Self::Git(b) => b.remote_tip(kept),
+        }
+    }
+
+    fn look(&mut self, address: &str) -> Result<RemoteLook, SyncError> {
+        match self {
+            Self::Git(b) => b.look(address),
+        }
+    }
+
+    fn helper_login(&self) -> Option<HelperLogin> {
+        match self {
+            Self::Git(b) => b.helper_login(),
+        }
+    }
+
+    fn tracked_tip(&self) -> Result<Option<String>, SyncError> {
+        match self {
+            Self::Git(b) => b.tracked_tip(),
+        }
+    }
+
     fn incoming(&self) -> Result<IncomingChanges, SyncError> {
         match self {
             Self::Git(b) => b.incoming(),
@@ -108,9 +150,9 @@ impl SyncBackend for SyncBackendType {
         }
     }
 
-    fn push(&mut self, tip: &str) -> Result<PushResult, SyncError> {
+    fn push(&mut self, tip: &str, watch: &PushWatch) -> Result<PushResult, SyncError> {
         match self {
-            Self::Git(b) => b.push(tip),
+            Self::Git(b) => b.push(tip, watch),
         }
     }
 
@@ -127,6 +169,23 @@ impl SyncBackend for SyncBackendType {
     ) -> Result<FileHistory, SyncError> {
         match self {
             Self::Git(b) => b.file_history(path, known),
+        }
+    }
+
+    fn versions(&self, path: &RepoPath, limit: usize) -> Result<NoteVersions, SyncError> {
+        match self {
+            Self::Git(b) => b.versions(path, limit),
+        }
+    }
+
+    fn version_contents(
+        &self,
+        path: &RepoPath,
+        id: Option<&str>,
+        since: Option<&VersionPlace>,
+    ) -> Result<VersionContents, SyncError> {
+        match self {
+            Self::Git(b) => b.version_contents(path, id, since),
         }
     }
 

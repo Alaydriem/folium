@@ -1,30 +1,34 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::structs::sync::backend::{FileHistory, StopFlag};
+use common::errors::SyncError;
+use common::structs::sync::backend::{FileHistory, PushWatch, StopFlag};
 use common::structs::{
     AppEvent, DeletionAnswer, Repo, RepoPath, SyncState, SyncStateChanged, SyncTrouble,
-    SyncTroubleChanged,
+    SyncTroubleChanged, TroubleKind,
 };
 use common::traits::SyncBackend;
 use moka::sync::Cache;
 use parking_lot::Mutex;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::notice_keeper::NoticeKeeper;
+use super::quiet_login::QuietLogin;
 use super::repo_slot::RepoSlot;
 use super::retry_rule::RetryRule;
 use super::run_outcome::RunOutcome;
 use super::state_text::StateText;
+use super::stuck_repos::StuckRepos;
 use super::sync_record::SyncRecord;
 use super::sync_run::SyncRun;
 use super::sync_store::SyncStore;
 use super::trouble_finder::TroubleFinder;
 use super::unsent_store::UnsentStore;
-use super::{LeftLocks, SyncBackendType, SyncStep};
+use super::{LeftLocks, Surface, SyncBackendType, SyncStep};
 use crate::credentials::TokenStore;
 use crate::events::EventBus;
 use crate::host::SyncHostType;
@@ -44,10 +48,19 @@ pub(crate) struct SyncContext {
     pub host: Arc<SyncHostType>,
     // None until the app says that it has a window.
     pub on_screen: Mutex<Option<bool>>,
+    // The window of a computer is closed to the icon by the clock.
+    pub hidden: AtomicBool,
     pub store: SyncStore,
     pub unsent: UnsentStore,
     pub journal: RenameJournal,
     pub probe: Mutex<Option<fn(SyncStep)>>,
+    // The repos that sent something, until the sync server is told.
+    pub pushed: Mutex<HashSet<String>>,
+    pub push_note: Notify,
+    // The repos that the person hears of also outside the window.
+    pub stuck: StuckRepos,
+    // Whether all sync of this device is off, for the icon by the clock.
+    pub pause_shown: watch::Sender<bool>,
     pub histories: Cache<(String, RepoPath), FileHistory>,
     slots: Mutex<HashMap<String, Arc<RepoSlot>>>,
     // The repos whose left locks are gone. A lock that comes later is one of this process, also
@@ -83,10 +96,15 @@ impl SyncContext {
             shutdown,
             host,
             on_screen: Mutex::new(None),
+            hidden: AtomicBool::new(false),
             store: SyncStore::new(data_dir.clone()),
             journal: RenameJournal::new(&data_dir),
             unsent: UnsentStore::new(data_dir),
             probe: Mutex::new(None),
+            pushed: Mutex::new(HashSet::new()),
+            push_note: Notify::new(),
+            stuck: StuckRepos::new(),
+            pause_shown: watch::Sender::new(false),
             histories: Cache::builder()
                 .time_to_live(Self::HISTORY_KEPT)
                 .max_capacity(Self::HISTORIES)
@@ -94,6 +112,11 @@ impl SyncContext {
             slots: Mutex::new(HashMap::new()),
             unlocked: Mutex::new(HashSet::new()),
         }
+    }
+
+    pub fn mark_pushed(&self, repo_id: &str) {
+        self.pushed.lock().insert(repo_id.to_string());
+        self.push_note.notify_one();
     }
 
     pub fn slot(&self, repo_id: &str) -> Arc<RepoSlot> {
@@ -110,6 +133,7 @@ impl SyncContext {
 
     pub fn forget(&self, repo_id: &str) {
         self.slots.lock().remove(repo_id);
+        self.stuck.remove(repo_id);
         self.store.remove(repo_id);
         self.unsent.remove(repo_id);
         NoticeKeeper::new(self).forget(repo_id);
@@ -124,12 +148,34 @@ impl SyncContext {
         record.approved_out.clear();
         record.last_ok_ms = None;
         self.store.save(repo_id, &record);
-        self.slot(repo_id).status.lock().outcome = None;
+        let slot = self.slot(repo_id);
+        {
+            let mut status = slot.status.lock();
+            status.outcome = None;
+            status.local = Some(false);
+        }
+        *slot.login.lock() = QuietLogin::default();
     }
 
     // With no window there is no word of it, so such a process counts as away.
     pub fn is_away(&self) -> bool {
         *self.on_screen.lock() != Some(true)
+    }
+
+    // None on a phone while Folium is not on the screen.
+    pub fn surface(&self) -> Option<Surface> {
+        if self.host.is_phone() {
+            return (!self.is_away()).then_some(Surface::Phone);
+        }
+        Some(match self.hidden.load(Ordering::SeqCst) {
+            true => Surface::Hidden,
+            false => Surface::Open,
+        })
+    }
+
+    // Whether the last sync of a repo came to its end with no fault.
+    pub fn went_well(&self, repo_id: &str) -> bool {
+        self.slot(repo_id).status.lock().outcome == Some(RunOutcome::Done)
     }
 
     pub fn now_ms() -> u64 {
@@ -164,6 +210,23 @@ impl SyncContext {
         .is_none_or(|state| state.has_remote)
     }
 
+    // Read one time for each repo, so that its state is right before its first sync. A run and a
+    // new address keep it right after that.
+    async fn locate(&self, repo: &Repo) {
+        let slot = self.slot(&repo.id);
+        if !repo.settings.sync_on || slot.status.lock().local.is_some() {
+            return;
+        }
+        let local = !Self::has_remote(PathBuf::from(&repo.root)).await;
+        // What a run or a new address found meanwhile is newer.
+        slot.status.lock().local.get_or_insert(local);
+    }
+
+    // All sync of this device is off. No server is contacted, whatever asks for a sync.
+    pub fn paused(&self) -> bool {
+        self.repos.sync_paused()
+    }
+
     pub fn stopping(&self) -> bool {
         self.shutdown.is_cancelled()
     }
@@ -177,6 +240,7 @@ impl SyncContext {
 
     pub async fn state(&self, repo_id: &str) -> Result<SyncState, anyhow::Error> {
         let repo = self.repos.get(repo_id).await?;
+        self.locate(&repo).await;
         Ok(self.compose(&repo))
     }
 
@@ -217,23 +281,18 @@ impl SyncContext {
         wanted: impl Fn(&Repo) -> bool,
     ) -> Result<(SyncState, Option<Duration>), anyhow::Error> {
         let slot = self.slot(repo_id);
-        let gate = slot.gate.lock();
-        tokio::pin!(gate);
-        let _gate = loop {
-            tokio::select! {
-                biased;
-                held = &mut gate => break held,
-                () = tokio::time::sleep(Self::LOOK) => {
-                    if stop.is_stopped() {
-                        return Ok((self.state(repo_id).await?, None));
-                    }
-                }
-            }
+        let Some(_gate) = Self::gate(&slot, stop).await else {
+            return Ok((self.state(repo_id).await?, None));
         };
         // Read under the gate: the settings may have changed while this waited.
         let repo = self.repos.get(repo_id).await?;
+        self.locate(&repo).await;
         if !repo.settings.sync_on || self.stopping() || stop.is_stopped() || !wanted(&repo) {
             return Ok((self.compose(&repo), None));
+        }
+        // The page still hears what changed, such as an answer that is kept for later.
+        if self.paused() {
+            return Ok((self.publish(&repo), None));
         }
         if let Err(text) = self.repair(&repo, &slot).await {
             let outcome = RunOutcome::Failed {
@@ -247,24 +306,65 @@ impl SyncContext {
             NoticeKeeper::new(self).after_run(&repo);
             return Ok((self.publish(&repo), None));
         }
-        slot.status.lock().running = true;
-        self.publish(&repo);
-        let outcome = SyncRun::new(self, repo.clone(), stop.clone()).run().await;
+        let (outcome, _) = self
+            .run_held(&repo, &slot, stop, PushWatch::silent(), false)
+            .await;
         let retry = matches!(outcome, RunOutcome::Busy(_)).then_some(Self::BUSY_RETRY);
-        {
-            let mut status = slot.status.lock();
-            status.running = false;
-            if outcome != RunOutcome::Stopped {
-                status.outcome = Some(outcome);
+        Ok((self.settle(repo, &slot).await, retry))
+    }
+
+    // The gate of a repo, after any sync or answer that holds it. None when `stop` came first.
+    pub async fn gate<'a>(
+        slot: &'a RepoSlot,
+        stop: &StopFlag,
+    ) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+        let gate = slot.gate.lock();
+        tokio::pin!(gate);
+        loop {
+            tokio::select! {
+                biased;
+                held = &mut gate => return Some(held),
+                () = tokio::time::sleep(Self::LOOK) => {
+                    if stop.is_stopped() {
+                        return None;
+                    }
+                }
             }
         }
+    }
+
+    // One run. The caller holds the gate, and calls `settle` when it is done with the outcome.
+    pub async fn run_held(
+        &self,
+        repo: &Repo,
+        slot: &RepoSlot,
+        stop: &StopFlag,
+        watch: PushWatch,
+        typed_only: bool,
+    ) -> (RunOutcome, Option<SyncError>) {
+        slot.status.lock().running = true;
+        self.publish(repo);
+        let run = SyncRun::new(self, repo.clone(), stop.clone(), watch, typed_only);
+        let (outcome, fault) = run.run().await;
+        let mut status = slot.status.lock();
+        status.running = false;
+        if outcome != RunOutcome::Stopped {
+            status.outcome = Some(outcome.clone());
+        }
+        (outcome, fault)
+    }
+
+    // What follows a run. The caller holds the gate.
+    pub async fn settle(&self, repo: Repo, slot: &RepoSlot) -> SyncState {
+        let repo_id = repo.id.clone();
+        let repo_id = repo_id.as_str();
         // Sync can go off, or the repo can go, while a sync runs.
         let repo = match self.repos.list().await {
             Ok(repos) => match repos.into_iter().find(|now| now.id == repo_id) {
                 Some(now) => now,
                 None => {
                     self.forget(repo_id);
-                    return Ok((SyncState::Off, None));
+                    return SyncState::Off;
                 }
             },
             Err(_) => repo,
@@ -274,13 +374,28 @@ impl SyncContext {
             slot.status.lock().outcome = None;
         }
         NoticeKeeper::new(self).after_run(&repo);
-        Ok((self.publish(&repo), retry))
+        self.publish(&repo)
+    }
+
+    // A version of what changed, with no contact to the server.
+    pub async fn keep_version(&self, repo_id: &str, stop: &StopFlag) {
+        let slot = self.slot(repo_id);
+        let _gate = slot.gate.lock().await;
+        let Ok(repo) = self.repos.get(repo_id).await else {
+            return;
+        };
+        if !repo.settings.sync_on || self.paused() || self.repair(&repo, &slot).await.is_err() {
+            return;
+        }
+        SyncRun::new(self, repo, stop.clone(), PushWatch::silent(), false)
+            .keep()
+            .await;
     }
 
     // Before the first sync of a repo in this process. A file that a stop left under a temporary
     // name would look deleted, and the sync would send that deletion. So a repair that fails
     // stops the sync, and the next sync tries it again. The same holds for a left lock file.
-    async fn repair(&self, repo: &Repo, slot: &RepoSlot) -> Result<(), &'static str> {
+    pub async fn repair(&self, repo: &Repo, slot: &RepoSlot) -> Result<(), &'static str> {
         let root = PathBuf::from(&repo.root);
         if slot.repaired.load(Ordering::SeqCst) || !root.is_dir() {
             return Ok(());
@@ -351,6 +466,7 @@ impl SyncContext {
     pub fn publish(&self, repo: &Repo) -> SyncState {
         let state = self.compose(repo);
         let trouble = self.find_trouble(repo);
+        self.note_stuck(repo, trouble.as_ref());
         let slot = self.slot(&repo.id);
         let (changed, other_trouble) = {
             let mut status = slot.status.lock();
@@ -376,9 +492,35 @@ impl SyncContext {
         state
     }
 
+    // A repo is listed when it waits for the person, or a change of it is a day old, as for the
+    // notice of a phone. Only a sync that works, or sync that goes off, takes it from the list.
+    fn note_stuck(&self, repo: &Repo, trouble: Option<&SyncTrouble>) {
+        if !repo.settings.sync_on || self.paused() {
+            self.stuck.remove(&repo.id);
+            return;
+        }
+        let (running, outcome) = {
+            let slot = self.slot(&repo.id);
+            let status = slot.status.lock();
+            (status.running, status.outcome.clone())
+        };
+        let waits = self.open_items(repo).needs_you()
+            || match trouble.map(|trouble| trouble.kind) {
+                None => false,
+                // The sync that runs can still send the change.
+                Some(TroubleKind::Old) => !running,
+                Some(_) => true,
+            };
+        if waits {
+            self.stuck.add(&repo.id, &repo.name);
+        } else if outcome == Some(RunOutcome::Done) {
+            self.stuck.remove(&repo.id);
+        }
+    }
+
     // The outcome of the last sync counts until the next one ends.
     pub fn find_trouble(&self, repo: &Repo) -> Option<SyncTrouble> {
-        if !repo.settings.sync_on {
+        if !repo.settings.sync_on || self.paused() {
             return None;
         }
         let outcome = self.slot(&repo.id).status.lock().outcome.clone();
@@ -395,12 +537,12 @@ impl SyncContext {
             return SyncState::Off;
         }
         let slot = self.slot(&repo.id);
-        let outcome = {
+        let (outcome, local) = {
             let status = slot.status.lock();
             if status.running {
                 return SyncState::Running;
             }
-            status.outcome.clone()
+            (status.outcome.clone(), status.local == Some(true))
         };
         match outcome {
             Some(RunOutcome::Paused(reason) | RunOutcome::Busy(reason)) => {
@@ -430,7 +572,7 @@ impl SyncContext {
                         unsent: self.unsent.load(&repo.id).map_or(0, |mark| mark.files),
                     }
                 } else {
-                    SyncState::Idle { at_ms }
+                    SyncState::Idle { at_ms, local }
                 }
             }
         }

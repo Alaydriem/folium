@@ -1,12 +1,17 @@
+import type { MenuItem } from "./overlay/Menu";
 import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import { get } from "svelte/store";
+import type { HeldSelection } from "../../components/library/HeldSelection";
+import { Selection } from "../../components/library/Selection";
 import { EntryLook } from "../../components/look/parts/EntryLook";
 import { SearchSeeds } from "../../components/search/SearchSeeds";
 import type { ShellServices } from "../../components/shell/ShellServices";
 import { TabState } from "../../components/shell/TabState";
+import type { TabTarget } from "../../components/shell/TabTarget";
 import { TargetKinds } from "../../components/shell/TargetKinds";
 import type { RenamePreview, TreeEntry } from "../bindings";
 import { CoverRequests } from "./editor/CoverRequests";
+import { WriteRequests } from "./editor/WriteRequests";
 import { DroppedFiles } from "./files/DroppedFiles";
 import { FilePicker } from "./files/FilePicker";
 import type { IncomingFile } from "./files/IncomingFile";
@@ -77,6 +82,19 @@ export class FileActions {
     async setPin(repoId: string, path: string, pinned: boolean): Promise<void> {
         await this.attempt("Could not change the pin.", repoId, () =>
             this.services.looks.setPin(repoId, path, pinned),
+        );
+    }
+
+    async markSet(repoId: string, folder: string, marked: boolean): Promise<void> {
+        await this.attempt("Could not change the folder.", repoId, () =>
+            this.services.looks.markSet(repoId, folder, marked),
+        );
+    }
+
+    // Null gives the set its first file as cover again.
+    async chooseSetCover(repoId: string, folder: string, cover: string | null): Promise<void> {
+        await this.attempt("Could not change the cover.", repoId, () =>
+            this.services.looks.chooseSetCover(repoId, folder, cover),
         );
     }
 
@@ -188,6 +206,197 @@ export class FileActions {
         });
     }
 
+    // Moves several into `folder` with one question and one Undo. A file that does not move
+    // does not stop the others. True when at least one moved.
+    async moveAll(
+        repoId: string,
+        entries: TreeEntry[],
+        folder: string | null,
+        held?: HeldSelection,
+    ): Promise<boolean> {
+        const picked = Selection.outermost(entries);
+        const going = picked.filter((entry) => FileActions.canMove(entry.path, folder));
+        if (going.length === 0 || !(await this.saved(repoId))) return false;
+        let moved = false;
+        const many = FileActions.artifacts(going.length);
+        await this.attempt(`Could not move ${many}.`, repoId, async () => {
+            const tree = await this.services.api.listTree(repoId);
+            // Names that are in use, so that no file takes the place of another one.
+            const taken = new Set(tree.map((entry) => entry.path.toLowerCase()));
+            const previews: RenamePreview[] = [];
+            const moving: TreeEntry[] = [];
+            let inUse = 0;
+            for (const entry of going) {
+                const to = folder ? `${folder}/${entry.name}` : entry.name;
+                if (taken.has(to.toLowerCase())) {
+                    inUse += 1;
+                    continue;
+                }
+                try {
+                    previews.push(await this.services.api.renamePreview(repoId, entry.path, to));
+                    moving.push(entry);
+                    taken.add(to.toLowerCase());
+                } catch {
+                    await warn("a file of several was not moved", { repo_id: repoId });
+                }
+            }
+            const done: { preview: RenamePreview; kind: TreeEntry["kind"] }[] = [];
+            if (previews.length > 0) {
+                const notes = await this.linkingNotes(repoId, moving, tree);
+                const unread = FileActions.unreadOf(previews);
+                const them = FileActions.them(moving);
+                if (held && !held.shown()) return;
+                if (unread.length > 0) {
+                    const all = { from: "", to: "", notes, links: notes, unread };
+                    if (!(await this.pastUnread(all, "Move", them))) return;
+                } else if (notes > 0) {
+                    const place = folder
+                        ? folder.split("/").join(" / ")
+                        : "the top of the notebook";
+                    const linking = FileActions.linking(notes, notes, them);
+                    const yes = await this.services.overlays.confirm.ask({
+                        title: `Move ${FileActions.artifacts(moving.length)} to ${place}?`,
+                        body: `${linking} Folium updates those links for you.`,
+                        action: "Move",
+                    });
+                    if (!yes) return;
+                }
+                // The question can stay open while a screen takes new text.
+                if (!(await this.saved(repoId))) return;
+                if (!(await this.unchanged(repoId, picked, tree, held))) {
+                    this.services.overlays.toast.show("The files changed, so nothing was moved.");
+                    return;
+                }
+                for (const [at, preview] of previews.entries()) {
+                    try {
+                        await this.relocate(repoId, preview);
+                        done.push({ preview, kind: moving[at].kind });
+                    } catch {
+                        await warn("a file of several was not moved", { repo_id: repoId });
+                    }
+                }
+            }
+            const failed = going.length - inUse - done.length;
+            if (done.length === 0) {
+                const why = failed === 0 ? ": the name is in use." : ".";
+                this.services.overlays.toast.show(`Could not move ${many}${why}`);
+                return;
+            }
+            const said = [`Moved ${FileActions.artifacts(done.length)}`];
+            if (failed > 0) said.push(`${failed} could not be moved`);
+            if (inUse > 0) said.push(`${inUse} stayed because the name is in use`);
+            const message = said.length === 1 ? said[0] : `${said.join(". ")}.`;
+            this.undoable(message, () => this.backAll(repoId, done));
+            moved = true;
+        });
+        return moved;
+    }
+
+    // Deletes several with one question and one Undo.
+    async deleteAll(repoId: string, entries: TreeEntry[], held?: HeldSelection): Promise<void> {
+        await this.deleteAcross([{ repoId, entries, held }]);
+    }
+
+    // As `deleteAll`, for files of several notebooks. Each file goes in its own notebook, and
+    // nothing is deleted when the files of one of them changed during the question. True when
+    // at least one was deleted.
+    async deleteAcross(
+        picked: { repoId: string; entries: TreeEntry[]; held?: HeldSelection }[],
+    ): Promise<boolean> {
+        const parts = picked
+            .map((part) => ({ ...part, going: Selection.outermost(part.entries) }))
+            .filter((part) => part.going.length > 0);
+        if (parts.length === 0) return false;
+        for (const { repoId } of parts) {
+            if (!(await this.saved(repoId))) return false;
+        }
+        let deleted = false;
+        const going = parts.flatMap((part) => part.going);
+        const many = FileActions.artifacts(going.length);
+        await this.attempt(`Could not delete ${many}.`, parts[0].repoId, async () => {
+            const read: ((typeof parts)[number] & { tree: TreeEntry[] })[] = [];
+            let notes = 0;
+            const inside: TreeEntry[] = [];
+            for (const part of parts) {
+                const tree = await this.services.api.listTree(part.repoId);
+                notes += await this.linkingNotes(part.repoId, part.going, tree);
+                inside.push(...FileActions.filesOf(part.going, tree));
+                read.push({ ...part, tree });
+            }
+            const one = going.length === 1;
+            const stays =
+                notes > 1
+                    ? "Their text stays, but those links will open nothing."
+                    : one
+                      ? "Its text stays, but that link will open nothing."
+                      : "Its text stays, but those links will open nothing.";
+            const links =
+                notes === 0
+                    ? ""
+                    : `${FileActions.linking(notes, notes, FileActions.them(going))} ${stays} `;
+            const files = going.some((entry) => entry.kind === "Folder")
+                ? ` (${FileActions.holding(inside)})`
+                : "";
+            if (read.some((part) => part.held && !part.held.shown())) return;
+            const yes = await this.services.overlays.confirm.ask({
+                title:
+                    read.length > 1
+                        ? this.deleteFrom(
+                              read.map((part) => part.repoId),
+                              inside,
+                          )
+                        : `Delete ${many}${files}?`,
+                body: `${links}You can bring the ${one ? "artifact" : "artifacts"} back for 30 days.`,
+                action: `Delete ${many}`,
+                cancel: one ? "Keep it" : "Keep them",
+                danger: true,
+            });
+            if (!yes) return;
+            // The question can stay open while a screen takes new text.
+            for (const { repoId } of read) {
+                if (!(await this.saved(repoId))) return;
+            }
+            for (const part of read) {
+                if (!(await this.unchanged(part.repoId, part.going, part.tree, part.held))) {
+                    this.services.overlays.toast.show("The files changed, so nothing was deleted.");
+                    return;
+                }
+            }
+            const items: { repoId: string; id: string; path: string }[] = [];
+            for (const { repoId, going } of read) {
+                for (const { path } of going) {
+                    try {
+                        const { id } = await this.services.api.deleteEntry(repoId, path);
+                        items.push({ repoId, id, path });
+                    } catch {
+                        await warn("a file of several was not deleted", { repo_id: repoId });
+                    }
+                }
+                await this.services.tree.load(repoId);
+            }
+            if (items.length === 0) {
+                this.services.overlays.toast.show(`Could not delete ${many}.`);
+                return;
+            }
+            const failed = going.length - items.length;
+            const rest = failed ? `. ${failed} could not be deleted.` : "";
+            this.undoable(`Deleted ${FileActions.artifacts(items.length)}${rest}`, () =>
+                this.restoreAll(items),
+            );
+            deleted = true;
+        });
+        return deleted;
+    }
+
+    // Shows Files with the folders above the path open and its row marked.
+    async openFolder(repoId: string, path: string): Promise<void> {
+        await this.attempt("Could not open the folder.", repoId, async () => {
+            await this.inSidebar(repoId);
+            this.services.tree.expandTo(repoId, path);
+            this.services.tree.mark(repoId, path);
+        });
+    }
+
     async duplicate(repoId: string, entry: TreeEntry): Promise<void> {
         if (!(await this.saved(repoId))) return;
         await this.attempt(`Could not duplicate ${entry.name}.`, repoId, async () => {
@@ -209,7 +418,8 @@ export class FileActions {
         const noun = FileActions.noun(entry);
         const label = entry.kind === "Folder" ? entry.name : EntryLook.label(entry.name);
         await this.attempt(`Could not delete ${label}.`, repoId, async () => {
-            const notes = await this.linkingNotes(repoId, entry);
+            const tree = entry.kind === "Folder" ? await this.services.api.listTree(repoId) : [];
+            const notes = await this.linkingNotes(repoId, [entry], tree);
             const stays =
                 notes === 1
                     ? "Its text stays, but that link will open nothing."
@@ -236,12 +446,27 @@ export class FileActions {
     }
 
     async newNote(repoId: string, folder: string): Promise<void> {
-        const name = await this.askName("New note");
-        if (!name) return;
+        const name = await this.askName("New note", repoId);
+        if (name) await this.makeNote(repoId, folder, name);
+    }
+
+    // The first note of a new notebook. No name is asked for, so that the person writes at once.
+    async newUntitled(repoId: string): Promise<void> {
+        await this.makeNote(repoId, "", "Untitled", true);
+    }
+
+    private async makeNote(
+        repoId: string,
+        folder: string,
+        name: string,
+        write = false,
+    ): Promise<void> {
         await this.attempt("Could not make the note.", repoId, async () => {
-            const made = await this.services.api.createNote(repoId, folder, name);
+            // An empty folder is the top of the repo.
+            const made = await this.services.api.createNote(repoId, folder || null, name);
             await this.services.tree.load(repoId);
-            this.services.tree.toggle(repoId, folder, true);
+            if (folder) this.services.tree.toggle(repoId, folder, true);
+            if (write) WriteRequests.shared.ask(repoId, made.path);
             await this.services.tabs.open(
                 { kind: "note", repoId, path: made.path },
                 { newTab: true },
@@ -250,12 +475,13 @@ export class FileActions {
     }
 
     async newFolder(repoId: string, folder: string): Promise<void> {
-        const name = await this.askName("New folder");
+        const name = await this.askName("New folder", repoId);
         if (!name) return;
         await this.attempt("Could not make the folder.", repoId, async () => {
-            await this.services.api.createFolder(repoId, folder, name);
+            // An empty folder is the top of the repo.
+            await this.services.api.createFolder(repoId, folder || null, name);
             await this.services.tree.load(repoId);
-            this.services.tree.toggle(repoId, folder, true);
+            if (folder) this.services.tree.toggle(repoId, folder, true);
         });
     }
 
@@ -276,9 +502,10 @@ export class FileActions {
         this.services.tree.brought.set({ repoId, path });
     }
 
-    searchIn(folder: string): void {
+    // Search opens with only the notebook of the folder chosen.
+    searchIn(repoId: string, folder: string): void {
         SearchSeeds.bind(() => this.services.search());
-        SearchSeeds.search("", folder);
+        SearchSeeds.search("", folder, repoId);
     }
 
     async leaveOut(repoId: string, folder: string): Promise<void> {
@@ -303,8 +530,28 @@ export class FileActions {
         await this.services.tabs.open({ kind: "history", repoId }, { newTab: true });
     }
 
-    async settings(): Promise<void> {
-        await this.services.tabs.open({ kind: "repos", repoId: "" }, { newTab: true });
+    // In the tab of the note, so that back leads to the note.
+    async versions(repoId: string, path: string): Promise<void> {
+        const { tabs } = this.services;
+        const note: TabTarget = { kind: "note", repoId, path };
+        if (!TabState.same(TabState.target(tabs.activeTab()), note)) await tabs.open(note);
+        await tabs.open({ kind: "versions", repoId, path });
+    }
+
+    async settings(repoId: string): Promise<void> {
+        await this.services.openSettings(repoId);
+    }
+
+    // The line that says why "Sync now" is off, and leads to the switch.
+    syncOff(): MenuItem[] {
+        if (!get(this.services.repos.paused)) return [];
+        return [
+            {
+                label: "Sync of all notebooks is off",
+                icon: "settings",
+                pick: () => void this.services.openSettings(null, "sync"),
+            },
+        ];
     }
 
     async removeRepo(repoId: string, name: string): Promise<void> {
@@ -316,7 +563,7 @@ export class FileActions {
             danger: true,
         });
         if (yes && !(await this.services.repos.forget(repoId))) {
-            this.services.overlays.toast.show("Could not save. The repo stays in the list.");
+            this.services.overlays.toast.show("Could not save. The notebook stays in the list.");
         }
     }
 
@@ -339,8 +586,15 @@ export class FileActions {
         const target = TabState.target(tab);
         if (!target?.path) return;
         await this.services.tabs.select(tabId);
-        await this.services.repos.select(target.repoId);
+        await this.inSidebar(target.repoId);
         this.services.tree.expandTo(target.repoId, target.path);
+    }
+
+    // A notebook that is asked for in the sidebar is shown and open there.
+    private async inSidebar(repoId: string): Promise<void> {
+        if (!this.services.shown.isShown(repoId)) await this.services.shown.toggle(repoId);
+        await this.services.opened.toggle(repoId, true);
+        await this.services.repos.select(repoId);
     }
 
     private static noun(entry: TreeEntry): string {
@@ -349,9 +603,70 @@ export class FileActions {
         return entry.kind === "Artifact" ? "artifact" : "file";
     }
 
-    private static linking(notes: number, links: number = notes): string {
-        const first = notes === 1 ? "1 note links to it" : `${notes} notes link to it`;
+    private static linking(notes: number, links: number = notes, them = "it"): string {
+        const first = notes === 1 ? `1 note links to ${them}` : `${notes} notes link to ${them}`;
         return links > notes ? `${first}, with ${links} links.` : `${first}.`;
+    }
+
+    private static them(entries: TreeEntry[]): string {
+        return entries.length === 1 ? "it" : "them";
+    }
+
+    private static artifacts(count: number): string {
+        return count === 1 ? "1 artifact" : `${count} artifacts`;
+    }
+
+    // The files that are the entries or inside them. `tree` is read for folders alone.
+    private static filesOf(entries: TreeEntry[], tree: TreeEntry[]): TreeEntry[] {
+        return entries.flatMap((entry) =>
+            entry.kind === "Folder"
+                ? tree.filter(
+                      (one) => one.kind !== "Folder" && one.path.startsWith(`${entry.path}/`),
+                  )
+                : [entry],
+        );
+    }
+
+    // What goes with a delete, with the files named that are no artifacts.
+    private static holding(files: TreeEntry[]): string {
+        const notes = files.filter((file) => file.kind === "Note").length;
+        const others = files.filter((file) => file.kind === "Other").length;
+        const said = [files.length === 1 ? "1 file" : `${files.length} files`];
+        if (notes > 0) said.push(`${notes} of them ${notes === 1 ? "a note" : "notes"}`);
+        if (others > 0) {
+            said.push(`${others} of them ${others === 1 ? "another file" : "other files"}`);
+        }
+        return said.join(", ");
+    }
+
+    // Whether the picked files, those inside picked folders and the selection are still what
+    // they were when the question counted them.
+    private async unchanged(
+        repoId: string,
+        entries: TreeEntry[],
+        before: TreeEntry[],
+        held?: HeldSelection,
+    ): Promise<boolean> {
+        const now = await this.services.api.listTree(repoId);
+        const contents = (tree: TreeEntry[]) =>
+            tree
+                .map((one) => one.path)
+                .filter((path) =>
+                    entries.some(
+                        (entry) => path === entry.path || path.startsWith(`${entry.path}/`),
+                    ),
+                )
+                .sort()
+                .join("\n");
+        if (contents(now) !== contents(before)) return false;
+        if (!held) return true;
+        const picked = entries.map((entry) => entry.path).sort();
+        return picked.join("\n") === [...held.paths()].sort().join("\n");
+    }
+
+    private static unreadOf(previews: RenamePreview[]): RenamePreview["unread"] {
+        const all = previews.flatMap((preview) => preview.unread);
+        return [...new Map(all.map((note) => [note.path, note])).values()];
     }
 
     private async saved(repoId: string): Promise<boolean> {
@@ -382,8 +697,12 @@ export class FileActions {
         this.services.overlays.toast.show(message, { label: "Undo", run: () => void undo() });
     }
 
-    private async askName(title: string): Promise<string | null> {
-        const typed = await this.services.overlays.prompt.ask({ title, value: "", action: title });
+    // With several notebooks the question says which one gets it.
+    private async askName(action: string, repoId: string): Promise<string | null> {
+        const repos = get(this.services.repos.repos);
+        const name = repos.length > 1 ? repos.find((repo) => repo.id === repoId)?.name : undefined;
+        const title = name ? `${action} in ${name}` : action;
+        const typed = await this.services.overlays.prompt.ask({ title, value: "", action });
         return typed?.trim() || null;
     }
 
@@ -398,13 +717,14 @@ export class FileActions {
         }
     }
 
-    private pastUnread(preview: RenamePreview, action: string): Promise<boolean> {
+    private pastUnread(preview: RenamePreview, action: string, them = "it"): Promise<boolean> {
         const names = preview.unread.map((note) => note.path).join(", ");
+        const linking = preview.notes
+            ? `${FileActions.linking(preview.notes, preview.links, them)} `
+            : "";
         return this.services.overlays.confirm.ask({
             title: `${action} anyway?`,
-            body:
-                `${FileActions.linking(preview.notes, preview.links)} Folium cannot read ` +
-                `these notes, so their links stay as they are: ${names}`,
+            body: `${linking}Folium cannot read these notes, so their links stay as they are: ${names}`,
             action,
         });
     }
@@ -423,15 +743,94 @@ export class FileActions {
         });
     }
 
-    // The notes outside the entry that link to it or to a file inside it.
-    private async linkingNotes(repoId: string, entry: TreeEntry): Promise<number> {
-        const inside = (path: string) => path === entry.path || path.startsWith(`${entry.path}/`);
-        const files =
-            entry.kind === "Folder"
-                ? (await this.services.api.listTree(repoId)).filter(
-                      (one) => one.kind !== "Folder" && inside(one.path),
-                  )
-                : [entry];
+    // Undo of a move of several, the last one first.
+    private async backAll(
+        repoId: string,
+        done: { preview: RenamePreview; kind: TreeEntry["kind"] }[],
+    ): Promise<void> {
+        if (!(await this.saved(repoId))) return;
+        await this.attempt("Could not undo.", repoId, async () => {
+            const previews: RenamePreview[] = [];
+            const moved: TreeEntry[] = [];
+            for (const { preview, kind } of [...done].reverse()) {
+                const { from, to } = preview;
+                try {
+                    previews.push(await this.services.api.renamePreview(repoId, to, from));
+                    const name = to.slice(to.lastIndexOf("/") + 1);
+                    const entry = { path: to, name, kind };
+                    moved.push({ ...entry, modified_ms: 0, note_count: 0, ignored: false });
+                } catch {
+                    await warn("a file of several was not moved back", { repo_id: repoId });
+                }
+            }
+            const unread = FileActions.unreadOf(previews);
+            if (unread.length > 0) {
+                const tree = await this.services.api.listTree(repoId);
+                const notes = await this.linkingNotes(repoId, moved, tree);
+                const all = { from: "", to: "", notes, links: notes, unread };
+                if (!(await this.pastUnread(all, "Undo", FileActions.them(moved)))) return;
+            }
+            let back = 0;
+            for (const preview of previews) {
+                try {
+                    await this.relocate(repoId, preview);
+                    back += 1;
+                } catch {
+                    await warn("a file of several was not moved back", { repo_id: repoId });
+                }
+            }
+            const failed = done.length - back;
+            if (failed > 0) {
+                this.services.overlays.toast.show(
+                    `Could not move ${FileActions.artifacts(failed)} back.`,
+                );
+            }
+        });
+    }
+
+    private async restoreAll(items: { repoId: string; id: string; path: string }[]): Promise<void> {
+        let failed = 0;
+        let renamed = 0;
+        for (const { repoId, id, path } of items) {
+            try {
+                if ((await this.services.api.restoreTrash(repoId, id)) !== path) renamed += 1;
+            } catch {
+                failed += 1;
+                await warn("a file of several was not restored", { repo_id: repoId });
+            }
+        }
+        for (const repoId of new Set(items.map((item) => item.repoId))) {
+            await this.services.tree.load(repoId);
+        }
+        const said: string[] = [];
+        if (failed > 0) said.push(`Could not bring ${FileActions.artifacts(failed)} back.`);
+        if (renamed > 0) {
+            const files = renamed === 1 ? "1 file" : `${renamed} files`;
+            said.push(`${files} came back under another name.`);
+        }
+        if (said.length > 0) this.services.overlays.toast.show(said.join(" "));
+    }
+
+    // The question for files of more than one notebook, which names them.
+    private deleteFrom(repoIds: string[], files: TreeEntry[]): string {
+        const names = get(this.services.repos.repos)
+            .filter((repo) => repoIds.includes(repo.id))
+            .map((repo) => repo.name);
+        const where = names.length === 2 ? names.join(" and ") : `${names.length} notebooks`;
+        const [count, ...kinds] = FileActions.holding(files).split(", ");
+        const among = kinds.length > 0 ? ` (${kinds.join(", ")})` : "";
+        return `Delete ${count} from ${where}${among}?`;
+    }
+
+    // The notes outside the entries that link to them or to a file inside them.
+    private async linkingNotes(
+        repoId: string,
+        entries: TreeEntry[],
+        tree: TreeEntry[],
+    ): Promise<number> {
+        const inside = (path: string) =>
+            entries.some((entry) => path === entry.path || path.startsWith(`${entry.path}/`));
+        const files = FileActions.filesOf(entries, tree);
         const answers = await Promise.all(
             files.map((file) => this.services.api.noteLinks(repoId, file.path)),
         );

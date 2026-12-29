@@ -1,7 +1,22 @@
-pub mod note_search;
+pub mod backend;
+pub mod named_signs;
+pub mod page_text;
+pub mod ranked_hit;
+pub mod repo_search;
+pub mod search_excerpt;
+pub mod search_rank;
 pub mod search_service;
+pub mod search_words;
 pub mod text_fold;
+pub mod text_source;
 
-pub use note_search::NoteSearch;
+pub use named_signs::NamedSigns;
+pub use page_text::PageText;
+pub use ranked_hit::RankedHit;
+pub use repo_search::RepoSearch;
+pub use search_excerpt::SearchExcerpt;
+pub use search_rank::SearchRank;
 pub use search_service::SearchService;
+pub use search_words::SearchWords;
 pub use text_fold::TextFold;
+pub use text_source::TextSource;

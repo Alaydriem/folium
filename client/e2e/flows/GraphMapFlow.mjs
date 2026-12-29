@@ -93,6 +93,8 @@ export class GraphMapFlow {
 
     async run(s) {
         await s.useRepo("garden");
+        // The graph of one notebook is what is tested here.
+        await s.notebook("shed", false);
         await s.view("Graph");
         await this.pane(s, "canvas").waitFor();
         await s.page.waitForTimeout(1200);
@@ -154,10 +156,17 @@ export class GraphMapFlow {
         s.check(asked.includes("Russet") && asked.includes("Pears"), `show on map: ${asked}`);
         await s.shot("map-asked");
 
-        await s.page.getByRole("button", { name: "Tidy layout" }).click();
+        const before = (await this.dots(s)).length;
+        await s.page.getByRole("button", { name: "Reset layout" }).click();
         await s.until("no dot places", async () => (await this.dots(s)).length === 0);
+        await s.shot("map-reset");
+        await s.page.getByRole("button", { name: "Undo" }).click();
+        await s.until("the places after Undo", async () => (await this.dots(s)).length === before);
+        await s.page.getByRole("button", { name: "Reset layout" }).click();
+        await s.until("no dot places again", async () => (await this.dots(s)).length === 0);
         await this.up(s, 0);
-        await s.page.getByRole("button", { name: "Tidy layout" }).click();
+        await s.page.getByRole("button", { name: "Reset layout" }).click();
         await s.until("no saved places", async () => (await this.places(s)).length === 0);
+        await s.notebook("shed", true);
     }
 }

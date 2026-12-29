@@ -9,9 +9,9 @@ export class World {
     readonly window = new FakeWindow();
     readonly services: ShellServices;
 
-    constructor(mobile = false) {
+    constructor(mobile = false, mac = false) {
         this.services = new ShellServices(this.api, this.api.events, this.window, {
-            mac: false,
+            mac,
             mobile,
         });
     }
@@ -23,9 +23,13 @@ export class World {
             "sidebar",
             "sidebar_width",
             "repo",
+            "open_repos",
+            "hidden_repos",
             "tree-open",
             "notices_asked",
             "author_step",
+            "told_background",
+            "lost_text",
         ];
         for (const key of keys) await store.delete(key);
     }

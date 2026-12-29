@@ -1,17 +1,27 @@
 import { get, writable, type Readable, type Writable } from "svelte/store";
 import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
+import type { PickerChip } from "../../js/app/search/PickerManager";
 import type { ShellServices } from "../shell/ShellServices";
 import type { TabKind } from "../shell/TabKind";
 import { TabState } from "../shell/TabState";
 import type { TabTarget } from "../shell/TabTarget";
 import type { PhonePlace } from "./PhonePlace";
+import type { PhoneReading } from "./PhoneReading";
 import { PhoneStack } from "./PhoneStack";
 import type { PhoneState } from "./PhoneState";
 
 /** Where a phone is, and the way back. The screens themselves stay those of the tabs. */
 export class PhoneShell {
     // The screens whose tab goes away once no way leads back to them.
-    private static readonly PASSING: TabKind[] = ["note", "artifact", "image", "graph", "library"];
+    private static readonly PASSING: TabKind[] = [
+        "note",
+        "artifact",
+        "image",
+        "graph",
+        "library",
+        "set",
+        "versions",
+    ];
 
     private readonly stack = new PhoneStack();
     private readonly store: Writable<PhoneState> = writable({
@@ -28,6 +38,22 @@ export class PhoneShell {
         subscribe: this.relationsStore.subscribe,
     };
 
+    private readonly readingStore: Writable<PhoneReading | null> = writable(null);
+    public readonly reading: Readable<PhoneReading | null> = {
+        subscribe: this.readingStore.subscribe,
+    };
+
+    // The note whose headings show in a sheet, by its key.
+    private readonly headingsStore: Writable<string | null> = writable(null);
+    public readonly headings: Readable<string | null> = { subscribe: this.headingsStore.subscribe };
+
+    // The note whose picker is asked for, by its key, with the chip it starts on.
+    private readonly pickerStore: Writable<{ key: string; start: PickerChip } | null> =
+        writable(null);
+    public readonly picker: Readable<{ key: string; start: PickerChip } | null> = {
+        subscribe: this.pickerStore.subscribe,
+    };
+
     // True while the window is as narrow as a phone. The shell is there in a wide window too.
     private readonly narrowStore: Writable<boolean> = writable(false);
     public readonly small: Readable<boolean> = { subscribe: this.narrowStore.subscribe };
@@ -40,11 +66,17 @@ export class PhoneShell {
         this.narrowStore.set(narrow);
     }
 
+    // True while cards are picked, when a bar for them takes the place of the bottom bar.
+    private readonly pickingStore: Writable<boolean> = writable(false);
+    public readonly picking: Readable<boolean> = { subscribe: this.pickingStore.subscribe };
+
     private stops: (() => void)[] = [];
     private seen = "";
     // The ways back and the closing of tabs that are under way. What the tabs show in that
     // time is no new place.
     private returning = 0;
+    // The changes of a way that are under way, in which the stack and the tabs do not agree.
+    private moving = 0;
 
     constructor(private readonly services: ShellServices) {}
 
@@ -70,6 +102,9 @@ export class PhoneShell {
     private tidied: Promise<void> = Promise.resolve();
     // What lies over a screen, the last one on top.
     private covers: (() => void)[] = [];
+
+    // What lies over an open panel too, such as a sheet of a search.
+    private fronts: (() => void)[] = [];
 
     // Asked before back leaves the idea page. False keeps the page.
     private leave: (() => Promise<boolean>) | null = null;
@@ -99,12 +134,32 @@ export class PhoneShell {
         };
     }
 
+    // As `over`, for what lies over a panel: back closes it before the panel.
+    front(close: () => void): () => void {
+        this.fronts.push(close);
+        this.publish();
+        return () => {
+            this.fronts = this.fronts.filter((front) => front !== close);
+            this.publish();
+        };
+    }
+
+    // As `over`, for a picking of cards.
+    selecting(end: () => void): () => void {
+        const gone = this.over(end);
+        this.pickingStore.set(true);
+        return () => {
+            this.pickingStore.set(false);
+            gone();
+        };
+    }
+
     files(): void {
         this.visit({ view: "files" });
     }
 
-    folder(repoId: string, path: string): void {
-        this.visit({ view: "folder", repoId, path });
+    showFile(repoId: string, path: string): void {
+        this.visit({ view: "files", at: { repoId, path } });
     }
 
     inbox(): void {
@@ -119,17 +174,53 @@ export class PhoneShell {
         this.relationsStore.set(null);
     }
 
+    showPicker(repoId: string, path: string, start: PickerChip): void {
+        this.pickerStore.set({ key: NoteGraphRequests.key(repoId, path), start });
+    }
+
+    // The note that was asked has it now.
+    takePicker(): void {
+        this.pickerStore.set(null);
+    }
+
+    read(reading: PhoneReading): void {
+        this.readingStore.set(reading);
+    }
+
+    // For a note that is no longer shown.
+    forget(key: string): void {
+        this.readingStore.update((now) => (now?.key === key ? null : now));
+        this.headingsStore.update((now) => (now === key ? null : now));
+    }
+
+    showHeadings(repoId: string, path: string): void {
+        this.headingsStore.set(NoteGraphRequests.key(repoId, path));
+    }
+
+    closeHeadings(): void {
+        this.headingsStore.set(null);
+    }
+
     idea(): void {
         this.visit({ view: "idea" });
     }
 
-    // Shows the graph or the artifacts of the repo that is chosen.
+    // Shows the graph or the artifacts, of the notebook used last or else one that is shown.
     async show(kind: "graph" | "library"): Promise<void> {
-        const repoId = get(this.services.repos.current);
+        const last = get(this.services.repos.current);
+        const shown = get(this.services.shown.shown).filter((repo) => !repo.missing);
+        const repoId = shown.find((repo) => repo.id === last)?.id ?? shown[0]?.id ?? last;
         if (!repoId) return;
         const target: TabTarget = { kind, repoId };
         await this.services.tabs.reveal(target);
         this.visit({ view: "screen", target });
+    }
+
+    // Goes on to another file in the place of this one, so that back passes over this one.
+    async swap(target: TabTarget): Promise<void> {
+        this.stack.replace({ view: "screen", target });
+        await this.move(() => this.services.tabs.open(target, { replace: true }));
+        this.publish();
     }
 
     // What lies over the page closes first, then the place goes back. False when there is
@@ -137,8 +228,21 @@ export class PhoneShell {
     async back(): Promise<boolean> {
         const { overlays, tabs } = this.services;
         const { menu, question, panel } = overlays.store;
+        const front = this.fronts.pop();
+        if (front) {
+            front();
+            this.publish();
+            return true;
+        }
         if (get(menu) || get(question) || get(panel)) {
             overlays.store.dismiss();
+            return true;
+        }
+        // The repos of a backup lie over everything. With no repo there is nothing behind them.
+        const { repos, waiting } = this.services.repos;
+        if (get(waiting.screen)) {
+            if (!get(repos).length) return false;
+            waiting.leave();
             return true;
         }
         const cover = this.covers.pop();
@@ -148,6 +252,14 @@ export class PhoneShell {
             return true;
         }
         const top = this.stack.top;
+        // The settings of a notebook lie over those of the device.
+        if (this.narrow && top.view === "screen" && top.target.kind === "repos") {
+            const { settingsPage } = this.services;
+            if (get(repos).some((repo) => repo.id === get(settingsPage).repoId)) {
+                settingsPage.set({ repoId: null });
+                return true;
+            }
+        }
         if (top.view === "idea" && this.leave) {
             if (this.asking) return true;
             this.asking = true;
@@ -169,14 +281,23 @@ export class PhoneShell {
         if (!place) return false;
         this.publish();
         if (place.view !== "screen") return true;
+        // Asked for after it is on top, so the call adds no place.
+        await this.move(() => tabs.open(place.target));
+        return true;
+    }
+
+    // Shows in the tabs what the stack has on top already. No tidy judges the tabs in that
+    // time, because it would close the tab that is about to show that place.
+    private async move(change: () => Promise<void>): Promise<void> {
+        this.moving += 1;
         this.returning += 1;
         try {
-            // Asked for after it is on top, so the call adds no place.
-            await tabs.open(place.target);
+            await change();
         } finally {
             this.returning -= 1;
+            this.moving -= 1;
+            this.queueTidy();
         }
-        return true;
     }
 
     private visit(place: PhonePlace): void {
@@ -189,8 +310,12 @@ export class PhoneShell {
             place: this.stack.top,
             under: this.stack.under,
             canBack: this.stack.canBack,
-            covered: this.covers.length > 0,
+            covered: this.covers.length + this.fronts.length > 0,
         });
+        this.queueTidy();
+    }
+
+    private queueTidy(): void {
         this.tidied = this.tidied.then(() => this.tidy());
     }
 
@@ -202,6 +327,8 @@ export class PhoneShell {
         // A window of a PC that is narrow for a moment keeps its tabs.
         if (!this.narrow || !this.services.platform.mobile) return;
         for (const { id } of get(tabs.state).tabs) {
+            // The end of a way that started asks for a tidy again.
+            if (this.moving) return;
             // Read again each time: the way may have changed while a screen was saved.
             const target = TabState.target(get(tabs.state).tabs.find((tab) => tab.id === id));
             if (!target || !PhoneShell.PASSING.includes(target.kind)) continue;

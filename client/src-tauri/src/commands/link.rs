@@ -1,4 +1,4 @@
-use common::structs::{Document, LinkChoice, NoteLinks, RepoPath, ResolvedLink};
+use common::structs::{Document, NoteLinks, RepoPath, ResolvedLink};
 use tauri::State;
 
 use crate::app_state::AppState;
@@ -12,20 +12,6 @@ pub(crate) async fn note_links(
     state
         .links
         .note_links(&repo_id, path)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command(rename_all = "snake_case")]
-pub(crate) async fn link_choices(
-    repo_id: String,
-    query: String,
-    from_path: RepoPath,
-    state: State<'_, AppState>,
-) -> Result<Vec<LinkChoice>, String> {
-    state
-        .links
-        .choices(&repo_id, query, from_path)
         .await
         .map_err(|e| e.to_string())
 }

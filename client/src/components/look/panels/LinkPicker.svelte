@@ -4,10 +4,12 @@
 
     interface Props {
         label?: string;
-        // The choices, with their section labels. Each choice has the role "option".
+        // The choices. Each of them has the role "option".
         children?: Snippet;
+        // Whether Tab leads to the whole search.
+        everything?: boolean;
     }
-    let { label = "Link to a note", children }: Props = $props();
+    let { label = "Link to a note", children, everything = false }: Props = $props();
 </script>
 
 <div class="link-picker">
@@ -16,6 +18,9 @@
         <div class="hint" role="presentation">
             <span>Enter to link</span>
             <span>Ctrl+Enter new note</span>
+            {#if everything}
+                <span>Tab to search everything</span>
+            {/if}
         </div>
     </PopMenu>
 </div>

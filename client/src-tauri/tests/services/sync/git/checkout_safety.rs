@@ -1,7 +1,7 @@
 use std::fs;
 
 use common::errors::SyncError;
-use common::structs::sync::backend::{PushResult, SkipReason};
+use common::structs::sync::backend::{PushResult, PushWatch, SkipReason};
 use common::traits::SyncBackend;
 use folium_lib::services::sync::BranchMove;
 use git2::Repository;
@@ -227,7 +227,10 @@ fn a_push_sends_the_commit_that_was_checked_and_no_later_one() {
     pc.git(&["rm", "-q", "a.md"]);
     pc.git(&["commit", "-qm", "removed"]);
 
-    assert_eq!(pc.backend.push(&checked), Ok(PushResult::Pushed));
+    assert_eq!(
+        pc.backend.push(&checked, &PushWatch::silent()),
+        Ok(PushResult::Pushed)
+    );
 
     let remote = sandbox.git(&sandbox.remote(), &["rev-parse", "main"]);
     assert_eq!(remote.trim(), checked);

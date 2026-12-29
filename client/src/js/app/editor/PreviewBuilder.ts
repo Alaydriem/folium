@@ -9,6 +9,8 @@ import { EmbedSelection } from "./EmbedSelection";
 import { ImageWidget } from "./ImageWidget";
 import type { LinkCache } from "./LinkCache";
 import type { MediaSource } from "./MediaSource";
+import { TableBlock } from "./TableBlock";
+import type { TableBlocks } from "./TableBlocks";
 import { TableRowWidget } from "./TableRowWidget";
 import { TextWidget } from "./TextWidget";
 
@@ -33,8 +35,13 @@ export class PreviewBuilder {
     constructor(
         private readonly view: EditorView,
         private readonly links: LinkCache,
-        private readonly media: MediaSource,
+        // Null for a text that is only read, as `tables` is.
+        private readonly media: MediaSource | null,
+        private readonly tables: TableBlocks | null,
         private readonly showMarks: boolean,
+        // Given for a text that is only read. A range that it names shows as it is written, and
+        // pictures, pages and tables stay text.
+        private readonly written: ((from: number, to: number) => boolean) | null = null,
     ) {}
 
     build(): { all: DecorationSet; atomic: DecorationSet } {
@@ -67,7 +74,9 @@ export class PreviewBuilder {
     }
 
     #hide(from: number, to: number): void {
-        if (from < to) this.#found.push(PreviewBuilder.HIDE.range(from, to));
+        if (from < to && !this.written?.(from, to)) {
+            this.#found.push(PreviewBuilder.HIDE.range(from, to));
+        }
     }
 
     // The line of an embed takes almost no room while the embed under it stands for it.
@@ -84,7 +93,9 @@ export class PreviewBuilder {
     }
 
     #replace(from: number, to: number, widget: TextWidget | BulletWidget | CheckboxWidget): void {
-        this.#found.push(Decoration.replace({ widget }).range(from, to));
+        if (!this.written?.(from, to)) {
+            this.#found.push(Decoration.replace({ widget }).range(from, to));
+        }
     }
 
     #lines(from: number, to: number, name: (first: boolean, last: boolean) => string): void {
@@ -172,7 +183,12 @@ export class PreviewBuilder {
                 } else if (name === "Entity") {
                     this.#entity(ref.from, ref.to);
                 } else if (name === "Table") {
-                    this.#table(ref.from, ref.to);
+                    // A table directly under the note is a block of its own.
+                    if (this.written) this.#lines(ref.from, ref.to, () => "cm-table-source");
+                    else if (parent?.name !== "Document") this.#table(ref.from, ref.to);
+                    else if (this.tables?.isText(state, ref.from)) {
+                        this.#lines(ref.from, ref.to, () => "cm-table-source");
+                    }
                     this.#plain.push([ref.from, ref.to]);
                     return false;
                 }
@@ -212,6 +228,8 @@ export class PreviewBuilder {
     }
 
     #image(node: SyntaxNode): void {
+        const { media } = this;
+        if (!media || this.written) return;
         const { state } = this.view;
         const line = state.doc.lineAt(node.from);
         const text = state.sliceDoc(node.from, node.to);
@@ -222,7 +240,7 @@ export class PreviewBuilder {
         if (line.text.trim() === text) {
             this.#hideSource(node.from, node.to);
         } else if (embed.kind === "image") {
-            const widget = new ImageWidget(this.media, embed.target, embed.alt, false);
+            const widget = new ImageWidget(media, embed.target, embed.alt, false);
             this.#found.push(Decoration.replace({ widget }).range(node.from, node.to));
         }
     }
@@ -331,7 +349,9 @@ export class PreviewBuilder {
             // A link that is being typed shows as one.
             const typed = /\[\[[^\[\]\n]*$/.exec(line.text);
             if (typed) this.#mark("cm-typed-link", line.from + typed.index, line.to);
-            if (line.text.includes("<")) this.#stage(line.from, line.text);
+            if (line.text.includes("<") && !TableBlock.WIDTHS.test(line.text)) {
+                this.#stage(line.from, line.text);
+            }
             at = line.to + 1;
         }
     }
@@ -363,7 +383,10 @@ export class PreviewBuilder {
             const to = from + match[0].length;
             if (this.#isPlain(from)) continue;
             const alone = text.trim() === match[0];
-            if (alone && EmbedLine.parse(match[0])) {
+            const embed = alone && EmbedLine.parse(match[0]) !== null;
+            // A text that is only read shows an embed as it is written: no picture stands under it.
+            if (this.written && (match[1] || embed)) continue;
+            if (embed) {
                 if (this.#at(from, to) && !this.#chosen(start)) this.#mark("cm-mark", from, to);
                 else this.#hideSource(from, to);
                 continue;

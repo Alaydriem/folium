@@ -1,17 +1,14 @@
 <script lang="ts">
-    import { MENU_DIVIDER, type MenuEntry } from "../../js/app/overlay/Menu";
-    import PillButton from "../look/parts/PillButton.svelte";
+    import { untrack } from "svelte";
+    import Glyph from "../look/parts/Glyph.svelte";
     import SidePanel from "../look/panels/SidePanel.svelte";
     import type { SidePanelView } from "../look/panels/SidePanelView";
-    import RepoHead from "../look/rows/RepoHead.svelte";
-    import SectionLabel from "../look/rows/SectionLabel.svelte";
     import SyncLine from "../look/rows/SyncLine.svelte";
-    import { SyncLook } from "../look/parts/SyncLook";
-    import FileTree from "./FileTree.svelte";
-    import PinnedList from "./PinnedList.svelte";
-    import { RepoMark } from "./RepoMark";
+    import NotebookList from "./NotebookList.svelte";
+    import { PhoneContext } from "../phone/PhoneContext";
     import { ShellContext } from "./ShellContext";
-    import { SideSync } from "./SideSync";
+    import { SetupText } from "../sync/SetupText";
+    import { SyncReason } from "./SyncReason";
     import { TabState } from "./TabState";
 
     interface Props {
@@ -21,15 +18,21 @@
     let { onopened }: Props = $props();
 
     const services = ShellContext.use();
-    const { repos, current, sync } = services.repos;
+    const phone = PhoneContext.find();
+    const { repos, current, sync, troubles, paused } = services.repos;
+    const { jobs } = services.repos.setups;
+    const { shown } = services.shown;
     const { trees } = services.tree;
     const tabState = services.tabs.state;
 
-    const repo = $derived($repos.find((entry) => entry.id === $current));
-    const tree = $derived(repo ? $trees[repo.id] : undefined);
+    // The notebook used last, or the first one shown when that one is hidden.
+    const repo = $derived(
+        $shown.find((entry) => entry.id === $current) ??
+            $shown[0] ??
+            $repos.find((entry) => entry.id === $current),
+    );
     const active = $derived($tabState.tabs.find((entry) => entry.id === $tabState.activeId));
     const target = $derived(TabState.target(active));
-    const syncState = $derived(repo ? ($sync[repo.id] ?? { kind: "Off" as const }) : null);
 
     // The age in the sync line goes stale while nothing else changes.
     let now = $state(Date.now());
@@ -38,11 +41,30 @@
         return () => clearInterval(timer);
     });
 
-    // The inbox stays chosen until the tab changes.
+    // All notebooks, hidden ones too.
+    const reason = $derived(SyncReason.of($repos, $sync, $troubles, now, $paused));
+    // A setup of the notebook in use speaks before the rest.
+    const setup = $derived(repo ? SetupText.said($jobs[repo.id], $sync[repo.id]) : null);
+    const connecting = $derived(setup === SetupText.CONNECTING);
+    // A problem of another notebook is not covered up by the good news.
+    const told = $derived(connecting || (!reason.sign && !reason.toSwitch) ? setup : null);
+
+    // The inbox stays chosen until the tab changes. An idea that is opened from the list of
+    // several notebooks leaves the list.
     let inbox = $state(false);
+    const several = $derived($repos.length > 1);
     $effect(() => {
-        void [$tabState.activeId, target?.path, $current];
-        inbox = false;
+        void [$tabState.activeId, target?.path];
+        untrack(() => {
+            const idea =
+                several &&
+                $shown.some(
+                    (one) =>
+                        one.id === target?.repoId &&
+                        target.path?.startsWith(`${one.settings.inbox_folder}/`),
+                );
+            if (!idea) inbox = false;
+        });
     });
     const view = $derived<SidePanelView>(
         inbox
@@ -61,7 +83,7 @@
     });
 
     // A folder that the file list brings into view.
-    let bring = $state<{ path: string }>();
+    let bring = $state<{ repoId: string; path: string }>();
 
     async function show(id: SidePanelView, event: MouseEvent): Promise<void> {
         if (!repo) return;
@@ -77,86 +99,128 @@
         const next = { kind: id === "graph" ? "graph" : "library", repoId: repo.id } as const;
         if (event.ctrlKey || event.metaKey) {
             await services.tabs.open(next, { newTab: true, copy: true });
-        } else await services.tabs.reveal(next);
+        } else {
+            // One tab shows the artifacts or the graph of all notebooks. On a narrow screen
+            // the artifacts are those of one.
+            const anyRepo = (next.kind === "graph" || !phone?.small) && $repos.length > 1;
+            await services.tabs.reveal(next, { anyRepo });
+        }
         onopened?.();
     }
 
-    const hasInbox = $derived(!!repo && !!tree?.paths.has(repo.settings.inbox_folder));
+    // A notebook whose files are not read may have an Inbox.
+    const hasInbox = $derived(
+        $shown.some((one) => $trees[one.id]?.paths.has(one.settings.inbox_folder) ?? true),
+    );
 
     function showInbox(): void {
-        const path = repo!.settings.inbox_folder;
-        services.tree.expandTo(repo!.id, path);
-        services.tree.toggle(repo!.id, path, true);
-        bring = { path };
+        if (several) {
+            for (const one of $shown) {
+                if (!$trees[one.id] && !one.missing) void services.tree.load(one.id);
+            }
+        } else {
+            const one = $shown[0];
+            if (!one) return;
+            const path = one.settings.inbox_folder;
+            void services.opened.toggle(one.id, true);
+            services.tree.expandTo(one.id, path);
+            services.tree.toggle(one.id, path, true);
+            bring = { repoId: one.id, path };
+        }
         inbox = true;
     }
 
-    async function manage(kind: "repos" | "sync"): Promise<void> {
-        const repoId = kind === "sync" ? (repo?.id ?? "") : "";
-        await services.tabs.reveal({ kind, repoId });
+    // The Sync tab of the notebook with the worst problem, else of the one in use. It has
+    // "Sync now" and the history.
+    async function openSync(): Promise<void> {
+        if (connecting && repo) return setUp();
+        const repoId = reason.repoId ?? repo?.id;
+        if (reason.toSwitch) await services.openSettings(null, "sync");
+        else if (repoId) await services.tabs.reveal({ kind: "sync", repoId });
         onopened?.();
     }
 
-    function switchRepo(event: MouseEvent): void {
-        const entries: MenuEntry[] = $repos.map((entry) => ({
-            label: entry.name,
-            icon: "repo",
-            on: entry.id === $current,
-            pick: () => void services.repos.select(entry.id),
-        }));
-        if (entries.length) entries.push(MENU_DIVIDER);
-        entries.push({ label: "All repos", icon: "settings", pick: () => void manage("repos") });
-        // The menu gives the focus back to its button. After a click that would leave a frame
-        // around the name as soon as any key is pressed, so only the keyboard keeps it.
-        const button = event.currentTarget as HTMLElement;
-        const clicked = event.detail > 0;
-        services.overlays.contextMenu.open(event, "Repos", entries, {
-            onclose: () => clicked && button.blur(),
-        });
+    async function setUp(): Promise<void> {
+        if (repo) await services.setUpSync(repo.id);
+        onopened?.();
+    }
+
+    async function openSettings(): Promise<void> {
+        await services.openSettings(null);
+        onopened?.();
     }
 </script>
 
 {#snippet head()}
-    <RepoHead
-        name={repo?.name ?? "No repo"}
-        onswitch={switchRepo}
-        onsearch={() => services.search()}
-    />
+    <div class="head">
+        <button type="button" class="search" onclick={() => services.search()}>
+            <Glyph name="search" color="var(--color-quiet)" />
+            <span>Search</span>
+        </button>
+    </div>
 {/snippet}
 
 {#snippet foot()}
     <SyncLine
-        state={syncState ? SideSync.of(syncState) : null}
-        text={syncState ? new SyncLook(syncState, now).label : ""}
-        settingsLabel="Repos and settings"
-        onopen={syncState ? () => manage("sync") : undefined}
-        onsettings={() => manage("repos")}
+        state={repo ? (connecting ? "busy" : told ? "done" : reason.line) : null}
+        text={told ?? reason.text}
+        onsetup={repo && reason.local && !connecting ? setUp : undefined}
+        settingsLabel="Settings"
+        onopen={repo ? openSync : undefined}
+        onsettings={openSettings}
     />
 {/snippet}
 
-<SidePanel view={repo ? view : null} disabled={!repo} inbox={hasInbox} onview={show} {head} {foot}>
+<SidePanel
+    view={repo ? view : null}
+    disabled={!repo}
+    inbox={hasInbox}
+    onview={show}
+    {head}
+    bar={services.drag?.bar}
+    {foot}
+>
     {#if !repo}
-        <p class="note">Add a repo to see its files.</p>
-    {:else if repo.missing}
-        <p class="note">The folder of this repo is gone.</p>
-    {:else if tree?.failed}
-        <p class="note">Folium cannot read this folder.</p>
-        <PillButton kind="quiet" label="Try again" onclick={() => services.tree.load(repo.id)} />
-    {:else if tree}
-        {#key repo.id}
-            {#if tree.entries.length === 0}
-                <p class="note">This repo has no files yet.</p>
-            {:else}
-                <PinnedList {services} repoId={repo.id} {onopened} />
-                <SectionLabel text="Notes" inset />
-            {/if}
-            <!-- An empty list takes files too. -->
-            <FileTree {services} repoId={repo.id} {onopened} {bring} />
-        {/key}
+        <p class="note">Add a notebook to see its files.</p>
+    {:else}
+        <NotebookList {services} inbox={inbox && several} {bring} {onopened} />
     {/if}
 </SidePanel>
 
 <style>
+    .head {
+        display: flex;
+        flex: none;
+        width: 100%;
+    }
+
+    .search {
+        --glyph-size: var(--size-16);
+        display: flex;
+        flex: 1;
+        align-items: center;
+        gap: var(--size-10);
+        height: var(--size-38);
+        padding: 0 var(--size-14);
+        border-radius: var(--radius-search);
+        background: var(--color-lift);
+        color: var(--color-quiet);
+        font-size: var(--type-13);
+        line-height: var(--leading-20);
+    }
+
+    @media (hover: hover) {
+        .search:hover {
+            background: var(--color-hair);
+        }
+    }
+
+    @media (pointer: coarse) {
+        .search {
+            height: var(--size-touch);
+        }
+    }
+
     .note {
         margin: 0;
         padding: 0 var(--size-9);

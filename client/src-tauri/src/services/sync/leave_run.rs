@@ -56,6 +56,12 @@ impl LeaveRun {
         NoticeKeeper::new(&self.context).left();
     }
 
+    // Whether something is being sent in time that the system gave.
+    pub fn sending(&self) -> bool {
+        let state = self.state.lock();
+        state.time.as_ref().is_some_and(|stop| !stop.is_stopped())
+    }
+
     // A sync that runs goes on.
     pub fn came_back(&self) {
         let _state = self.state.lock();
@@ -106,6 +112,10 @@ impl LeaveRun {
     }
 
     fn ask(&self, state: &mut LeaveState) {
+        // Nothing may be sent, so no time and no retry is asked of the system.
+        if self.context.paused() {
+            return;
+        }
         self.context.host.queue_retry();
         if state.time.is_none() {
             let stop = StopFlag::new();

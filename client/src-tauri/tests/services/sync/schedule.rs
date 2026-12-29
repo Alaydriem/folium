@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use folium_lib::services::sync::{Schedule, Trigger};
+use folium_lib::services::sync::{Looked, Schedule, Trigger};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -79,7 +79,7 @@ fn the_quiet_time_of_the_repo_counts_and_a_retry_comes_sooner() {
     let clock = Clock::new();
     let mut schedule = clock.started();
     schedule.trigger(clock.at(1), Trigger::Idle(Duration::from_secs(90)));
-    schedule.trigger(clock.at(1), Trigger::Changed);
+    schedule.trigger(clock.at(1), Trigger::Typed);
     assert_eq!(schedule.due(), clock.at(91));
 
     schedule.started();
@@ -97,19 +97,21 @@ async fn one_sync_runs_at_a_time_and_a_change_during_it_starts_another() {
 
     let (count, inside) = (runs.clone(), running.clone());
     let during = send.clone();
-    let driven = tokio::spawn(schedule.drive(receive, cancel.clone(), move || {
+    let sync = move || {
         let (count, inside, during) = (count.clone(), inside.clone(), during.clone());
         async move {
             assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
             if count.fetch_add(1, Ordering::SeqCst) == 0 {
-                during.send(Trigger::Changed).await.unwrap();
-                during.send(Trigger::Changed).await.unwrap();
+                during.send(Trigger::Typed).await.unwrap();
+                during.send(Trigger::Typed).await.unwrap();
             }
             tokio::time::sleep(Duration::from_millis(60)).await;
             inside.fetch_sub(1, Ordering::SeqCst);
-            None
+            (None, false)
         }
-    }));
+    };
+    let look = || async { Looked::Same };
+    let driven = tokio::spawn(schedule.drive(receive, cancel.clone(), sync, || None, look));
     tokio::time::sleep(Duration::from_millis(400)).await;
     cancel.cancel();
     driven.await.unwrap();

@@ -1,0 +1,80 @@
+# Folium sync server behind Traefik, both in Docker. Change sync.example.org and the
+# email address. To use this file in place of compose.yaml, put the line
+# COMPOSE_FILE=compose.traefik.yaml into a file named .env in this folder.
+services:
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      # Port 80 only sends callers on to https.
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      # A caller that is too slow with its request is let go.
+      - --entrypoints.websecure.transport.respondingtimeouts.readtimeout=10s
+      # No connection to the server is used a second time: the server closes a quiet one
+      # after 10 seconds, and a request on it would fail. This counts for every service
+      # behind this Traefik.
+      - --serverstransport.maxidleconnsperhost=-1
+      # The certificate.
+      - --certificatesresolvers.letsencrypt.acme.email=you@example.org
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+    # Each open device holds two connections here, for hours.
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # No port line: only Traefik reaches the server, over the network of this file.
+  folium-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: folium-server
+    restart: unless-stopped
+    environment:
+      FOLIUM_SERVER_BEHIND_PROXY: "1"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.folium.rule=Host(`sync.example.org`)
+      - traefik.http.routers.folium.entrypoints=websecure
+      - traefik.http.routers.folium.tls.certresolver=letsencrypt
+      - traefik.http.services.folium.loadbalancer.server.port=8087
+    mem_limit: 256m
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:
+  letsencrypt:

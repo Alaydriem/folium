@@ -31,9 +31,9 @@ export class Session {
         fs.mkdirSync(this.shots, { recursive: true });
     }
 
-    async start() {
+    async start(args) {
         this.app = new App();
-        await this.app.start();
+        await this.app.start(args);
         await this.page.waitForSelector("main.main");
     }
 
@@ -109,6 +109,12 @@ export class Session {
     async addRepo(root) {
         const repo = await this.app.invoke("add_repo", { request: { kind: "Open", root } });
         this.repos[repo.name] = repo;
+        // A notebook with no address keeps versions from the start. Most flows want no commits.
+        await this.syncOn(repo.name, false);
+        await this.until("the end of its first version", async () => {
+            const state = await this.app.invoke("get_sync_state", { repo_id: repo.id });
+            return state.kind !== "Running";
+        });
         await this.reload();
         return repo;
     }
@@ -157,16 +163,74 @@ export class Session {
         }
     }
 
+    // Takes a notebook out of the views, or puts it back. Nothing when it is so already.
+    async notebook(name, shown) {
+        const label = `${shown ? "Show" : "Hide"} ${name}`;
+        const eye = this.sidebar().getByRole("button", { name: label, exact: true });
+        if (await eye.count()) await eye.click();
+    }
+
+    // Every notebook is in the views again, whatever a flow before this one left hidden.
+    async showAll() {
+        const rows = this.sidebar().locator("[data-notebook]");
+        await rows.first().waitFor();
+        const hidden = this.sidebar().getByRole("button", { name: /^Show / });
+        for (let tries = 0; tries < 20 && (await hidden.count()) > 0; tries++) {
+            await hidden.first().click();
+        }
+    }
+
+    async syncOn(name, on) {
+        const repo = (await this.app.invoke("list_repos")).find((one) => one.name === name);
+        await this.app.invoke("update_repo", {
+            repo_id: repo.id,
+            name,
+            settings: { ...repo.settings, sync_on: on },
+        });
+    }
+
+    // Before the server of a notebook goes. One that cannot reach its server takes the sync
+    // line of the sidebar for itself, and the line then opens its tab for the flows that follow.
+    async leaveServer(name) {
+        const repo = this.repos[name];
+        if (!repo) return;
+        await this.until(
+            `the end of the sync of ${name}`,
+            async () => {
+                const state = await this.app.invoke("get_sync_state", { repo_id: repo.id });
+                return state.kind !== "Running";
+            },
+            30000,
+        );
+        await this.syncOn(name, false);
+    }
+
     sidebar() {
         return this.page.getByRole("navigation", { name: "Sidebar" });
     }
 
+    // The notebook is shown, it is the only open one, so that there is one file tree, and it
+    // is the one used last.
     async useRepo(name) {
-        const header = this.sidebar().locator(".head button").first();
-        if ((await header.innerText()).trim() === name) return;
-        await header.click();
-        await this.page.getByRole("menuitemcheckbox", { name }).click();
-        await this.until(`repo ${name}`, async () => (await header.innerText()).trim() === name);
+        const side = this.sidebar();
+        const row = side.getByRole("group", { name, exact: true }).locator("[data-notebook]");
+        const open = side.locator('[data-notebook][aria-expanded="true"]');
+        await this.until(`repo ${name}`, async () => {
+            await row.waitFor({ timeout: 2000 });
+            const show = side.getByRole("button", { name: `Show ${name}`, exact: true });
+            if (await show.count()) await show.click();
+            const id = await row.getAttribute("data-notebook");
+            const ids = await open.evaluateAll((list) => list.map((one) => one.dataset.notebook));
+            for (const other of ids.filter((one) => one !== id)) {
+                await side.locator(`[data-notebook="${other}"]`).click();
+            }
+            // A click on the row is what makes it the one used last.
+            if (ids.includes(id)) await row.click();
+            await row.click();
+            return (
+                (await row.getAttribute("aria-expanded")) === "true" && (await open.count()) === 1
+            );
+        });
     }
 
     async view(name) {
@@ -177,7 +241,14 @@ export class Session {
     async drawn(tree, relative) {
         const row = tree.locator(`[data-path="${relative}"]`);
         for (let at = 0; at < 60 && (await row.count()) === 0; at++) {
-            await tree.evaluate((el, y) => (el.scrollTop = y), at * 200);
+            await tree.evaluate((el, y) => {
+                // In the list of notebooks the list scrolls, not the tree.
+                let box = el;
+                while (box && !/auto|scroll/.test(getComputedStyle(box).overflowY)) {
+                    box = box.parentElement;
+                }
+                if (box) box.scrollTop = y;
+            }, at * 200);
             await this.page.waitForTimeout(80);
         }
         await row.waitFor();

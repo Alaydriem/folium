@@ -139,6 +139,17 @@ export class GraphEngine {
         this.#simulation?.alphaTarget(0);
     }
 
+    // Undoes a hold. A note that is not placed is free to move again.
+    putBack(path: string, at: Point, placed: boolean): void {
+        const node = this.#nodes.get(path);
+        if (!node) return;
+        node.x = at.x;
+        node.y = at.y;
+        node.fx = placed ? at.x : null;
+        node.fy = placed ? at.y : null;
+        this.drop();
+    }
+
     // Gives up the places of all notes that are not placed, and lays them out again.
     tidy(scene: GraphScene, placed: Map<string, Point>): void {
         this.#nodes = new Map();

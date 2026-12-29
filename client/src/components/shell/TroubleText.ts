@@ -1,7 +1,7 @@
 import type { SyncTrouble } from "../../js/bindings/SyncTrouble";
 import { UnsentText } from "../look/parts/UnsentText";
 
-/** The words of the bar that says that repos do not sync. */
+/** The words of the bar that says that notebooks do not sync. */
 export class TroubleText {
     static of(troubles: { name: string; trouble: SyncTrouble }[]): {
         title: string;
@@ -9,7 +9,7 @@ export class TroubleText {
     } {
         if (troubles.length > 1) {
             return {
-                title: `${troubles.length} repos are not syncing`,
+                title: `${troubles.length} notebooks are not syncing`,
                 reason: troubles.map(({ name }) => name).join(", "),
             };
         }

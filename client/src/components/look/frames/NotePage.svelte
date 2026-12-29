@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
     import { NoteRoom } from "./NoteRoom";
+    import { NoteWidth } from "./NoteWidth";
 
     interface Props {
         // Off for a note with no cover, or with a cover file that is gone.
@@ -30,6 +31,9 @@
     // How far the page is scrolled. The cover moves with it.
     let top = $state(0);
     const fits = $derived(NoteRoom.fits(width));
+    const { value: chosen } = NoteWidth;
+    // A fixed note. With less room than that, and so on a phone, it fills the room.
+    const fixed = $derived($chosen.choice === "fixed");
     $effect(() => onfit?.(fits));
 </script>
 
@@ -44,7 +48,13 @@
     {/if}
     <div class="scroll" bind:this={scroller} onscroll={() => (top = scroller?.scrollTop ?? 0)}>
         <div class={["columns", { beside: withRelations && fits && relations }]}>
-            <div class="note">{@render note?.()}</div>
+            <div
+                class="note"
+                style:max-width={fixed ? `${$chosen.px}px` : null}
+                style:margin-inline={fixed ? "auto" : null}
+            >
+                {@render note?.()}
+            </div>
             {#if withRelations && fits && relations}
                 <div class="relations" style:--room={height ? `${height}px` : undefined}>
                     {@render relations()}
@@ -112,7 +122,6 @@
         flex: 1;
         min-width: 0;
         flex-direction: column;
-        max-width: var(--width-note);
     }
 
     .relations {
@@ -141,7 +150,7 @@
 
     @container folium (max-width: 559.98px) {
         .columns {
-            --inset: var(--inset-note-phone);
+            --inset: var(--inset-phone);
             padding-top: var(--size-12);
         }
 

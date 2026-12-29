@@ -15,7 +15,9 @@ export class PhoneStack {
     }
 
     static key(place: PhonePlace): string {
-        if (place.view === "folder") return `folder\n${place.repoId}\n${place.path}`;
+        if (place.view === "files" && place.at) {
+            return `files\n${place.at.repoId}\n${place.at.path}`;
+        }
         if (place.view !== "screen") return place.view;
         const { kind, repoId, path } = place.target;
         return `${kind}\n${repoId}\n${path ?? ""}`;
@@ -34,6 +36,11 @@ export class PhoneStack {
         if (PhoneStack.key(place) === PhoneStack.key(this.top)) return;
         this.places.push(place);
         if (this.places.length > PhoneStack.MOST) this.places.splice(1, 1);
+    }
+
+    // Puts a place where the top one is, so that back passes over that one.
+    replace(place: PhonePlace): void {
+        this.places[this.places.length - 1] = place;
     }
 
     // The place before this one, or null when there is none.

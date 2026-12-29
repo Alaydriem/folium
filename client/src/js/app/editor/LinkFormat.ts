@@ -1,5 +1,4 @@
-import { syntaxTree } from "@codemirror/language";
-import type { EditorState } from "@codemirror/state";
+import { Facet, type EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ChosenLines } from "./ChosenLines";
 import { MarkSpans } from "./MarkSpans";
@@ -10,18 +9,24 @@ export class LinkFormat {
     private static readonly CLOSED =
         /^(FencedCode|CodeBlock|InlineCode|HTMLBlock|Image|Autolink|URL)$/;
 
+    // What takes the chosen words to the picker instead, as on a phone. It says whether it did.
+    static readonly picks = Facet.define<(view: EditorView) => boolean>();
+
     static can(state: EditorState): boolean {
         return !state.readOnly && LinkFormat.#words(state) !== null;
     }
 
-    static oneLine(state: EditorState): boolean {
-        return ChosenLines.of(state).length === 1;
+    // The words that a link of the chosen text holds, and the range that it takes the place of.
+    // Null where the text cannot be the words of a link.
+    static words(state: EditorState): { from: number; to: number; text: string } | null {
+        return state.selection.main.empty ? null : LinkFormat.#words(state);
     }
 
     static make(view: EditorView): boolean {
-        const state = ParsedState.upTo(view.state, view.state.selection.main.to) ?? view.state;
+        const { state } = view;
         const words = state.readOnly ? null : LinkFormat.#words(state);
         if (!words) return false;
+        if (state.facet(LinkFormat.picks).some((pick) => pick(view))) return true;
         const { from, to, text } = words;
         view.dispatch({
             changes: { from, to, insert: `[[${text}]]` },
@@ -33,6 +38,8 @@ export class LinkFormat {
 
     // The range that becomes the link and its words, or null where a link would be broken.
     static #words(state: EditorState): { from: number; to: number; text: string } | null {
+        const tree = ParsedState.tree(state);
+        if (!tree) return null;
         const { main } = state.selection;
         const lines = ChosenLines.of(state);
         if (lines.length > 1) return null;
@@ -55,7 +62,7 @@ export class LinkFormat {
         const meets = (low: number, high: number) =>
             main.empty ? low < start && start < high : low < end && high > start;
         let open = true;
-        syntaxTree(state).iterate({
+        tree.iterate({
             from: line.from,
             to: line.to,
             enter: ({ name, from: low, to: high, node }) => {

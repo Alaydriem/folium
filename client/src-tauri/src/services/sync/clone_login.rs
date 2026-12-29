@@ -36,11 +36,11 @@ impl CloneLogin {
     pub fn refusal(&self) -> &'static str {
         match self {
             Self::SshKey => {
-                "The server did not accept an SSH key. Load a key that can see this repo into \
+                "The server did not accept an SSH key. Load a key that can see this repository into \
                  your SSH agent and try again."
             }
             Self::Token => "The server refused the access token. Check the token and try again.",
-            Self::Nothing => "This repo needs an access token.",
+            Self::Nothing => "This repository needs an access token.",
         }
     }
 }

@@ -33,9 +33,13 @@ async fn a_root_inside_or_around_another_repo_is_refused() {
             AddRepo::Open {
                 root: root.clone(),
                 sync: false,
+                make: false,
             },
             AddRepo::New {
                 root: Some(root.clone()),
+                name: None,
+                dye: None,
+                icon: None,
             },
             AddRepo::Clone {
                 url: "https://example.invalid/a.git".to_string(),
@@ -43,10 +47,11 @@ async fn a_root_inside_or_around_another_repo_is_refused() {
                 token: None,
                 clone_id: String::new(),
                 sync: false,
+                waiting: None,
             },
         ] {
             let error = fixture.repos.add(request).await.unwrap_err().to_string();
-            assert!(error.contains("repo"), "{error}");
+            assert!(error.contains("another notebook of the list"), "{error}");
         }
     }
     assert_eq!(fixture.repos.list().await.unwrap().len(), 1);
@@ -97,6 +102,11 @@ async fn app_settings_are_kept() {
         device_name: "Desk".to_string(),
         show_marks: true,
         external_content: false,
+        keep_running: false,
+        start_with_system: true,
+        sync_paused: false,
+        relay_address: None,
+        ideas_repo: None,
         author_name: Some("A".to_string()),
         author_email: None,
     };
@@ -108,6 +118,22 @@ async fn app_settings_are_kept() {
         .unwrap();
 
     assert_eq!(fixture.repos.app_settings().await.unwrap(), settings);
+}
+
+// An install from before the two settings, and one with no settings file yet.
+#[tokio::test]
+async fn folium_keeps_running_and_does_not_start_by_itself_unless_told() {
+    let fixture = Fixture::new();
+    let fresh = fixture.repos.app_settings().await.unwrap();
+    assert!(fresh.keep_running);
+    assert!(!fresh.start_with_system);
+
+    let old = r#"{"device_name":"Desk","show_marks":false,"author_name":null,"author_email":null}"#;
+    fs::write(fixture.data.join("settings.json"), old).unwrap();
+
+    let read = fixture.repos.app_settings().await.unwrap();
+    assert!(read.keep_running);
+    assert!(!read.start_with_system);
 }
 
 #[tokio::test]
@@ -174,7 +200,11 @@ async fn a_folder_that_is_added_again_gets_its_id_and_trash_back() {
     let root = fixture.root.to_string_lossy().into_owned();
     let added = fixture
         .repos
-        .add(AddRepo::Open { root, sync: false })
+        .add(AddRepo::Open {
+            root,
+            sync: false,
+            make: false,
+        })
         .await
         .unwrap();
 
@@ -204,6 +234,7 @@ async fn the_plain_form_of_a_root_finds_the_former_id() {
         .add(AddRepo::Open {
             root: plain,
             sync: false,
+            make: false,
         })
         .await
         .unwrap();
@@ -262,6 +293,9 @@ async fn a_repo_in_another_place_keeps_its_full_path() {
     let root = root.to_string_lossy().into_owned();
     let request = AddRepo::New {
         root: Some(root.clone()),
+        name: None,
+        dye: None,
+        icon: None,
     };
 
     app.service().add(request).await.unwrap();
@@ -295,7 +329,11 @@ async fn a_removed_own_repo_gets_its_id_back_after_a_move() {
     let root = root.to_string_lossy().into_owned();
     let again = app
         .service()
-        .add(AddRepo::Open { root, sync: false })
+        .add(AddRepo::Open {
+            root,
+            sync: false,
+            make: false,
+        })
         .await
         .unwrap();
     assert_eq!(again.id, added.id);
@@ -313,7 +351,11 @@ async fn an_old_key_of_a_removed_repo_is_still_found() {
     let root = root.to_string_lossy().into_owned();
     let added = app
         .service()
-        .add(AddRepo::Open { root, sync: false })
+        .add(AddRepo::Open {
+            root,
+            sync: false,
+            make: false,
+        })
         .await
         .unwrap();
 
@@ -330,4 +372,53 @@ async fn a_drive_inside_a_stored_path_is_refused() {
 
         assert!(app.service().list().await.is_err(), "{stored}");
     }
+}
+
+// A list from a later version: it names a color and a value that this version does not know.
+#[tokio::test]
+async fn what_a_later_version_saved_stays_in_the_list() {
+    let fixture = Fixture::new();
+    let file = fixture.data.join("repos.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&file).unwrap()).unwrap() };
+    let mut list = read();
+    list[0]["settings"]["dye"] = "Mauve".into();
+    list[0]["settings"]["later"] = serde_json::json!({ "rows": 3 });
+    fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+
+    let mut settings = fixture.repos.get(Fixture::REPO).await.unwrap().settings;
+    assert_eq!(settings.dye.as_deref(), Some("Mauve"));
+    settings.inbox_folder = "Ideas".to_string();
+    // A page that does not carry the value back.
+    settings.other.clear();
+    fixture
+        .repos
+        .update(Fixture::REPO, "Garden".to_string(), settings)
+        .await
+        .unwrap();
+
+    let kept = &read()[0]["settings"];
+    assert_eq!(kept["inbox_folder"], "Ideas");
+    assert_eq!(kept["dye"], "Mauve");
+    assert_eq!(kept["later"]["rows"], 3);
+}
+
+#[tokio::test]
+async fn a_new_color_leaves_an_older_version_one_that_it_knows() {
+    let fixture = Fixture::new();
+    let mut settings = fixture.repos.get(Fixture::REPO).await.unwrap().settings;
+    settings.dye = Some("Teal".to_string());
+    settings.icon = Some("plant".to_string());
+
+    fixture
+        .repos
+        .update(Fixture::REPO, "Garden".to_string(), settings)
+        .await
+        .unwrap();
+
+    let file = fs::read(fixture.data.join("repos.json")).unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    assert_eq!(list[0]["settings"]["color"], "Blue");
+    assert_eq!(list[0]["settings"]["dye"], "Teal");
+    assert_eq!(list[0]["settings"]["icon"], "plant");
 }

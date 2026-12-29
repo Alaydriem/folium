@@ -5,17 +5,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
-    ArtifactListing, ArtifactProtocol, ArtifactStorage, PlatformBlock, PreviewService,
-    PreviewWindow,
+    ArtifactListing, ArtifactProtocol, ArtifactStorage, PlatformBlock, PreviewAhead,
+    PreviewService, PreviewWindow,
 };
 use crate::app_paths::AppPaths;
-use crate::services::files::FileService;
+use crate::events::EventBus;
+use crate::services::files::{FileService, TreeBuilder};
 use crate::services::repos::RepoService;
 use common::response::ArtifactAccess;
 use common::structs::{ArtifactItem, EntryKind, RepoPath};
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_curia::curia;
+use tokio_util::sync::CancellationToken;
 
 pub struct ArtifactService {
     repos: Arc<RepoService>,
@@ -36,11 +38,16 @@ impl ArtifactService {
         storage: Arc<ArtifactStorage>,
     ) -> Self {
         let protocol = ArtifactProtocol::new_shared(repos.clone());
-        // A picture is taken only on Windows.
+        // No picture is taken on Linux.
         let previews = Arc::new(PreviewService::new(
             paths.cache_dir.join("previews"),
             PreviewWindow::new(handle),
-            cfg!(windows),
+            cfg!(any(
+                windows,
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios"
+            )),
         ));
         Self {
             window_external: AtomicBool::new(false),
@@ -62,6 +69,21 @@ impl ArtifactService {
         Arc::new(Self::new(handle, paths, repos, files, storage))
     }
 
+    // The work that makes the pictures before a list asks for them. The app runs it.
+    pub fn ahead(
+        &self,
+        events: EventBus,
+        shutdown: CancellationToken,
+    ) -> PreviewAhead<PreviewWindow> {
+        PreviewAhead::new(
+            self.repos.clone(),
+            self.protocol.clone(),
+            self.previews.clone(),
+            events,
+            shutdown,
+        )
+    }
+
     pub async fn list(&self, repo_id: &str) -> Result<Vec<ArtifactItem>, anyhow::Error> {
         let root = self.repos.root(repo_id)?;
         let previews = self.previews.clone();
@@ -73,17 +95,27 @@ impl ArtifactService {
             Self::count_missing(&storage, &repo_id, &root);
             let pages: Vec<RepoPath> = items
                 .iter()
-                .filter(|item| item.kind == EntryKind::Artifact)
-                .filter_map(|item| RepoPath::new(&item.path).ok())
+                .filter_map(|item| {
+                    let path = RepoPath::new(&item.path).ok()?;
+                    previews
+                        .pictured(item.kind, &path.to_path(&root))
+                        .then_some(path)
+                })
                 .collect();
             previews.sweep(&repo_id, &pages);
             for item in &mut items {
                 let path = RepoPath::new(&item.path)?;
-                // A picture is its own preview, and a PDF file has none.
-                item.preview = match item.kind {
-                    EntryKind::Image => protocol.file_url(&repo_id, &path).ok(),
-                    EntryKind::Artifact => previews.cached(&repo_id, &path, &path.to_path(&root)),
-                    _ => None,
+                // A small picture is its own preview, and a PDF file has none.
+                (item.preview, item.waits) = match item.kind {
+                    EntryKind::Image => {
+                        let own = protocol.file_url(&repo_id, &path).ok();
+                        previews.shown(&repo_id, &path, &path.to_path(&root), own)
+                    }
+                    EntryKind::Artifact => (
+                        previews.cached(&repo_id, &path, &path.to_path(&root)),
+                        false,
+                    ),
+                    _ => (None, false),
                 };
             }
             Ok(items)
@@ -115,15 +147,41 @@ impl ArtifactService {
         }
     }
 
-    // The address of the picture of a page, which is taken now when none is kept.
+    // The address of the picture of a page or of a large picture file, which is taken now when
+    // none is kept. For a picture file that needs no copy, the file's own. An error says that no
+    // copy of a large picture will be made.
     pub async fn preview(
         &self,
         repo_id: &str,
         path: RepoPath,
     ) -> Result<Option<String>, anyhow::Error> {
-        let url = self.protocol.preview_url(repo_id, &path)?;
         let file = self.files.absolute(repo_id, path.clone()).await?;
-        Ok(self.previews.preview(repo_id, &path, &file, &url).await)
+        if TreeBuilder::kind(path.as_str()) != EntryKind::Image {
+            let url = self.protocol.preview_url(repo_id, &path)?;
+            return Ok(self.previews.ask(repo_id, &path, &file, &url).await);
+        }
+        let own = self.protocol.file_url(repo_id, &path)?;
+        let previews = self.previews.clone();
+        let (id, asked, at) = (repo_id.to_string(), path.clone(), file.clone());
+        let (shown, waits) =
+            tokio::task::spawn_blocking(move || previews.shown(&id, &asked, &at, Some(own)))
+                .await?;
+        if !waits {
+            return match shown {
+                Some(address) => Ok(Some(address)),
+                None => Err(anyhow::anyhow!("no copy of the picture can be made")),
+            };
+        }
+        let url = self.protocol.copy_url(repo_id, &path)?;
+        let made = self.previews.ask(repo_id, &path, &file, &url).await;
+        if made.is_none() {
+            let previews = self.previews.clone();
+            let id = repo_id.to_string();
+            if tokio::task::spawn_blocking(move || previews.gave_up(&id, &path, &file)).await? {
+                anyhow::bail!("no copy of the picture can be made");
+            }
+        }
+        Ok(made)
     }
 
     pub async fn access(

@@ -7,8 +7,8 @@ export class CloneFlow {
     static SIZES = { desktop: [1280, 800], phone: [390, 844] };
 
     async form(s) {
-        await s.page.getByRole("button", { name: "Repos and settings" }).click();
-        await s.page.getByRole("button", { name: "Clone from a link" }).first().click();
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
+        await s.page.getByRole("button", { name: "Clone a notebook" }).first().click();
     }
 
     async pictures(s, name) {
@@ -30,9 +30,12 @@ export class CloneFlow {
                     ...(await s.app.invoke("get_app_settings")),
                     author_name: "E2E",
                     author_email: "e2e@example.invalid",
+                    // The settings page behind the form shows it in the pictures.
+                    device_name: "E2E PC",
                 },
             });
             await this.watch(s, server);
+            await s.leaveServer("orchard");
         } finally {
             await server.stop();
         }

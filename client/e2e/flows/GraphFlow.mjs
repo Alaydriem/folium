@@ -72,6 +72,8 @@ export class GraphFlow {
 
     async run(s) {
         await s.useRepo("garden");
+        // The graph of one notebook is what is tested here.
+        await s.notebook("shed", false);
         await s.view("Graph");
         const canvas = s.page.locator("canvas:visible").first();
         await canvas.waitFor();
@@ -104,5 +106,6 @@ export class GraphFlow {
         await s.page.waitForTimeout(1000);
         await s.shot("graph-after-restart");
         await this.steps(s);
+        await s.notebook("shed", true);
     }
 }

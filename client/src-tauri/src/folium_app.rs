@@ -5,8 +5,15 @@ use crate::app_setup::AppSetup;
 use crate::app_state::AppState;
 use crate::commands;
 use crate::services::artifacts::ArtifactGuard;
+#[cfg(target_os = "ios")]
+use crate::services::artifacts::PreviewApple;
+#[cfg(target_os = "android")]
+use crate::services::artifacts::PreviewPhone;
 #[cfg(desktop)]
 use crate::services::artifacts::PreviewWindow;
+use crate::tray::Background;
+#[cfg(desktop)]
+use crate::tray::SignIn;
 
 // Builds the Tauri app and runs it until it exits.
 #[derive(Default)]
@@ -25,6 +32,20 @@ impl FoliumApp {
         for window in &mut context.config_mut().app.windows {
             window.create = false;
         }
+        // Before anything reads the identifier: folders, single start and keyring follow it.
+        #[cfg(feature = "test-instance")]
+        if let Some(name) = std::env::var_os(crate::test_instance::TestInstance::VARIABLE) {
+            let identifier = &mut context.config_mut().identifier;
+            *identifier = crate::test_instance::TestInstance::identifier(identifier, &name)
+                .expect("the name of the test instance is not usable");
+        }
+        // After a sign-in the window is made hidden, and the setup decides whether it stays so.
+        #[cfg(desktop)]
+        if SignIn::started(std::env::args_os()) {
+            for window in &mut context.config_mut().app.windows {
+                window.visible = false;
+            }
+        }
         context
     }
 
@@ -36,14 +57,14 @@ impl FoliumApp {
         #[cfg(desktop)]
         {
             builder = builder
-                .plugin(tauri_plugin_single_instance::init(
-                    |app, _args, _cwd| match app.get_webview_window("main") {
-                        Some(window) => {
-                            let _ = window.set_focus();
-                        }
-                        None => curia::warn!("second instance launched with no main window"),
-                    },
-                ))
+                .plugin(tauri_plugin_single_instance::init(|app, args, folder| {
+                    Background::started_again(app, &args, &folder)
+                }))
+                .plugin(
+                    tauri_plugin_autostart::Builder::new()
+                        .args([SignIn::ARGUMENT])
+                        .build(),
+                )
                 .plugin(tauri_plugin_process::init())
                 .on_window_event(|window, event| {
                     if matches!(event, tauri::WindowEvent::Destroyed) && window.label() == "main" {
@@ -63,13 +84,18 @@ impl FoliumApp {
 
         #[cfg(target_os = "android")]
         {
-            builder = builder.plugin(tauri_plugin_phone_sync::PhoneSync::init());
+            builder = builder
+                .plugin(tauri_plugin_page_picture::PagePicture::init())
+                .plugin(tauri_plugin_phone_sync::PhoneSync::init());
         }
 
         let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
             commands::repo::list_repos,
             commands::repo::add_repo,
-            commands::repo::folder_syncs,
+            commands::repo::list_waiting_repos,
+            commands::repo::remove_waiting_repo,
+            commands::repo::look_at_folder,
+            commands::repo::notebook_place,
             commands::repo::cancel_clone,
             commands::repo::remove_repo,
             commands::repo::update_repo,
@@ -80,6 +106,7 @@ impl FoliumApp {
             commands::repo::set_app_settings,
             commands::repo::git_identity,
             commands::file::list_tree,
+            commands::file::count_notes,
             commands::file::open_document,
             commands::file::save_document,
             commands::file::merge_document,
@@ -98,7 +125,6 @@ impl FoliumApp {
             commands::trash::list_trash,
             commands::trash::restore_trash,
             commands::link::note_links,
-            commands::link::link_choices,
             commands::link::resolve_link,
             commands::link::append_link,
             commands::link::link_to,
@@ -109,8 +135,16 @@ impl FoliumApp {
             commands::look::look_set_folder,
             commands::look::look_set_pin,
             commands::look::look_set_cover,
+            commands::look::look_mark_set,
+            commands::look::look_choose_set_cover,
             commands::search::search,
+            commands::relay::join_relay,
+            commands::relay::leave_relay,
+            commands::relay::relay_state,
+            commands::relay::relay_device_code,
             commands::sync::sync_now,
+            commands::sync::connect_sync,
+            commands::sync::cancel_connect,
             commands::sync::get_sync_state,
             commands::sync::get_sync_trouble,
             commands::sync::take_open_sync,
@@ -121,7 +155,12 @@ impl FoliumApp {
             commands::sync::keep_hidden,
             commands::sync::sync_history,
             commands::sync::note_dates,
+            commands::sync::note_versions,
+            commands::sync::note_version,
+            commands::sync::bring_back_version,
+            commands::sync::undo_bring_back,
             commands::sync::restore_version,
+            commands::sync::note_left,
             commands::artifact::list_artifacts,
             commands::artifact::artifact_access,
             commands::artifact::artifact_preview,
@@ -132,9 +171,18 @@ impl FoliumApp {
             commands::artifact::artifact_storage_clear,
             commands::artifact::file_url,
             commands::remote_image::load_remote_image,
+            commands::background::window_stays,
+            commands::background::hide_window,
+            commands::background::show_window,
+            commands::background::quit_app,
+            commands::background::listens_for_quit,
+            commands::background::quit_taken,
+            commands::background::saved_for_end,
+            commands::background::restart_app,
         ];
 
         let result = builder
+            .manage(Background::new())
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_curia::init())
             .plugin(tauri_plugin_keyring::init())
@@ -190,6 +238,7 @@ impl FoliumApp {
                     event: tauri::WindowEvent::Suspended,
                     ..
                 } => {
+                    PreviewPhone::on_screen(false);
                     if let Some(state) = handle.try_state::<AppState>() {
                         state.left();
                     }
@@ -200,8 +249,26 @@ impl FoliumApp {
                     event: tauri::WindowEvent::Suspended,
                     ..
                 } => {
+                    PreviewApple::left();
                     if let Some(state) = handle.try_state::<AppState>() {
                         state.backgrounded();
+                    }
+                }
+                // Not in a start in the background: the app counts as away until it is seen.
+                #[cfg(target_os = "ios")]
+                RunEvent::Ready => {
+                    PreviewApple::shown();
+                }
+                // After a panel over the app closes, iOS tells only that the app has the focus.
+                #[cfg(target_os = "ios")]
+                RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::Focused(true),
+                    ..
+                } => {
+                    if PreviewApple::shown()
+                        && let Some(state) = handle.try_state::<AppState>()
+                    {
+                        state.resumed();
                     }
                 }
                 #[cfg(mobile)]
@@ -209,10 +276,17 @@ impl FoliumApp {
                     event: tauri::WindowEvent::Resumed,
                     ..
                 } => {
+                    #[cfg(target_os = "android")]
+                    PreviewPhone::on_screen(true);
+                    #[cfg(target_os = "ios")]
+                    PreviewApple::entered();
                     if let Some(state) = handle.try_state::<AppState>() {
                         state.resumed();
                     }
                 }
+                // A click on the icon in the Dock.
+                #[cfg(target_os = "macos")]
+                RunEvent::Reopen { .. } => Background::show(handle),
                 RunEvent::Exit => {
                     if let Some(state) = handle.try_state::<AppState>() {
                         tauri::async_runtime::block_on(state.stop());

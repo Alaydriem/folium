@@ -25,6 +25,7 @@ pub mod text_diff;
 pub mod text_merge;
 pub mod text_merger;
 pub mod tree_builder;
+pub mod version_diff;
 
 pub use atomic_file::AtomicFile;
 pub use disk_state::DiskState;
@@ -53,3 +54,4 @@ pub use text_diff::TextDiff;
 pub use text_merge::TextMerge;
 pub use text_merger::TextMerger;
 pub use tree_builder::TreeBuilder;
+pub use version_diff::VersionDiff;

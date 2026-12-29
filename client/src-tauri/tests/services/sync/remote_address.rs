@@ -19,7 +19,7 @@ use super::git::sandbox::Sandbox;
 
 const TOKEN: &str = "made-up-Token-value";
 const OTHER_NOTES: &str = "This address already holds other notes. Folium did not change \
-     anything. Use an empty repo, or clone this one instead.";
+     anything. Use an empty repository, or clone this one instead.";
 
 // The app of one device with one repo that has no remote yet.
 struct Desk<'a> {
@@ -32,7 +32,16 @@ struct Desk<'a> {
 impl<'a> Desk<'a> {
     // A repo as "New repo" makes it: no commit, no remote.
     async fn new(sandbox: &'a Sandbox) -> Self {
-        Self::add(sandbox, AddRepo::New { root: None }).await
+        Self::add(
+            sandbox,
+            AddRepo::New {
+                root: None,
+                name: None,
+                dye: None,
+                icon: None,
+            },
+        )
+        .await
     }
 
     // A git repo with these notes committed and no remote.
@@ -47,6 +56,7 @@ impl<'a> Desk<'a> {
         let request = AddRepo::Open {
             root: root.to_string_lossy().into_owned(),
             sync: false,
+            make: false,
         };
         Self::add(sandbox, request).await
     }
@@ -59,6 +69,15 @@ impl<'a> Desk<'a> {
             Arc::new(SyncHostType::None),
         );
         let repo = core.repos.add(request).await.expect("add");
+        // Off, so that these tests see what a first address does.
+        let mut settings = repo.settings.clone();
+        settings.sync_on = false;
+        settings.sync_branch = None;
+        let repo = core
+            .repos
+            .update(&repo.id, repo.name, settings)
+            .await
+            .expect("off");
         let root = PathBuf::from(&repo.root);
         Self {
             sandbox,
@@ -131,7 +150,7 @@ impl<'a> Desk<'a> {
 
     fn idle(state: &SyncState) {
         assert!(
-            matches!(state, SyncState::Idle { at_ms: Some(_) }),
+            matches!(state, SyncState::Idle { at_ms: Some(_), .. }),
             "{state:?}"
         );
     }
@@ -450,6 +469,7 @@ async fn a_clone_address_that_can_be_read_in_two_ways_is_refused() {
             token: None,
             clone_id: "one".to_string(),
             sync: false,
+            waiting: None,
         };
         let error = desk.core.repos.add(request).await.expect_err(address);
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { LayoutResets } from "../../js/app/graph/LayoutResets";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
     import PhoneTop from "../look/panels/PhoneTop.svelte";
     import Glyph from "../look/parts/Glyph.svelte";
@@ -11,42 +12,52 @@
 
     interface Props {
         target: TabTarget;
-        // The text of a note has moved up under this bar.
-        scrolled?: boolean;
     }
-    let { target, scrolled = false }: Props = $props();
+    let { target }: Props = $props();
 
     const services = ShellContext.use();
     const phone = PhoneContext.find()!;
     const menus = new PhoneMenus(services);
-    const { looks } = services.looks;
-    const { trees } = services.tree;
-    const graphs = NoteGraphRequests.shared.open;
+    const { repos } = services.repos;
+    const { reading } = phone;
+    const reset = LayoutResets.shared.offered;
 
     const note = $derived(target.kind === "note");
-    // The artifacts have their own heading, and a page of one has the bar of its screen.
-    const bare = $derived(target.kind === "artifact");
-    const cover = $derived(note ? $looks[target.repoId]?.coverOf(target.path ?? "") : null);
-    // The buttons lie on the picture until the text comes under them.
-    const pictured = $derived(!!cover && !!$trees[target.repoId]?.paths.has(cover));
-    // The graph of the note lies over the picture, and has its own tools at the top.
-    const graphed = $derived($graphs.has(NoteGraphRequests.key(target.repoId, target.path ?? "")));
-    const over = $derived(pictured && !scrolled && !graphed);
+    // An artifact, a picture, a set and the History of a note have the bar of their screen.
+    const bare = $derived(["artifact", "image", "set", "versions"].includes(target.kind));
+    const read = $derived(
+        note && $reading?.key === NoteGraphRequests.key(target.repoId, target.path ?? "")
+            ? $reading
+            : null,
+    );
     const title = $derived.by(() => {
-        if (target.kind === "note") return scrolled ? TabLook.name(target.path ?? "") : "";
-        if (target.kind === "image") return TabLook.name(target.path ?? "");
+        if (note) return TabLook.name(target.path ?? "");
         if (target.kind === "sync") return "Sync";
+        if (target.kind === "setup") return "Set up sync";
         if (target.kind === "history") return "Sync history";
-        return target.kind === "repos" ? "Repos" : "";
+        return target.kind === "repos" ? "Settings" : "";
     });
+    // A note at the top of its repo shows the name of the repo.
+    const folder = $derived(
+        note
+            ? TabLook.folders(target.path ?? "") ||
+                  ($repos.find((repo) => repo.id === target.repoId)?.name ?? "")
+            : "",
+    );
     const main = $derived(target.kind === "library" || target.kind === "graph");
+
+    function headings(): void {
+        // A field that keeps the focus would keep the keyboard over the sheet.
+        (document.activeElement as HTMLElement | null)?.blur();
+        phone.showHeadings(target.repoId, target.path ?? "");
+    }
 
     function more(event: MouseEvent): void {
         const path = target.path ?? "";
         const entry = {
             path,
             name: path.slice(path.lastIndexOf("/") + 1),
-            kind: note ? ("Note" as const) : ("Image" as const),
+            kind: "Note" as const,
             modified_ms: 0,
             note_count: 0,
             ignored: false,
@@ -57,62 +68,74 @@
             event,
             TabLook.name(path),
             menus.entry(target.repoId, entry),
-            { detail: TabLook.folders(path), kind: note ? "note" : "image" },
+            { detail: TabLook.folders(path), kind: "note" },
         );
     }
 </script>
 
-{#snippet round(label: string, glyph: "back" | "info" | "more", onclick: (e: MouseEvent) => void)}
-    <RoundButton
-        kind={over ? "raised" : "plain"}
-        aria-label={label}
-        aria-haspopup={glyph === "more" ? "menu" : undefined}
-        {onclick}
-    >
-        {#snippet icon()}<Glyph name={glyph} color="currentColor" />{/snippet}
-    </RoundButton>
-{/snippet}
-
-{#snippet back()}
-    {@render round("Back", "back", () => void phone.back())}
-{/snippet}
-
 {#snippet end()}
     {#if main}
-        <RoundButton aria-label="Search" onclick={() => services.search()} />
-    {:else if note || target.kind === "image"}
-        {#if note}
-            {@render round("Note details", "info", () =>
-                phone.showRelations(target.repoId, target.path ?? ""),
-            )}
+        {#if target.kind === "graph" && $reset}
+            <RoundButton aria-label="Reset layout" onclick={$reset}>
+                {#snippet icon()}<Glyph name="sync" color="currentColor" />{/snippet}
+            </RoundButton>
         {/if}
-        {@render round("More", "more", more)}
+        <RoundButton aria-label="Search" onclick={() => services.search()} />
+    {:else if note}
+        <RoundButton
+            aria-label="Note details"
+            onclick={() => phone.showRelations(target.repoId, target.path ?? "")}
+        >
+            {#snippet icon()}<Glyph name="info" color="currentColor" />{/snippet}
+        </RoundButton>
+        <RoundButton aria-label="More" aria-haspopup="menu" onclick={more}>
+            {#snippet icon()}<Glyph name="more" color="currentColor" />{/snippet}
+        </RoundButton>
     {/if}
 {/snippet}
 
 {#if !bare}
-    <div class={["bar", { over }]}>
+    <div class="bar" {@attach services.drag?.bar}>
         {#if main}
             <PhoneTop kind="home" title={target.kind === "graph" ? "Graph" : "Artifacts"} {end} />
         {:else}
-            <PhoneTop {title} {back} {end} />
+            <PhoneTop
+                {title}
+                line={read?.heading || folder}
+                cut={read?.heading ? "end" : "start"}
+                onback={() => void phone.back()}
+                onheadings={read?.headings ? headings : undefined}
+                {end}
+            />
+        {/if}
+        {#if note}
+            <div class="progress" aria-hidden="true" data-part={read?.part ?? 0}>
+                <div style:width="{(read?.part ?? 0) * 100}%"></div>
+            </div>
         {/if}
     </div>
 {/if}
 
 <style>
     .bar {
+        position: relative;
         display: flex;
         flex: none;
-        padding: 0 var(--size-18);
+        padding: 0 var(--inset-phone);
         background: var(--color-surface);
     }
 
-    /* The note starts under the bar, and its picture shows through. */
-    .over {
-        position: relative;
-        z-index: 1;
-        margin-bottom: calc(-1 * var(--size-52));
-        background: transparent;
+    .progress {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        height: var(--size-3);
+        background: var(--color-hair);
+    }
+
+    .progress div {
+        height: 100%;
+        background: var(--color-accent);
     }
 </style>

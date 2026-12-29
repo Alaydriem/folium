@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use common::errors::SyncError;
 use common::structs::Repo;
 use common::structs::sync::backend::{
-    Author, Credentials, IncomingChanges, MergeReport, PushResult, ScanResult, StopFlag,
+    Author, Credentials, IncomingChanges, MergeReport, PushResult, PushWatch, ScanResult, StopFlag,
 };
 use common::traits::SyncBackend;
 use tauri_plugin_curia::curia;
@@ -12,6 +12,7 @@ use tauri_plugin_curia::curia;
 use super::backend_slot::BackendSlot;
 use super::merge_step::MergeStep;
 use super::open_question::OpenQuestion;
+use super::quiet_login::QuietLogin;
 use super::repo_files::RepoFiles;
 use super::retry_rule::RetryRule;
 use super::run_outcome::RunOutcome;
@@ -28,6 +29,9 @@ pub(crate) struct SyncRun<'a> {
     device: String,
     record: SyncRecord,
     stop: StopFlag,
+    watch: PushWatch,
+    // Set for a setup, which tries the token that was typed and no other login.
+    typed_only: bool,
     // The change of the mark, and the time, when the files were read last.
     change: u64,
     read_ms: u64,
@@ -43,7 +47,13 @@ impl<'a> SyncRun<'a> {
     // A bound for a repo that another program keeps changing.
     const ROUNDS: u32 = 8;
 
-    pub fn new(context: &'a SyncContext, repo: Repo, stop: StopFlag) -> Self {
+    pub fn new(
+        context: &'a SyncContext,
+        repo: Repo,
+        stop: StopFlag,
+        watch: PushWatch,
+        typed_only: bool,
+    ) -> Self {
         Self {
             context,
             root: PathBuf::from(&repo.root),
@@ -51,6 +61,8 @@ impl<'a> SyncRun<'a> {
             repo,
             device: String::new(),
             stop,
+            watch,
+            typed_only,
             change: 0,
             read_ms: 0,
             waiting: None,
@@ -60,11 +72,13 @@ impl<'a> SyncRun<'a> {
         }
     }
 
-    pub async fn run(mut self) -> RunOutcome {
+    // The second value is the fault of a run that did not come to its end.
+    pub async fn run(mut self) -> (RunOutcome, Option<SyncError>) {
         let done = self.steps().await;
         if matches!(done, Err(SyncError::UnrelatedHistories)) {
             self.read_again().await;
         }
+        let fault = done.as_ref().err().cloned();
         let outcome = match done {
             Ok(outcome) => outcome,
             // A drive that goes away during a sync shows as any other fault.
@@ -74,6 +88,9 @@ impl<'a> SyncRun<'a> {
                 RunOutcome::Done
             }
             Err(e) => {
+                if matches!(e, SyncError::Auth | SyncError::Forbidden) {
+                    self.context.slot(&self.repo.id).login.lock().kept = None;
+                }
                 // On a phone a stop is part of each day.
                 if e == SyncError::Stopped {
                     curia::info!("a sync was stopped", { "repo_id": self.repo.id.clone() });
@@ -92,7 +109,31 @@ impl<'a> SyncRun<'a> {
         };
         self.mark(&outcome);
         self.context.store.save(&self.repo.id, &self.record);
-        outcome
+        (outcome, fault)
+    }
+
+    // The first part of a sync alone: what changed gets its version, after the same checks.
+    // The mark of unsent work stays, so the next sync sends it.
+    pub async fn keep(mut self) {
+        let kept = async {
+            if !self.root.is_dir() {
+                return Ok(());
+            }
+            let mut backend = BackendSlot::open(self.root.clone()).await?;
+            self.prepare(&mut backend).await?;
+            self.commit_local(&mut backend).await?;
+            Ok::<_, SyncError>(())
+        }
+        .await;
+        match kept {
+            Ok(()) => {}
+            Err(SyncError::AuthorMissing) => self.record.author_missing = true,
+            Err(e) => curia::warn!("a version was not kept", {
+                "repo_id": self.repo.id.clone(),
+                "error": e.to_string(),
+            }),
+        }
+        self.context.store.save(&self.repo.id, &self.record);
     }
 
     // The server can be emptied or repaired. What was fetched from it would then stop every
@@ -132,6 +173,7 @@ impl<'a> SyncRun<'a> {
                 return Ok(RunOutcome::Stopped);
             }
             backend.call(|b| b.fetch()).await?;
+            self.keep_login(&mut backend).await?;
             self.context.reached(SyncStep::Fetched);
             if self.stopping() {
                 return Ok(RunOutcome::Stopped);
@@ -173,9 +215,15 @@ impl<'a> SyncRun<'a> {
             drop(held);
             // Only the commit that was checked goes, and no later one.
             let pushed = match outgoing.tip {
-                Some(tip) => backend.call(move |b| b.push(&tip)).await?,
+                Some(tip) => {
+                    let watch = self.watch.clone();
+                    backend.call(move |b| b.push(&tip, &watch)).await?
+                }
                 None => PushResult::UpToDate,
             };
+            if pushed == PushResult::Pushed {
+                self.context.mark_pushed(&self.repo.id);
+            }
             match pushed {
                 PushResult::Pushed | PushResult::UpToDate | PushResult::NoRemote => {
                     self.context.reached(SyncStep::Pushed);
@@ -190,6 +238,16 @@ impl<'a> SyncRun<'a> {
             }
         }
         Ok(Self::failed(StateText::CHANGING))
+    }
+
+    // The looks use what the helper gave to a sync that the server took.
+    async fn keep_login(&self, backend: &mut BackendSlot) -> Result<(), SyncError> {
+        let kept = backend.call(|b| Ok(b.helper_login())).await?;
+        *self.context.slot(&self.repo.id).login.lock() = QuietLogin {
+            kept,
+            wanted: false,
+        };
+        Ok(())
     }
 
     async fn prepare(&mut self, backend: &mut BackendSlot) -> Result<(), SyncError> {
@@ -213,8 +271,12 @@ impl<'a> SyncRun<'a> {
             .zip(settings.author_email)
             .map(|(name, email)| Author { name, email });
         let stop = self.stop.clone();
+        let typed_only = self.typed_only;
         backend
             .call(move |b| {
+                if typed_only {
+                    b.ask_no_helper();
+                }
                 b.set_stop(stop);
                 b.set_author(author);
                 b.set_credentials(Credentials {
@@ -234,6 +296,7 @@ impl<'a> SyncRun<'a> {
     async fn ready(&mut self, backend: &mut BackendSlot) -> Result<Option<RunOutcome>, SyncError> {
         let state = backend.call(|b| b.lock_state()).await?;
         self.has_remote = state.has_remote;
+        self.context.slot(&self.repo.id).status.lock().local = Some(!state.has_remote);
         if let Some(busy) = state.busy {
             return Ok(Some(RunOutcome::Busy(StateText::busy(busy))));
         }

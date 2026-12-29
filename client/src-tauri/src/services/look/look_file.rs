@@ -55,9 +55,13 @@ impl LookFile {
         self.change_if(|items| items.moved(from, to))
     }
 
-    // For a deleted file or folder. True when it wrote.
-    pub fn unpin(&self, path: &RepoPath) -> Result<bool, anyhow::Error> {
-        self.change_if(|items| items.unpin(path))
+    // For deleted files and folders. True when it wrote.
+    pub fn deleted(&self, paths: &[RepoPath]) -> Result<bool, anyhow::Error> {
+        self.change_if(|items| {
+            paths
+                .iter()
+                .fold(false, |changed, path| items.deleted(path) | changed)
+        })
     }
 
     // Writes only when the action says that it changed something. A damaged file stays as it is.

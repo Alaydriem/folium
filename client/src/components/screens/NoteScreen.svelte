@@ -1,6 +1,7 @@
 <script module lang="ts">
     import { HeadingRequests } from "../../js/app/editor/HeadingRequests";
     import { NoteHandOvers } from "../../js/app/editor/NoteHandOvers";
+    import { NoteLeave } from "../../js/app/editor/NoteLeave";
     import { RemoteImages } from "../../js/app/editor/RemoteImages";
     import type { Api } from "../../js/app/services/Api";
 
@@ -9,13 +10,17 @@
     const headingRequests = new HeadingRequests();
     const handOvers = new NoteHandOvers();
     const queues = new WeakMap<Api, RemoteImages>();
+    const leaveOfApi = new WeakMap<Api, NoteLeave>();
 </script>
 
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
+    import type { Transaction } from "@codemirror/state";
+    import type { ViewUpdate } from "@codemirror/view";
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
     import NoteGraphDock from "../graph/NoteGraphDock.svelte";
     import FormatBar from "../editor/FormatBar.svelte";
+    import LengthMarks from "../editor/LengthMarks.svelte";
     import NoteCoverChooser from "../editor/NoteCoverChooser.svelte";
     import NoteSide from "../editor/NoteSide.svelte";
     import PickerList from "../editor/PickerList.svelte";
@@ -28,7 +33,8 @@
     import PillButton from "../look/parts/PillButton.svelte";
     import BottomSheet from "../look/panels/BottomSheet.svelte";
     import { PhoneContext } from "../phone/PhoneContext";
-    import { PhoneEdit } from "../phone/PhoneEdit";
+    import PhoneHeadings from "../phone/PhoneHeadings.svelte";
+    import Picker from "../search/Picker.svelte";
     import MetaItem from "../look/rows/MetaItem.svelte";
     import { ScreenContext } from "../shell/ScreenContext";
     import { ShellContext } from "../shell/ShellContext";
@@ -44,9 +50,16 @@
     import { NoteDatesReader } from "../../js/app/editor/NoteDatesReader";
     import { NoteDetails } from "../../js/app/editor/NoteDetails";
     import { NoteHeading } from "../../js/app/editor/NoteHeading";
+    import type { NoteHeadingLine } from "../../js/app/editor/NoteHeadingLine";
+    import { NoteOutline } from "../../js/app/editor/NoteOutline";
     import { NotePanelChoice } from "../../js/app/editor/NotePanelChoice";
     import { NoteRelations } from "../../js/app/editor/NoteRelations";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
+    import { InsertChoice } from "../../js/app/editor/InsertChoice";
+    import { NewNote } from "../../js/app/editor/NewNote";
+    import { WriteRequests } from "../../js/app/editor/WriteRequests";
+    import type { PickerChoice } from "../../js/app/search/PickerChoice";
+    import type { PickerChip } from "../../js/app/search/PickerManager";
     import type { DropHint } from "../../js/app/editor/DropHint";
     import { NoteDrop } from "../../js/app/editor/NoteDrop";
     import { NoteEditor } from "../../js/app/editor/NoteEditor";
@@ -68,6 +81,10 @@
     SearchSeeds.bind(() => shell.search());
     let remote = queues.get(api);
     if (!remote) queues.set(api, (remote = new RemoteImages(api)));
+    let leaves = leaveOfApi.get(api);
+    if (!leaves) leaveOfApi.set(api, (leaves = new NoteLeave(api)));
+    // Stands for this screen among those that show a note.
+    const itself = {};
 
     let parent = $state<HTMLElement>();
     let layer = $state<HTMLElement>();
@@ -96,6 +113,18 @@
     let parts = $derived(path.split("/"));
     let title = $derived(parts[parts.length - 1].replace(/\.md$/i, ""));
     let folder = $derived(parts.slice(0, -1).join("/"));
+
+    const { repos } = shell.repos;
+    const notebook = $derived(
+        $repos.length > 1 ? $repos.find((repo) => repo.id === repoId)?.name : undefined,
+    );
+
+    // The sidebar opens the notebook and shows where the note is.
+    function toNotebook(): void {
+        void shell.opened.toggle(repoId, true);
+        shell.tree.expandTo(repoId, path);
+        shell.tree.brought.set({ repoId, path });
+    }
 
     const context = ScreenContext.use();
     const actions = new FileActions(shell);
@@ -131,6 +160,12 @@
 
     let files = $derived($trees[repoId]?.paths ?? new Set<string>());
     let cover = $derived($looks[repoId]?.coverOf(path) ?? null);
+    // A first note says where to write.
+    let hint = $derived.by(() => {
+        const notes = $trees[repoId]?.entries.filter((entry) => entry.kind !== "Folder");
+        const alone = notes?.length === 1 && notes[0].path === path;
+        return alone ? "Write your first note here." : "";
+    });
     let changed = $derived(
         (($dates !== "failed" && $dates?.updated_ms) ||
             $trees[repoId]?.entries.find((entry) => entry.path === path)?.modified_ms) ??
@@ -138,6 +173,7 @@
     );
     let linked = $derived(NoteRelations.linkedNotes(links, path));
     let counts = $derived(NoteCounts.of(text));
+    let outline = $derived(new NoteOutline(text, title));
     let selectedCounts = $derived(selected.length ? NoteCounts.sum(selected) : null);
     // The graph of the note takes the place of the relations.
     const openGraphs = graphs.open;
@@ -169,14 +205,122 @@
         if (inSheet && !active) phone!.closeRelations();
     });
 
+    // The picker over the note. `typed` means that the choice replaces the `[[` words.
+    let picking = $state.raw<{
+        start: PickerChip;
+        query: string;
+        typed: boolean;
+        linkOnly: boolean;
+        // The words are the chosen ones, so typing replaces them.
+        selected: boolean;
+        // The link goes on a new line at the end of the note.
+        atEnd: boolean;
+        // Set where the choice takes the place of the selected link.
+        over?: { words?: string };
+    } | null>(null);
+
+    // `typed` are the words after `[[`, also those of an open `[[` list. Without them the chosen
+    // words of the note are taken.
+    function openPicker(
+        start: PickerChip,
+        given?: string,
+        atEnd = false,
+        over?: { words?: string },
+    ): void {
+        const view = editor?.view;
+        // An open cell has no place for what the picker writes.
+        if (!view || view.state.readOnly || cellOpen()) return;
+        const typed = given ?? (atEnd ? undefined : editor!.picker?.words);
+        editor!.picker?.dismiss();
+        // A link that is changed stays a link.
+        const linkOnly = !!over || InsertChoice.inTable(view.state, view.state.selection.main.head);
+        const words = typed ?? InsertChoice.chosen(view.state);
+        picking = {
+            start,
+            query: words,
+            typed: !over && typed !== undefined,
+            linkOnly,
+            selected: (!!over || typed === undefined) && !!words,
+            atEnd,
+            over,
+        };
+    }
+
+    // The focus goes back first, so that the keyboard stays up.
+    function closePicker(): void {
+        editor?.view.focus();
+        picking = null;
+    }
+
+    function choose(choice: PickerChoice): void {
+        if (!editor || !picking) return;
+        const { view } = editor;
+        const at = picking.over
+            ? { ...InsertChoice.cursor(view.state), ...picking.over }
+            : picking.atEnd
+              ? InsertChoice.end(view.state)
+              : picking.typed
+                ? InsertChoice.typed(view.state)
+                : InsertChoice.target(view.state, choice);
+        closePicker();
+        if (choice.kind === "hit") return InsertChoice.write(view, at, choice);
+        const asked = { api, repoId, notePath: editor.path, name: choice.name };
+        void NewNote.write(view, asked, at, (message) => overlays.toast.show(message));
+    }
+
+    // True once the person chose a place or wrote something. Before that the cursor stands above
+    // all the text, where a link would break the fields at the top.
+    let placed = false;
+
+    function noticePlace(update: ViewUpdate): void {
+        const own = (one: Transaction) =>
+            ["select", "input", "delete"].some((event) => one.isUserEvent(event));
+        if (update.transactions.some(own)) placed = true;
+    }
+
+    const wantedPicker = phone?.picker;
+    $effect(() => {
+        const wanted = $wantedPicker;
+        if (!wanted || !active || wanted.key !== NoteGraphRequests.key(repoId, path)) return;
+        untrack(() => {
+            openPicker(wanted.start);
+            phone!.takePicker();
+        });
+    });
+    $effect(() => {
+        if (picking && active && phone) return phone.over(closePicker);
+    });
+    $effect(() => {
+        if (!active) picking = null;
+    });
+
+    // The row of the `[[` list that opens the picker.
+    const everything = (query: string) => openPicker("all", query);
+
     const { menu: openMenu, question, panel } = overlays.store;
-    $effect(() => format?.block(!!picker || !!$openMenu || !!$question || !!$panel));
+    $effect(() => format?.block(!!picker || !!picking || !!$openMenu || !!$question || !!$panel));
     $effect(() => {
         const shown = format;
         if (!active || !shown) return;
         FormatBarState.current.set(shown);
         return () => FormatBarState.current.update((now) => (now === shown ? null : now));
     });
+
+    // The outline reads a text that rested, so the heading is looked for in the text of now.
+    function goTo(heading: NoteHeadingLine, focus = true): void {
+        if (!editor) return;
+        const now = NoteDetails.headings(editor.view.state.doc.toString(), title);
+        editor.goToLine(NoteOutline.lineNow(heading, outline.headings, now), focus);
+    }
+
+    // On a phone the graph lies over the note, so it closes first.
+    async function goFromSheet(heading: NoteHeadingLine): Promise<void> {
+        if (graphShown) {
+            graphs.close(repoId, path);
+            await tick();
+        }
+        goTo(heading, false);
+    }
 
     function turn(): void {
         if (fits) void choice.setOpen(!$panelOpen);
@@ -223,11 +367,35 @@
 
     onDestroy(DropGuard.onEnd(dragEnd));
 
+    // An open cell has no place for a link to a note.
+    const inCell = $derived(inSheet && cellOpen());
+
+    function cellOpen(): boolean {
+        return !!editor?.tables?.openCell(editor.view.state);
+    }
+
+    // Then what is added goes under all the text.
+    function unplaced(): boolean {
+        return !placed && editor?.view.state.selection.main.head === 0;
+    }
+
     function linkAnother(): void {
+        if (inCell) return;
         phone!.closeRelations();
-        if (!editor) return;
-        editor.view.focus();
-        PhoneEdit.link(editor.view);
+        openPicker("notes", undefined, unplaced());
+    }
+
+    function addToNote(event: MouseEvent): void {
+        if (!editor?.menu) return;
+        const { view } = editor;
+        const cell = cellOpen();
+        const entries = editor.menu.addEntries(view, cell, unplaced());
+        overlays.contextMenu.open(event, "Add to this note", entries, {
+            below: true,
+            // The focus of the note would close an open cell, so the cell takes it back itself.
+            onclose: () =>
+                cell ? view.contentDOM.querySelector("textarea")?.focus() : view.focus(),
+        });
     }
 
     $effect(() => {
@@ -304,7 +472,14 @@
             gone = true;
             if (resting) clearTimeout(resting);
             unjump?.();
-            if (made && left) handOvers.leave(repo, made.handOver(left.focused, left.scrollTop));
+            if (made && left) {
+                handOvers.leave(repo, made.handOver(left.focused, left.scrollTop));
+                leaves!.moved(repo, note, made.path);
+            } else if (made) {
+                // Before the editor goes, so that a last save that fails says nothing.
+                const last = made;
+                void leaves!.leave(itself, repo, last.path || note, () => last.flush());
+            }
             tools?.destroy();
             if (format === tools) format = null;
             void made?.destroy().then(() => release?.());
@@ -324,15 +499,24 @@
                 showMarks,
                 overlays,
                 picker: (state) => void place(state),
+                oneverything: everything,
+                atOnce: () => !!$small,
+                openPicker,
                 changed: rest,
                 selected: (parts) => (selected = parts),
-                format: (update) => tools?.update(update),
+                format: (update) => {
+                    noticePlace(update);
+                    tools?.update(update);
+                },
                 saved: (ok) => {
                     unsaved = !ok;
                     const first = made?.view.state.doc.line(1).text ?? "";
                     repeated = NoteHeading.repeats(first, title);
                 },
-                waiting: (edits) => hold({ edits }),
+                waiting: (edits) => {
+                    if (edits) leaves!.changed(repo, next.path || note);
+                    hold({ edits });
+                },
                 restored: () => {
                     if (gone) overlays.toast.show(`${title} is back, because you typed in it.`);
                     restored = true;
@@ -340,7 +524,7 @@
                     hold({ tree: true });
                     void shell.tree.load(repo).finally(() => hold({ tree: false }));
                 },
-                lost: (text) => void offer(text),
+                lost: (text) => void shell.lost.offer(repo, note, title, text),
                 failed: (message) => overlays.toast.show(message),
                 heading: (name) =>
                     overlays.toast.show(`Rename the file to ${name} too?`, {
@@ -354,6 +538,7 @@
             repeated = NoteHeading.repeats(document.text, title);
             text = document.text;
             editor = next;
+            next.setHint(hint);
             void readLinks(repo, note);
             void reader.read(repo, note);
             release = context.keep(
@@ -378,15 +563,19 @@
                 if (scroller) scroller.scrollTop = kept.scrollTop;
             }
             showHeading();
+            if (WriteRequests.shared.take(repo, note)) next.view.focus();
         };
         failed = false;
         repeated = false;
         unsaved = false;
         restored = false;
         picker = null;
+        picking = null;
+        placed = false;
         text = "";
         links = { incoming: [], outgoing: [] };
         selected = [];
+        if (!$trees[repo]) void shell.tree.load(repo);
         const kept = handOvers.take(repo, note);
         if (kept) {
             show(kept.document, kept.showMarks, kept);
@@ -409,17 +598,6 @@
         return close;
     }
 
-    // The note is closed and its text is not on disk, so this is the last place that has it.
-    async function offer(text: string): Promise<void> {
-        const copy = await overlays.confirm.ask({
-            title: `${title} was not saved`,
-            body: "Folium could not write the file. Copy the text now, or the last changes are lost.",
-            action: "Copy text",
-            cancel: "Leave it",
-        });
-        if (copy) await navigator.clipboard.writeText(text);
-    }
-
     // Not when the person went on to another place while the rename ran.
     function inTitle(): boolean {
         return !!scroller?.querySelector("h1")?.contains(document.activeElement);
@@ -436,15 +614,38 @@
         return untrack(() => open(repo, note));
     });
 
+    function leave(windowHidden = false): void {
+        const [current, note] = [editor, path];
+        if (!current) return;
+        const at = current.path || note;
+        void leaves!.leave(itself, repoId, at, () => current.flush(), windowHidden);
+    }
+
+    $effect(() => {
+        if (!away) return leaves!.shows(itself, repoId, path);
+    });
+
+    $effect(() => {
+        if (away) {
+            untrack(() => {
+                save();
+                leave();
+            });
+        }
+    });
+
     $effect(() => {
         if (active) {
             untrack(() => {
                 editor?.measure();
                 showHeading();
             });
-        } else {
-            untrack(save);
         }
+    });
+
+    $effect(() => {
+        const words = hint;
+        untrack(() => editor?.setHint(words));
     });
 
     $effect(() => {
@@ -461,7 +662,9 @@
         };
         window.addEventListener("keydown", escape);
         const hidden = () => {
-            if (document.visibilityState === "hidden") save();
+            if (document.visibilityState !== "hidden") return;
+            save();
+            leave(true);
         };
         window.addEventListener("blur", save);
         document.addEventListener("visibilitychange", hidden);
@@ -546,6 +749,16 @@
 
 {#snippet panelButton()}
     {#if !graphShown}
+        {#if !$small && opened && !failed}
+            <RoundButton
+                aria-label="Add to this note"
+                title="Add to this note"
+                aria-haspopup="menu"
+                onclick={addToNote}
+            >
+                {#snippet icon()}<Glyph name="plus" color="var(--color-quiet)" />{/snippet}
+            </RoundButton>
+        {/if}
         <RoundButton
             aria-label="Note details"
             title="Note details"
@@ -559,7 +772,13 @@
 
 {#snippet anotherLink()}
     <div class="more-link">
-        <PillButton kind="quiet" on="lift" label="Link to another note" onclick={linkAnother} />
+        <PillButton
+            kind="quiet"
+            on="lift"
+            label="Link to another note"
+            aria-disabled={inCell || undefined}
+            onclick={linkAnother}
+        />
     </div>
 {/snippet}
 
@@ -569,6 +788,8 @@
         onrename={opened && !readOnly ? rename : undefined}
         ondone={() => editor?.view.focus()}
         folder={parts.slice(0, -1).join(" / ")}
+        {notebook}
+        onnotebook={$small ? undefined : toNotebook}
         overCover={!!coverUrl}
         meta={details}
     >
@@ -605,6 +826,7 @@
                     <PickerList
                         state={picker}
                         {folder}
+                        everything
                         onpick={(index) => editor?.picker?.accept(index)}
                     />
                 </div>
@@ -626,7 +848,14 @@
 
 <NoteGraphDock {repoId} {path} {active}>
     <div
-        class={["page", { refusing, "with-line": dropping && dropping.line !== null }]}
+        class={[
+            "page",
+            {
+                refusing,
+                "with-line": dropping && dropping.line !== null,
+                "with-graph": graphShown,
+            },
+        ]}
         role="presentation"
         data-drop-target={dropping ? "" : undefined}
         ondragover={dragOver}
@@ -641,6 +870,24 @@
             onfit={(now) => (fits = now)}
             bind:scroller
         />
+        {#if scroller && opened}
+            <LengthMarks
+                {outline}
+                {scroller}
+                lines={(top, bottom) => editor?.linesAt(top, bottom) ?? null}
+                onheading={(heading) => goTo(heading)}
+            />
+        {/if}
+        {#if phone && $small && !away && scroller && opened}
+            <PhoneHeadings
+                noteKey={NoteGraphRequests.key(repoId, path)}
+                {title}
+                {outline}
+                {scroller}
+                lines={(top, bottom) => editor?.linesAt(top, bottom) ?? null}
+                onheading={(heading) => void goFromSheet(heading)}
+            />
+        {/if}
         {#if peeks && active}
             <!-- A press beside the panel closes it. -->
             <div class="beside" role="presentation" onclick={() => (peeking = false)}></div>
@@ -652,6 +899,18 @@
                     {@render side(undefined, anotherLink)}
                 </BottomSheet>
             </div>
+        {/if}
+        {#if picking && active}
+            <Picker
+                {repoId}
+                fromPath={path}
+                start={picking.start}
+                query={picking.query}
+                selected={picking.selected}
+                linkOnly={picking.linkOnly}
+                onpick={choose}
+                onclose={closePicker}
+            />
         {/if}
         {#if !failed}
             <NoteCoverChooser
@@ -682,6 +941,13 @@
         border-radius: var(--radius-control);
         box-shadow: inset 0 0 0 var(--size-2) var(--color-accent);
         pointer-events: none;
+    }
+
+    /* Here the graph lies over the note. */
+    @container folium (max-width: 899.98px) {
+        .with-graph :global(.length-marks) {
+            display: none;
+        }
     }
 
     .refusing :global(.cm-dropCursor),
@@ -737,6 +1003,11 @@
 
     .sheet :global(.relations > .head) {
         --round-size: var(--size-touch);
+    }
+
+    .more-link :global([aria-disabled="true"]) {
+        opacity: var(--opacity-disabled);
+        cursor: default;
     }
 
     .more-link {

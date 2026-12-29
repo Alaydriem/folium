@@ -291,12 +291,12 @@ describe("graph map", () => {
         expect(view.shownPaths()).toEqual(["Archive/Old/"]);
     });
 
-    it("gives up the places of the dots with a tidy", async () => {
+    it("gives up the places of the dots with a reset", async () => {
         const world = garden();
         world.layout.placed = [{ path: "Beds/North.md/1/", x: 10, y: 0 }];
         const view = await world.view();
         view.showMap(null, "", null);
-        view.tidy();
+        view.reset();
         expect(world.changes[0].released).toContain("Beds/North.md/1/");
     });
 

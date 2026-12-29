@@ -9,7 +9,7 @@ describe("start page", () => {
     it("shows the window with the repos screen when there is no repo", async () => {
         render(Page);
         expect(
-            await screen.findByRole("heading", { name: "Where are your notes?" }),
+            await screen.findByRole("heading", { name: "Start your notebook" }),
         ).toBeInTheDocument();
     });
 });

@@ -445,7 +445,7 @@ if (-not (Test-Path "client/build")) {
 
 cargo fmt --all --check
 $format = $LASTEXITCODE
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --features folium/test-instance -- -D warnings
 $lint = $LASTEXITCODE
 if ($format -ne 0 -or $lint -ne 0) {
   Write-Host "FAIL  cargo fmt exit $format, clippy exit $lint"
@@ -481,7 +481,8 @@ if (-not (Test-Path "../build")) {
   mise run frontend
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
-if ($env:usage_filter) { cargo nextest run $env:usage_filter } else { cargo nextest run }
+# With the feature of the test build, so that its tests run too.
+if ($env:usage_filter) { cargo nextest run --features test-instance $env:usage_filter } else { cargo nextest run --features test-instance }
 exit $LASTEXITCODE
 '''
 
@@ -489,6 +490,92 @@ exit $LASTEXITCODE
 description = "Run tests for the shared crate"
 shell = "pwsh -NoLogo -Command"
 run = "cargo test -p common"
+
+[tasks.test-rust]
+description = "Run the tests of every Rust crate with nextest. Needs client/build, not a fresh one."
+shell = "pwsh -NoLogo -Command"
+run = '''
+Set-Location $env:MISE_PROJECT_ROOT
+# tauri::generate_context! reads the built page, so one must be there.
+if (-not (Test-Path "client/build")) {
+  mise run frontend
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+cargo nextest run --workspace --features folium/test-instance
+exit $LASTEXITCODE
+'''
+
+[tasks.test]
+description = "All tests of this computer: Rust and page tests side by side, then the app flows."
+shell = "pwsh -NoLogo -Command"
+run = '''
+$failed = @()
+# Before the suites run side by side, so that no two of them install packages or write bindings.
+mise run deps
+if ($LASTEXITCODE -ne 0) { $failed += "deps" }
+$root = $env:MISE_PROJECT_ROOT
+if (-not ((Test-Path "$root/client/build") -and (Test-Path "$root/client/src/js/bindings/index.ts"))) {
+  mise run frontend
+  if ($LASTEXITCODE -ne 0) { $failed += "frontend" }
+}
+$logs = Join-Path ([IO.Path]::GetTempPath()) "folium-test-$PID"
+New-Item -ItemType Directory -Force $logs | Out-Null
+$suites = foreach ($name in "test-rust", "test-frontend") {
+  $run = Start-Process mise -ArgumentList "run", $name -PassThru -NoNewWindow `
+    -RedirectStandardOutput "$logs/$name.out" -RedirectStandardError "$logs/$name.err"
+  # The exit code of a process is lost unless its handle is taken while it runs.
+  $null = $run.Handle
+  @{ name = $name; run = $run }
+}
+foreach ($suite in $suites) {
+  $suite.run.WaitForExit()
+  Get-Content "$logs/$($suite.name).out", "$logs/$($suite.name).err"
+  if ($suite.run.ExitCode -ne 0) { $failed += $suite.name }
+}
+# Last and by themselves: some flows measure time.
+mise run test-e2e
+if ($LASTEXITCODE -ne 0) { $failed += "test-e2e" }
+Remove-Item -Recurse -Force $logs
+if ($failed) {
+  Write-Host "FAIL  $($failed -join ', ')"
+  exit 1
+}
+Write-Host "ok    all tests passed"
+'''
+
+[tasks.build-server]
+description = "Build the program of the sync server, with no tests."
+shell = "pwsh -NoLogo -Command"
+run = '''
+Set-Location $env:MISE_PROJECT_ROOT
+cargo build -p folium-server
+exit $LASTEXITCODE
+'''
+
+[tasks.test-server]
+description = "Run the tests of the sync server. Pass a filter to run a part."
+shell = "pwsh -NoLogo -Command"
+usage = 'arg "[filter]" help="Run only the tests whose name holds this text"'
+run = '''
+Set-Location $env:MISE_PROJECT_ROOT
+if ($env:usage_filter) { cargo nextest run -p folium-server $env:usage_filter } else { cargo nextest run -p folium-server }
+exit $LASTEXITCODE
+'''
+
+[tasks.check-server]
+description = "cargo fmt --check and clippy with warnings as errors, for the sync server only"
+shell = "pwsh -NoLogo -Command"
+run = '''
+Set-Location $env:MISE_PROJECT_ROOT
+cargo fmt -p folium-server --check
+$format = $LASTEXITCODE
+cargo clippy -p folium-server --all-targets -- -D warnings
+$lint = $LASTEXITCODE
+if ($format -ne 0 -or $lint -ne 0) {
+  Write-Host "FAIL  cargo fmt exit $format, clippy exit $lint"
+  exit 1
+}
+'''
 
 [tasks.test-frontend]
 description = "Run the client Vitest suite. Pass a filter to run a part."

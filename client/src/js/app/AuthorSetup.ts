@@ -19,16 +19,22 @@ export class AuthorSetup {
 
     constructor(private readonly api: Api) {}
 
-    /**
-     * Whether the step is still to be shown. On the first start it shows also when git has a name,
-     * filled in with it.
-     */
-    async needed(firstStart = false): Promise<boolean> {
+    /** Whether the step is still to be shown: it was not left once, and something is missing. */
+    async needed(): Promise<boolean> {
         try {
             if (await (await AppStore.load()).get<boolean>(AuthorSetup.KEY)) return false;
+        } catch {
+            await warn("could not look for the name of git");
+            return false;
+        }
+        return this.missing();
+    }
+
+    /** Whether neither the app settings nor git has a name and an email address. */
+    async missing(): Promise<boolean> {
+        try {
             const app = await this.api.getAppSettings();
             if (app.author_name && app.author_email) return false;
-            if (firstStart) return true;
             const git = await this.api.gitIdentity();
             return !(git.name && git.email);
         } catch {
@@ -45,8 +51,21 @@ export class AuthorSetup {
 
     /** Shows the step over the window when it is needed, and ends when the person left it. */
     async ask(): Promise<void> {
-        if (!(await this.needed())) return;
-        await new Promise<void>((done) => {
+        if (await this.needed()) await this.show();
+    }
+
+    /**
+     * For what cannot go on without the values: shows the step also when it was left once. False
+     * when something is still missing after it.
+     */
+    async require(): Promise<boolean> {
+        if (!(await this.missing())) return true;
+        await this.show();
+        return !(await this.missing());
+    }
+
+    private show(): Promise<void> {
+        return new Promise<void>((done) => {
             this.waiting.push(done);
             this.wantedStore.set(true);
         });

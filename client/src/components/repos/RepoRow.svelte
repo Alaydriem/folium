@@ -2,6 +2,7 @@
     import { MenuBuilder } from "../../js/app/MenuBuilder";
     import type { Repo } from "../../js/bindings/Repo";
     import type { SyncState } from "../../js/bindings/SyncState";
+    import { CloneText } from "./CloneText";
     import { RepoDye } from "./RepoDye";
     import { SyncLook } from "../look/parts/SyncLook";
     import RepoCard from "../look/panels/RepoCard.svelte";
@@ -23,6 +24,9 @@
         return () => clearInterval(timer);
     });
 
+    const branches = $derived(services.repos.waiting.missing);
+    const gone = $derived($branches[repo.id]);
+
     const detail = $derived(repo.missing ? "Folder not found" : new SyncLook(sync, now).label);
 
     function more(event: MouseEvent): void {
@@ -34,16 +38,26 @@
 <li class={{ missing: repo.missing }}>
     <RepoCard
         name={repo.name}
-        color={RepoDye.of(repo.settings.color)}
+        color={RepoDye.of(repo.settings)}
+        icon={RepoDye.shownIcon(repo.settings)}
         {detail}
         note={repo.root}
         {selected}
         {onchoose}
         onmore={more}
     />
+    {#if gone}<p class="gone">{CloneText.gone(gone)}</p>{/if}
 </li>
 
 <style>
+    .gone {
+        margin: 0;
+        padding: 0 var(--size-16) var(--size-10);
+        color: var(--color-soft);
+        font-size: var(--type-13);
+        line-height: var(--size-19);
+    }
+
     .missing :global(.detail) {
         color: var(--color-sun);
     }

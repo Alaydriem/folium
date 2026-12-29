@@ -48,7 +48,7 @@ describe("a deletion question", () => {
         await send(asking(25));
         await vi.waitFor(() => expect(kinds()).toEqual(["sync"]));
         await close();
-        await send({ kind: "Idle", at_ms: 1 });
+        await send({ kind: "Idle", at_ms: 1, local: false });
         await send(asking(25));
         await vi.waitFor(() => expect(kinds()).toEqual(["sync"]));
     });

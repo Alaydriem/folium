@@ -34,6 +34,9 @@ export class ArtifactFlow {
         s.check(!sandbox?.includes("allow-same-origin"), `the frame has sandbox "${sandbox}"`);
         await s.shot("artifact-tab");
 
+        // Each picture takes seconds and they are taken one at a time, so the library is that of
+        // one notebook.
+        await s.notebook("shed", false);
         await s.view("Artifacts");
         await s.until("the library", () =>
             s.page.getByRole("heading", { level: 1, name: "Artifacts" }).isVisible(),

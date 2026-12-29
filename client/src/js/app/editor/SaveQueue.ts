@@ -1,6 +1,7 @@
 import { ChangeSet, Text } from "@codemirror/state";
 import type { Document } from "../../bindings";
 import type { Api } from "../services/Api";
+import { MergePlace } from "./MergePlace";
 import type { SaveTarget } from "./SaveTarget";
 import { TextDiff } from "./TextDiff";
 import { TextEdits } from "./TextEdits";
@@ -11,6 +12,8 @@ import { TextEdits } from "./TextEdits";
  */
 export class SaveQueue {
     static readonly DELAY = 1000;
+    // A person who types without a rest is saved this long after the first edit that is not saved.
+    static readonly LIMIT = 5000;
 
     // The text of the file as last read or written, and its version.
     #base: Text;
@@ -19,6 +22,8 @@ export class SaveQueue {
     #pending: ChangeSet;
     #chain: Promise<void> = Promise.resolve();
     #timer: ReturnType<typeof setTimeout> | null = null;
+    // When the first edit that is not sent was made.
+    #since: number | null = null;
     #target: SaveTarget;
     #path: string;
 
@@ -45,6 +50,7 @@ export class SaveQueue {
 
     record(changes: ChangeSet): void {
         this.#pending = this.#pending.compose(changes);
+        this.#since ??= Date.now();
         this.#target.waiting?.(true);
         this.#wait();
     }
@@ -97,6 +103,7 @@ export class SaveQueue {
         const sent = this.#pending;
         const text = this.#target.text();
         this.#pending = ChangeSet.empty(text.length);
+        this.#since = null;
         try {
             const outcome = await this.api.saveDocument(this.repoId, {
                 path: this.#path,
@@ -129,10 +136,18 @@ export class SaveQueue {
             line_end: this.document.line_end,
             bom: this.document.bom,
         });
-        const theirs = TextDiff.changes(mine.toString(), outcome.document.text);
-        const typed = this.#pending;
-        this.#target.apply(theirs.map(typed));
-        this.#pending = typed.map(theirs, true);
+        const placed = MergePlace.of(mine, outcome.document.text, this.#pending);
+        if (!placed) {
+            // The merged text stays on disk, and the text on the screen stays as typed. The next
+            // save merges the two, with the text that was sent as their base. No version is like
+            // the empty one, so that save cannot go straight to the file.
+            this.#base = mine;
+            this.#version = "";
+            this.#wait();
+            return;
+        }
+        this.#target.apply(placed.shown);
+        this.#pending = placed.pending;
         this.#base = Text.of(outcome.document.text.split("\n"));
         this.#version = outcome.document.version;
         if (this.dirty) this.#wait();
@@ -140,8 +155,10 @@ export class SaveQueue {
 
     #wait(): void {
         this.#stop();
+        const left = (this.#since ?? Date.now()) + SaveQueue.LIMIT - Date.now();
+        const delay = Math.max(0, Math.min(SaveQueue.DELAY, left));
         // A failed save is shown by the report, and the next edit tries again.
-        this.#timer = setTimeout(() => void this.flush().catch(() => {}), SaveQueue.DELAY);
+        this.#timer = setTimeout(() => void this.flush().catch(() => {}), delay);
     }
 
     #stop(): void {

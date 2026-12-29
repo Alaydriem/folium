@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use common::structs::sync::backend::FileHistory;
 use common::structs::{
-    AppEvent, ChangeSource, HiddenGroup, HistoryEntry, NoteDates, RepoChanged, RepoPath,
+    AppEvent, ChangeSource, HiddenGroup, HistoryEntry, NoteDates, NoteVersions, RepoChanged,
+    RepoPath, VersionPlace, VersionText,
 };
 use common::traits::SyncBackend;
 
@@ -11,7 +12,7 @@ use super::SyncBackendType;
 use super::ignore_exception::IgnoreException;
 use super::repo_files::RepoFiles;
 use super::sync_context::SyncContext;
-use crate::services::files::Stamp;
+use crate::services::files::{Stamp, VersionDiff};
 use std::collections::BTreeMap;
 
 // What the person asks of one repo outside a sync: hidden notes and past versions.
@@ -54,6 +55,33 @@ impl<'a> RepoActions<'a> {
             .await?;
         self.context.histories.insert(key, history.clone());
         Ok(Self::dates(&history, modified_ms))
+    }
+
+    // As `note_dates`, it takes no lock.
+    pub async fn versions(
+        &self,
+        path: RepoPath,
+        limit: usize,
+    ) -> Result<NoteVersions, anyhow::Error> {
+        self.with_backend(move |backend| Ok(backend.versions(&path, limit)?))
+            .await
+    }
+
+    // As `note_dates`, it takes no lock.
+    pub async fn version(
+        &self,
+        path: RepoPath,
+        id: Option<String>,
+        since: Option<VersionPlace>,
+    ) -> Result<VersionText, anyhow::Error> {
+        self.with_backend(move |backend| {
+            let found = backend.version_contents(&path, id.as_deref(), since.as_ref())?;
+            let after = String::from_utf8_lossy(&found.after);
+            let before = found.before.as_deref().map(String::from_utf8_lossy);
+            let parts = VersionDiff::parts(before.as_ref().unwrap_or(&after), &after);
+            Ok(VersionText { parts })
+        })
+        .await
     }
 
     // A clone writes every file anew, so the time of a file can be later than its last change.

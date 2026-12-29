@@ -10,17 +10,25 @@ import {
 import type { LinkCache } from "./LinkCache";
 import type { MediaSource } from "./MediaSource";
 import { PreviewBuilder } from "./PreviewBuilder";
+import type { TableBlocks } from "./TableBlocks";
 
 /** Live formatting of the text that is on the screen. */
 export class LivePreview {
     // Sent when something outside the text changes how it looks, such as a resolved link.
     static readonly redraw = StateEffect.define<null>();
 
-    static extension(links: LinkCache, media: MediaSource, showMarks: () => boolean): Extension {
+    static extension(
+        links: LinkCache,
+        media: MediaSource | null,
+        tables: TableBlocks | null,
+        showMarks: () => boolean,
+        // See `PreviewBuilder`.
+        written: ((from: number, to: number) => boolean) | null = null,
+    ): Extension {
         const plugin = ViewPlugin.define(
             (view) => {
                 const build = (of: EditorView) =>
-                    new PreviewBuilder(of, links, media, showMarks()).build();
+                    new PreviewBuilder(of, links, media, tables, showMarks(), written).build();
                 let built = build(view);
                 return {
                     get decorations(): DecorationSet {
@@ -39,6 +47,8 @@ export class LivePreview {
                             update.selectionSet ||
                             update.focusChanged ||
                             update.viewportChanged ||
+                            tables?.textShown(update.startState) !==
+                                tables?.textShown(update.state) ||
                             syntaxTree(update.startState) !== syntaxTree(update.state)
                         ) {
                             built = build(update.view);

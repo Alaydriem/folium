@@ -1,5 +1,5 @@
 import { get, writable, type Readable, type Writable } from "svelte/store";
-import type { MenuItem } from "./Menu";
+import type { MenuEntry, MenuItem } from "./Menu";
 import type { MenuState } from "./MenuState";
 import type { PanelState } from "./PanelState";
 import type { QuestionState } from "./QuestionState";
@@ -61,6 +61,10 @@ export class OverlayStore {
         this.menuStore.set(null);
         this.#restore();
         menu.onclose?.();
+    }
+
+    relist(id: number, entries: MenuEntry[]): void {
+        this.menuStore.update((menu) => (menu?.id === id ? { ...menu, entries } : menu));
     }
 
     enter(item: MenuItem): void {

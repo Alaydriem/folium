@@ -1,0 +1,16 @@
+[package]
+name = "tauri-plugin-page-picture"
+version = "0.1.0"
+description = "The Android side of Folium's page pictures"
+authors = ["Charles R. Portwood II"]
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+links = "tauri-plugin-page-picture"
+
+[dependencies]
+serde = { version = "^1", features = ["derive"] }
+tauri = { version = "^2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "^2", features = ["build"] }

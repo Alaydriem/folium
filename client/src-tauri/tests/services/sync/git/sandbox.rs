@@ -81,13 +81,17 @@ impl Sandbox {
 
     // Commits everything in the folder at this second of the clock.
     pub fn commit_at(&self, folder: &Path, seconds: u64) {
+        self.commit_with(folder, seconds, "a change");
+    }
+
+    pub fn commit_with(&self, folder: &Path, seconds: u64, message: &str) {
         let time = format!("{seconds} +0000");
         let dates = [
             ("GIT_AUTHOR_DATE", time.as_str()),
             ("GIT_COMMITTER_DATE", time.as_str()),
         ];
         self.run(folder, &["add", "-A"], &[]);
-        self.run(folder, &["commit", "-qm", "a change"], &dates);
+        self.run(folder, &["commit", "-qm", message], &dates);
     }
 
     fn run(&self, folder: &Path, args: &[&str], variables: &[(&str, &str)]) -> String {

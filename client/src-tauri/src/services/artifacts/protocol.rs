@@ -28,6 +28,12 @@ pub struct ArtifactProtocol {
 impl ArtifactProtocol {
     const SIZE_LIMIT: u64 = 256 * 1024 * 1024;
 
+    // The name of the page from which the copy of a picture is taken. It is no image name, so it
+    // never hides a picture.
+    pub(crate) const COPY_PAGE: &str = "folium-copy.html";
+
+    const TOKENS: &str = include_str!("../../../../src/css/look.css");
+
     // What stays as it is in one part of an address.
     const PART: &AsciiSet = &NON_ALPHANUMERIC
         .remove(b'-')
@@ -87,17 +93,33 @@ impl ArtifactProtocol {
 
     // The address at which the app can show one image of the repo.
     pub fn file_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
+        Self::check_image(path)?;
+        let token = self.token(ArtifactGrant::File {
+            repo_id: repo_id.to_string(),
+            path: path.clone(),
+        });
+        Ok(Self::url(&token, path.file_name()))
+    }
+
+    // The address of a page of our own that shows one picture, from which its small copy is
+    // taken.
+    pub fn copy_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
+        Self::check_image(path)?;
+        let token = self.token(ArtifactGrant::Copy {
+            repo_id: repo_id.to_string(),
+            path: path.clone(),
+        });
+        Ok(Self::url(&token, Self::COPY_PAGE))
+    }
+
+    fn check_image(path: &RepoPath) -> Result<(), anyhow::Error> {
         if !matches!(
             ArtifactKind::of(path.file_name()),
             Some((ArtifactKind::Image, _))
         ) {
             anyhow::bail!("the file is not an image");
         }
-        let token = self.token(ArtifactGrant::File {
-            repo_id: repo_id.to_string(),
-            path: path.clone(),
-        });
-        Ok(Self::url(&token, path.file_name()))
+        Ok(())
     }
 
     // Reads the disk: call it on a blocking thread.
@@ -126,14 +148,46 @@ impl ArtifactProtocol {
                 );
                 Some(Self::send(&file, &name, &policy))
             }
-            ArtifactGrant::File { repo_id, path } => {
-                if parts != [path.file_name()] {
-                    return None;
+            ArtifactGrant::File { repo_id, path } => self.image(&repo_id, path, &parts),
+            ArtifactGrant::Copy { repo_id, path } => {
+                if parts == [Self::COPY_PAGE] {
+                    return Some(Self::copy_page(&Self::url(token, path.file_name())));
                 }
-                let (file, name) = self.one(&repo_id, path)?;
-                Some(Self::send(&file, &name, ArtifactGuard::FILE_POLICY))
+                self.image(&repo_id, path, &parts)
             }
         }
+    }
+
+    // The one image of a grant, under its own name only.
+    fn image(&self, repo_id: &str, path: RepoPath, parts: &[String]) -> Option<Response<Vec<u8>>> {
+        if parts != [path.file_name()] {
+            return None;
+        }
+        let (file, name) = self.one(repo_id, path)?;
+        Some(Self::send(&file, &name, ArtifactGuard::FILE_POLICY))
+    }
+
+    // The whole picture, as large as the page holds it, in the middle. It is decoded before
+    // the frame that shows it, so no renderer can take a frame without it.
+    fn copy_page(picture: &str) -> Response<Vec<u8>> {
+        // The color of the card, where a picture lets it through.
+        let behind = Self::TOKENS
+            .split_once("--color-lift:")
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .map_or("transparent", |(color, _)| color.trim());
+        let body = format!(
+            "<!doctype html><meta charset=\"utf-8\"><style>\
+             html,body{{margin:0;width:100%;height:100%;overflow:hidden;background:{behind}}}\
+             img{{display:block;width:100%;height:100%;object-fit:contain;object-position:center}}\
+             </style><img src=\"{picture}\" alt=\"\" decoding=\"sync\">"
+        );
+        let policy = ArtifactGuard::copy_policy(picture);
+        let mut response = Self::response(StatusCode::OK, &policy, body.into_bytes());
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        response
     }
 
     // The decoded parts of an address. A part cannot hold a separator of its own.

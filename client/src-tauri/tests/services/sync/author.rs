@@ -16,6 +16,11 @@ impl Typed {
             device_name: "PC".to_string(),
             show_marks: false,
             external_content: false,
+            keep_running: true,
+            start_with_system: false,
+            sync_paused: false,
+            relay_address: None,
+            ideas_repo: None,
             author_name: Some("Typed Person".to_string()),
             author_email: Some("typed@example.invalid".to_string()),
         }

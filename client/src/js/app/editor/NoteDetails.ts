@@ -27,8 +27,11 @@ export class NoteDetails {
                 continue;
             }
             if (fence !== null) continue;
-            const name = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?\s*$/.exec(lines[at])?.[1];
-            if (name) found.push({ name, label: PlainText.of(name) });
+            const [, marks, name] =
+                /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?\s*$/.exec(lines[at]) ?? [];
+            if (name) {
+                found.push({ name, label: PlainText.of(name), level: marks.length, line: at + 1 });
+            }
         }
         return found;
     }

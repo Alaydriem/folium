@@ -206,6 +206,23 @@ describe("Sheet drag", () => {
         expect(close).toHaveBeenCalledOnce();
     });
 
+    // A page that is busy gets few of the moves, and the lift says where the finger was.
+    it("measures a drag to where the finger lifted", () => {
+        const { button, close } = sheet();
+        pointer(button, "pointerdown", 200);
+        pointer(button, "pointermove", 290);
+        pointer(button, "pointerup", 520);
+        expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("stays when the finger came back before it lifted", () => {
+        const { button, close } = sheet();
+        pointer(button, "pointerdown", 200);
+        pointer(button, "pointermove", 400);
+        pointer(button, "pointerup", 220);
+        expect(close).not.toHaveBeenCalled();
+    });
+
     it("lets the content scroll when the first move is up", () => {
         const { button, close } = sheet();
         pointer(button, "pointerdown", 200);

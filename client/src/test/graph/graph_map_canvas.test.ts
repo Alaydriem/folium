@@ -83,7 +83,7 @@ describe("graph map under the pointer", () => {
         expect(canvas!.camera.x).toBe(0);
     });
 
-    it("asks for a name with a click on the +, and tells what the + does", async () => {
+    it("asks for a name with a click on the +, with no tooltip over it", async () => {
         const { element, view, asked, at, click } = await show("Garden/");
         const dot = view.positionOf("Garden/Beds.md")!;
         const radius = view.node("Garden/Beds.md")!.radius;
@@ -91,7 +91,8 @@ describe("graph map under the pointer", () => {
         at("pointermove", dot);
         expect(element.title).toBe("");
         at("pointermove", plus);
-        expect(element.title).toBe("Drag to a note, or click to link");
+        expect(element.title).toBe("");
+        expect(element.style.cursor).toBe("pointer");
         click(plus);
         expect(asked).toEqual(["ask Garden/Beds.md"]);
         at("pointermove", { x: 350, y: 250 });
@@ -141,9 +142,9 @@ describe("graph map under the pointer", () => {
         expect(canvas!.camera.x).toBe(-50);
     });
 
-    it("gives up the places of the map with a tidy", async () => {
+    it("gives up the places of the map with a reset", async () => {
         const { world, view } = await show();
-        view.tidy();
+        view.reset();
         expect(world.changes[0].released.sort()).toEqual(["Garden/", "Kitchen/", "Loose.md/"]);
         expect(view.positionOf("Garden/")).not.toEqual({ x: -200, y: 0 });
     });

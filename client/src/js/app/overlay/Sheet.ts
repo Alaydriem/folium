@@ -109,7 +109,8 @@ export class Sheet {
 
     #up = (e: PointerEvent): void => {
         if (!this.#pressed || e.pointerId !== this.#pointer) return;
-        const travelled = this.#offset;
+        // Moves can be dropped while the page is busy, so the lift is where the drag ends.
+        const travelled = this.#dragging ? CoverDrag.offset(e.clientY - this.#startY) : 0;
         this.#reset();
         if (CoverDrag.dismisses(travelled)) this.#close();
     };

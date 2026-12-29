@@ -13,7 +13,7 @@ pub struct PathGuard {
 impl PathGuard {
     pub fn new(root: PathBuf) -> Result<Self, anyhow::Error> {
         if !root.is_dir() {
-            anyhow::bail!("the repo folder is not there");
+            anyhow::bail!("the notebook folder is not there");
         }
         let real_root = fs::canonicalize(&root)?;
         Ok(Self { root, real_root })
@@ -48,7 +48,7 @@ impl PathGuard {
         let real = fs::canonicalize(path)
             .map_err(|e| anyhow::anyhow!("the path leads through a broken link: {e}"))?;
         let Ok(relative) = real.strip_prefix(&self.real_root) else {
-            anyhow::bail!("the path leads out of the repo");
+            anyhow::bail!("the path leads out of the notebook");
         };
         let in_git = relative.components().any(
             |part| matches!(part, Component::Normal(name) if name.eq_ignore_ascii_case(".git")),

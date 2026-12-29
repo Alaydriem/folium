@@ -8,6 +8,8 @@ export class GraphCamera {
     static readonly MAX = 4;
     // The room that stays free around the names, inside the frame.
     static readonly MARGIN = 24;
+    // Below this scale the names are too small to read.
+    static readonly READABLE = 0.6;
 
     // The graph point in the middle of the picture.
     x = 0;
@@ -47,6 +49,17 @@ export class GraphCamera {
         this.scale = Math.max(GraphCamera.MIN, Math.min(GraphCamera.MAX, this.scale * factor));
         this.x = at.x - (screen.x - this.width / 2) / this.scale;
         this.y = at.y - (screen.y - this.height / 2) / this.scale;
+    }
+
+    // Puts the graph point `point` at the place `screen` of the picture.
+    hold(point: Point, screen: Point): void {
+        this.x = point.x - (screen.x - this.width / 2) / this.scale;
+        this.y = point.y - (screen.y - this.height / 2) / this.scale;
+    }
+
+    // Makes a small picture large enough to read the names.
+    readable(): void {
+        this.scale = Math.max(GraphCamera.READABLE, this.scale);
     }
 
     // Shows all the points, with room for the names.

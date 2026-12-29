@@ -12,6 +12,7 @@ import { ParsedState } from "./ParsedState";
 export class InlineFormat {
     /** True when the whole selection has the format. */
     static active(state: EditorState, kind: InlineKind): boolean {
+        if (!ParsedState.tree(state)) return false;
         const { main } = state.selection;
         const rewrite = new InlineRewrite(state, kind);
         if (main.empty) {
@@ -33,7 +34,7 @@ export class InlineFormat {
 
     /** False where the marks would be text, such as in a block of code. */
     static can(state: EditorState, kind: InlineKind): boolean {
-        if (state.readOnly) return false;
+        if (state.readOnly || !ParsedState.tree(state)) return false;
         if (kind === "code" && CodeFence.wants(state)) return CodeFence.can(state);
         const rewrite = new InlineRewrite(state, kind);
         const { main } = state.selection;
@@ -43,7 +44,7 @@ export class InlineFormat {
 
     static toggle(view: EditorView, kind: InlineKind): boolean {
         // Without the whole tree the marks further down would be read as text.
-        const state = ParsedState.upTo(view.state, view.state.selection.main.to);
+        const state = ParsedState.of(view.state);
         if (!state) return false;
         const { main } = state.selection;
         if (!InlineFormat.can(state, kind)) return false;
@@ -134,7 +135,7 @@ export class InlineFormat {
         };
         // Markdown cannot write some formats, such as two on a part of a word. Then nothing changes.
         const end = from + insert.length;
-        const after = ParsedState.upTo(state.update(spec).state, end);
+        const after = ParsedState.of(state.update(spec).state);
         if (!after) return false;
         if (InlineFormat.#visible(state, from, to) !== InlineFormat.#visible(after, from, end)) {
             return false;

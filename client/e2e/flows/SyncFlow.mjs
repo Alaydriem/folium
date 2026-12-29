@@ -5,8 +5,8 @@ export class SyncFlow {
     name = "sync two clones with a conflict";
 
     async clone(s, name, remote) {
-        await s.page.getByRole("button", { name: "Repos and settings" }).click();
-        await s.page.getByRole("button", { name: "Clone from a link" }).first().click();
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
+        await s.page.getByRole("button", { name: "Clone a notebook" }).first().click();
         // The settings behind the form have a field of the same name.
         await s.page
             .getByRole("dialog")
@@ -18,6 +18,8 @@ export class SyncFlow {
             (await s.app.invoke("list_repos")).find((one) => one.name === name),
         );
         s.repos[name] = repo;
+        // The page of the new notebook shows. The list is on the page of the device.
+        await s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
         // The side panel has a button with the name of the repo too.
         await s.page
             .getByRole("main")
@@ -39,6 +41,13 @@ export class SyncFlow {
     async tab(s, name) {
         await s.useRepo(name);
         await s.sidebar().getByRole("status").getByRole("button").click();
+        // The line leads to the notebook with the worst problem, which must be this one or none.
+        await s.page
+            .getByRole("main")
+            .getByText(name, { exact: true })
+            .locator("visible=true")
+            .first()
+            .waitFor();
     }
 
     // Presses "Sync now" in the sync tab of the repo and waits for the end of that run.
@@ -92,9 +101,13 @@ export class SyncFlow {
         await this.clone(s, "laptop", remote);
         await s.until("the note in the second clone", () => s.read("laptop", "Shared.md"));
 
+        // Leaving a note syncs it at once, so both rest until both are changed.
+        for (const name of ["desk", "laptop"]) await s.syncOn(name, false);
         await this.edit(s, "laptop", "Water on Monday.", "Water on Tuesday.");
         await this.edit(s, "desk", "Water on Monday.", "Water on Friday.");
+        await s.syncOn("desk", true);
         await this.sync(s, "desk");
+        await s.syncOn("laptop", true);
         state = await this.sync(s, "laptop");
         s.check(
             state.kind === "NeedsYou" && state.conflicts.length === 1,

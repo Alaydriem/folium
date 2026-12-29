@@ -5,6 +5,7 @@
     import { GraphView } from "../../js/app/graph/GraphView";
     import { LinkByName } from "../../js/app/graph/LinkByName";
     import { ShellContext } from "../shell/ShellContext";
+    import GraphLinkPicker from "./GraphLinkPicker.svelte";
 
     interface Props {
         repoId: string;
@@ -30,6 +31,8 @@
     let canvas: GraphCanvas | null = null;
 
     let scene = $derived(manager.scene);
+    // The note that the picker adds a link to, while it is open.
+    let linking = $state<string | null>(null);
 
     function title(of: string): string {
         return view.node(of)?.title ?? of;
@@ -51,7 +54,7 @@
             pick: () => {},
             menu: () => {},
             link: (from, to) => void link(from, to),
-            ask: (from) => void links.ask(from, manager.everything().nodes),
+            ask: (from) => (linking = from),
         });
         // A small picture: less free height, and the page shows through.
         made.camera.roomY = 64;
@@ -81,6 +84,16 @@
 <div class="mini" onwheelcapture={(event) => event.stopPropagation()}>
     <canvas bind:this={element} aria-hidden="true"></canvas>
 </div>
+
+{#if linking}
+    <GraphLinkPicker
+        {manager}
+        {links}
+        from={linking}
+        shows={(note) => view.nodes.some((node) => node.path === note)}
+        onclose={() => (linking = null)}
+    />
+{/if}
 
 <style>
     .mini {

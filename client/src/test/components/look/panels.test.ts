@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createRawSnippet } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import EditBar from "../../../components/look/panels/EditBar.svelte";
+import NoteText from "../../../components/look/panels/NoteText.svelte";
 import NotePanel from "../../../components/look/panels/NotePanel.svelte";
 import PhoneDock from "../../../components/look/panels/PhoneDock.svelte";
 import RelationsPanel from "../../../components/look/panels/RelationsPanel.svelte";
@@ -69,6 +70,15 @@ describe("PhoneDock", () => {
 
         expect(onview).toHaveBeenCalledWith("files");
         expect(onidea).toHaveBeenCalledOnce();
+    });
+});
+
+describe("NoteText", () => {
+    it("shows the folders of a note and has no tooltip on them", () => {
+        const { container } = render(NoteText, { folder: "Garden / Beds", notebook: "Shed" });
+
+        expect(container.querySelector(".folder")).toHaveTextContent("Shed / Garden / Beds");
+        expect(container.querySelector("[title]")).toBeNull();
     });
 });
 

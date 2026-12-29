@@ -1,11 +1,22 @@
-import type { ArtifactItem, EntryKind } from "../../js/bindings";
+import type { ArtifactItem, EntryKind, SetLook } from "../../js/bindings";
 import { TabLook } from "../shell/TabLook";
+import { ArtifactSets } from "./ArtifactSets";
+import type { LibraryEntry } from "./LibraryEntry";
 import type { LibraryRow } from "./LibraryRow";
 import type { LibraryView } from "./LibraryView";
 
 /** How the library groups its files. The pictures of all notes are one folder. */
 export class LibraryFolders {
     static readonly ATTACHMENTS = ".attachments";
+
+    // One collator for every comparison: a new one for each is slow in a long list.
+    private static readonly ORDER = new Intl.Collator(undefined, {
+        numeric: true,
+        sensitivity: "base",
+    });
+
+    // The characters that the place of a folder has on its button.
+    private static readonly LONGEST = 28;
 
     static folder(path: string): string {
         const parts = path.split("/").slice(0, -1);
@@ -17,6 +28,24 @@ export class LibraryFolders {
     static folderName(folder: string): string {
         if (folder === LibraryFolders.ATTACHMENTS) return "Attachments";
         return folder.slice(folder.lastIndexOf("/") + 1);
+    }
+
+    // The folder with its parents. A long one loses its first folders, never the last one.
+    static place(folder: string): string {
+        if (folder === LibraryFolders.ATTACHMENTS) return "Attachments";
+        const names = folder.split("/");
+        let place = names.join(" / ");
+        for (let from = 1; from < names.length && place.length > LibraryFolders.LONGEST; from++) {
+            place = ["…", ...names.slice(from)].join(" / ");
+        }
+        return place;
+    }
+
+    // The name, the folders that hold it and how many files it has, for a screen reader.
+    static spoken(name: string, folder: string, count: number): string {
+        const parents = folder.split("/").slice(0, -1).join(", ");
+        const files = `${count} ${count === 1 ? "file" : "files"}`;
+        return [name, ...(parents ? [`in ${parents}`] : []), files].join(", ");
     }
 
     // The name without the ending that says what the file is, and the note that it belongs to.
@@ -34,19 +63,25 @@ export class LibraryFolders {
         return /.\.md$/i.test(folder) ? folder.slice(0, -3) : null;
     }
 
-    static show(items: ArtifactItem[], view: LibraryView): ArtifactItem[] {
-        const query = LibraryFolders.fold(view.query);
-        return items
-            .filter((item) => {
-                const folder = LibraryFolders.folder(item.path);
-                const text = `${LibraryFolders.title(item.path)}\n${folder}`;
-                return (
-                    (view.kind === "all" || item.kind === view.kind) &&
-                    (!view.folder ||
-                        folder === view.folder ||
-                        folder.startsWith(`${view.folder}/`)) &&
-                    LibraryFolders.fold(text).includes(query)
-                );
+    // `keys` holds the paths that the words of the view find. Null without words.
+    static show(
+        items: ArtifactItem[],
+        view: LibraryView,
+        sets: Record<string, SetLook | undefined> = {},
+        keys: Set<string> | null = null,
+    ): LibraryEntry[] {
+        const within = (folder: string) =>
+            !view.folder || folder === view.folder || folder.startsWith(`${view.folder}/`);
+        const ofKind = (item: ArtifactItem) => view.kind === "all" || item.kind === view.kind;
+        const found = (item: ArtifactItem) => keys === null || keys.has(item.path);
+        return ArtifactSets.group(items, sets, view.folder)
+            .filter((entry) => {
+                if (!ArtifactSets.isSet(entry)) {
+                    const folder = LibraryFolders.folder(entry.path);
+                    return ofKind(entry) && within(folder) && found(entry);
+                }
+                // A set is found by a file of the chosen kind.
+                return within(entry.path) && entry.files.filter(ofKind).some(found);
             })
             .sort((a, b) =>
                 view.sort === "changed"
@@ -58,12 +93,26 @@ export class LibraryFolders {
     // All artifacts, then each folder with its folders and files, then the attachments.
     static rows(items: ArtifactItem[]): LibraryRow[] {
         const files = new Map<string, ArtifactItem[]>();
-        const folders = new Set<string>();
+        // Each folder, with the number of files at any depth below it.
+        const counts = new Map<string, number>();
         for (const item of items) {
             const folder = LibraryFolders.folder(item.path);
-            files.set(folder, [...(files.get(folder) ?? []), item]);
-            const parts = folder ? folder.split("/") : [];
-            parts.forEach((_, at) => folders.add(parts.slice(0, at + 1).join("/")));
+            const inside = files.get(folder);
+            if (inside) inside.push(item);
+            else files.set(folder, [item]);
+            let above = "";
+            for (const part of folder ? folder.split("/") : []) {
+                above = above ? `${above}/${part}` : part;
+                counts.set(above, (counts.get(above) ?? 0) + 1);
+            }
+        }
+        const below = new Map<string, string[]>();
+        for (const folder of counts.keys()) {
+            if (folder === LibraryFolders.ATTACHMENTS) continue;
+            const parent = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
+            const children = below.get(parent);
+            if (children) children.push(folder);
+            else below.set(parent, [folder]);
         }
         const rows = [LibraryFolders.folderRow("All artifacts", "", 0, items.length)];
         const addFiles = (folder: string, depth: number) => {
@@ -74,17 +123,9 @@ export class LibraryFolders {
             }
         };
         const add = (parent: string, depth: number) => {
-            const children = [...folders]
-                .filter(
-                    (folder) =>
-                        folder !== LibraryFolders.ATTACHMENTS &&
-                        folder.slice(0, Math.max(0, folder.lastIndexOf("/"))) === parent,
-                )
-                .sort(LibraryFolders.compare);
+            const children = (below.get(parent) ?? []).sort(LibraryFolders.compare);
             for (const folder of children) {
-                const count = items.filter((item) =>
-                    `${LibraryFolders.folder(item.path)}/`.startsWith(`${folder}/`),
-                ).length;
+                const count = counts.get(folder)!;
                 const name = LibraryFolders.folderName(folder);
                 rows.push(LibraryFolders.folderRow(name, folder, depth, count));
                 add(folder, depth + 1);
@@ -125,11 +166,7 @@ export class LibraryFolders {
         return { label, depth, count: 0, entry };
     }
 
-    private static compare(a: string, b: string): number {
-        return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-    }
-
-    private static fold(text: string): string {
-        return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    static compare(a: string, b: string): number {
+        return LibraryFolders.ORDER.compare(a, b);
     }
 }

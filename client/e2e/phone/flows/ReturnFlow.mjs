@@ -4,7 +4,7 @@ export class ReturnFlow {
 
     async run(w) {
         const page = await w.phone.page();
-        await page.press("Beds");
+        await w.file("Beds");
         await page.until("the note", async () => (await page.text()).includes("Beans"));
         w.phone.home();
         await w.until("Folium left the screen", () => !w.phone.shown());

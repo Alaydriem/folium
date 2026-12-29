@@ -27,7 +27,7 @@ impl BackendSlot {
         let mut backend = self
             .backend
             .take()
-            .ok_or_else(|| SyncError::Git("the repo is closed".to_string()))?;
+            .ok_or_else(|| SyncError::Git("the notebook is closed".to_string()))?;
         let (backend, result) = tokio::task::spawn_blocking(move || {
             let result = action(&mut backend);
             (backend, result)

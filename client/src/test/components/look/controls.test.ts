@@ -70,4 +70,36 @@ describe("InputField", () => {
         expect(input).toHaveValue("rain");
         expect(oninput).toHaveBeenCalled();
     });
+
+    const input = (props: Record<string, unknown>) => {
+        render(InputField, { placeholder: "Field", ...props });
+        return screen.getByPlaceholderText("Field");
+    };
+    const PLAIN = { autocapitalize: "none", autocorrect: "off", spellcheck: "false" };
+
+    it.each([
+        ["email", { type: "email", inputmode: "email", ...PLAIN }],
+        // Not the type "url": its form check refuses an address such as git@host:repo.git.
+        ["address", { type: "text", inputmode: "url", ...PLAIN }],
+        ["code", { type: "text", ...PLAIN }],
+    ])("types a field of the kind %s as it is", (kind, expected) => {
+        const field = input({ kind });
+
+        for (const [name, value] of Object.entries(expected)) {
+            expect(field).toHaveAttribute(name, value);
+        }
+    });
+
+    it("changes nothing for plain text", () => {
+        const field = input({});
+
+        expect(field).toHaveAttribute("type", "text");
+        for (const name of ["inputmode", ...Object.keys(PLAIN)]) {
+            expect(field).not.toHaveAttribute(name);
+        }
+    });
+
+    it("keeps a type that is given", () => {
+        expect(input({ kind: "code", type: "password" })).toHaveAttribute("type", "password");
+    });
 });

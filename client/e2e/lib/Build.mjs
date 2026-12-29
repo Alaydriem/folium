@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { RelayFlow } from "../flows/RelayFlow.mjs";
 import { Paths } from "./Paths.mjs";
+import { RelayServer } from "./RelayServer.mjs";
 
 // The release build of the e2e identifier. It runs only when a source is newer than the program.
 export class Build {
@@ -46,9 +48,14 @@ export class Build {
         if (done.status !== 0) throw new Error(`${command} ${args[0]} failed, see ${log}`);
     }
 
-    ensure() {
-        if (!this.stale()) return false;
+    // The sync server of one flow is built here, so that no group builds while others run.
+    ensure(flows) {
         fs.mkdirSync(Paths.work, { recursive: true });
+        const served = flows.some((flow) => flow instanceof RelayFlow);
+        if (served && !fs.existsSync(RelayServer.EXE)) {
+            this.run("mise", ["run", "build-server"], path.join(Paths.work, "server.log"));
+        }
+        if (!this.stale()) return false;
         const log = path.join(Paths.work, "build.log");
         fs.writeFileSync(log, "");
         const started = new Date();
@@ -57,7 +64,16 @@ export class Build {
         }
         this.run(
             "yarn",
-            ["tauri", "build", "--no-sign", "--no-bundle", "--config", "e2e/tauri.e2e.conf.json"],
+            [
+                "tauri",
+                "build",
+                "--no-sign",
+                "--no-bundle",
+                "--features",
+                "test-instance",
+                "--config",
+                "e2e/tauri.e2e.conf.json",
+            ],
             log,
         );
         fs.copyFileSync(path.join(Paths.release, "folium.exe"), Paths.exe);

@@ -65,6 +65,7 @@ export class CloneManager {
                 token: token || null,
                 clone_id: id,
                 sync: typed.sync,
+                ...(typed.waiting ? { waiting: typed.waiting } : {}),
             });
             const watched = this.watched(id);
             this.drop(id);
@@ -72,8 +73,9 @@ export class CloneManager {
         } catch (error) {
             const watched = this.watched(id);
             const failure = this.find(id)?.canceling ? "" : String(error);
-            // With no form, the row keeps the message until the person looks.
-            if (watched || !failure) this.drop(id);
+            // With no form, the row keeps the message until the person looks. The row of a repo
+            // from a backup keeps it also after a form showed the clone.
+            if ((watched && !typed.waiting) || !failure) this.drop(id);
             else this.change(id, { failure });
             return { repo: null, failure, watched };
         }

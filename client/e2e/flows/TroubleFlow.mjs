@@ -80,7 +80,7 @@ export class TroubleFlow {
             await s.page.getByRole("heading", { name: "Sync failed" }).first().waitFor();
 
             await this.turn(s, "shed", true);
-            await this.bar(s, "2 repos are not syncing").waitFor({ timeout: 30000 });
+            await this.bar(s, "2 notebooks are not syncing").waitFor({ timeout: 30000 });
             await this.pictures(s, "two-repos");
         } finally {
             for (const name of names) {

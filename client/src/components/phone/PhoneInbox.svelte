@@ -3,8 +3,10 @@
     import type { TreeEntry } from "../../js/bindings/TreeEntry";
     import { EntryLook } from "../look/parts/EntryLook";
     import RowGroup from "../look/panels/RowGroup.svelte";
+    import PillButton from "../look/parts/PillButton.svelte";
     import PhoneTop from "../look/panels/PhoneTop.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
+    import HiddenIdeas from "../shell/HiddenIdeas.svelte";
     import { ShellContext } from "../shell/ShellContext";
     import { PhoneInboxList } from "./PhoneInboxList";
     import { PhoneRowMenus } from "./PhoneRowMenus";
@@ -13,19 +15,56 @@
     const MOST = 100;
 
     const services = ShellContext.use();
-    const { repos, current } = services.repos;
+    const { repos } = services.repos;
+    const { shown } = services.shown;
     const { trees } = services.tree;
 
-    const repo = $derived($repos.find((entry) => entry.id === $current));
-    const folder = $derived(repo?.settings.inbox_folder ?? "");
-    const groups = $derived(
-        repo ? PhoneInboxList.groups($trees[repo.id]?.entries ?? [], folder, new Date()) : [],
+    // With one notebook alone, its name says nothing.
+    const several = $derived($repos.length > 1);
+    // The ideas of each shown notebook, by day.
+    const sections = $derived(
+        $shown.flatMap((repo) =>
+            PhoneInboxList.groups(
+                $trees[repo.id]?.entries ?? [],
+                repo.settings.inbox_folder,
+                new Date(),
+            ).map((group) => ({
+                key: `${repo.id}\n${group.label}`,
+                repoId: repo.id,
+                label: several ? `${repo.name} \u00b7 ${group.label}` : group.label,
+                entries: group.entries,
+            })),
+        ),
     );
-    const menus = new PhoneRowMenus(
-        services,
-        () => repo?.id ?? "",
-        (path) => groups.flatMap((group) => group.entries).find((entry) => entry.path === path),
-    );
+    const folder = $derived($shown[0]?.settings.inbox_folder ?? "");
+
+    $effect(() => {
+        const wanted = $shown.filter((repo) => !repo.missing);
+        untrack(() => {
+            for (const repo of wanted) {
+                if (!$trees[repo.id]) void services.tree.load(repo.id);
+            }
+        });
+    });
+
+    // One set of menus for each notebook.
+    const made = new Map<string, PhoneRowMenus>();
+    function menus(repoId: string): PhoneRowMenus {
+        let kept = made.get(repoId);
+        if (!kept) {
+            kept = new PhoneRowMenus(
+                services,
+                () => repoId,
+                (path) =>
+                    sections
+                        .filter((section) => section.repoId === repoId)
+                        .flatMap((section) => section.entries)
+                        .find((entry) => entry.path === path),
+            );
+            made.set(repoId, kept);
+        }
+        return kept;
+    }
 
     // The first words of each note, by its path and the time of its last change.
     let words = $state.raw(new Map<string, string>());
@@ -33,8 +72,8 @@
     let gone = false;
     onDestroy(() => (gone = true));
 
-    function key(entry: TreeEntry): string {
-        return `${repo?.id}\n${entry.path}\n${entry.modified_ms}`;
+    function key(repoId: string, entry: TreeEntry): string {
+        return `${repoId}\n${entry.path}\n${entry.modified_ms}`;
     }
 
     async function read(repoId: string, entry: TreeEntry, at: string): Promise<void> {
@@ -50,23 +89,31 @@
     }
 
     $effect(() => {
-        const repoId = repo?.id;
-        if (!repoId) return;
-        for (const entry of groups.flatMap((group) => group.entries).slice(0, MOST)) {
-            const at = key(entry);
+        // The notebooks take turns, so that one with many ideas leaves some for the others.
+        const own = $shown.map((repo) =>
+            sections
+                .filter((section) => section.repoId === repo.id)
+                .flatMap(({ repoId, entries }) => entries.map((entry) => ({ repoId, entry }))),
+        );
+        const longest = Math.max(0, ...own.map((list) => list.length));
+        const listed = Array.from({ length: longest }, (_, at) =>
+            own.flatMap((list) => list.slice(at, at + 1)),
+        ).flat();
+        for (const { repoId, entry } of listed.slice(0, MOST)) {
+            const at = key(repoId, entry);
             if (asked.has(at)) continue;
             asked.add(at);
             untrack(() => void read(repoId, entry, at));
         }
     });
 
-    function open(entry: TreeEntry): void {
-        void services.tabs.open({ kind: "note", repoId: repo!.id, path: entry.path });
+    function open(repoId: string, entry: TreeEntry): void {
+        void services.tabs.open({ kind: "note", repoId, path: entry.path });
     }
 </script>
 
 <section class="inbox" aria-label="Inbox">
-    <div class="top">
+    <div class="top" {@attach services.drag?.bar}>
         <PhoneTop kind="home" title="Inbox">
             {#snippet end()}
                 <RoundButton aria-label="Search" onclick={() => services.search()} />
@@ -74,15 +121,15 @@
         </PhoneTop>
     </div>
     <div class="content">
-        {#each groups as group (group.label)}
-            <RowGroup label={group.label}>
-                {#each group.entries as entry (entry.path)}
+        {#each sections as section (section.key)}
+            <RowGroup label={section.label}>
+                {#each section.entries as entry (entry.path)}
                     <button
                         type="button"
                         class="idea"
-                        {@attach menus.of(entry)}
-                        onclick={() => open(entry)}
-                        onkeydown={(event) => menus.key(event, entry)}
+                        {@attach menus(section.repoId).of(entry)}
+                        onclick={() => open(section.repoId, entry)}
+                        onkeydown={(event) => menus(section.repoId).key(event, entry)}
                     >
                         <span class="head">
                             <span class="title">{EntryLook.label(entry.name)}</span>
@@ -90,15 +137,27 @@
                                 {PhoneInboxList.time(entry.modified_ms, new Date())}
                             </span>
                         </span>
-                        {#if words.get(key(entry))}
-                            <span class="words">{words.get(key(entry))}</span>
+                        {#if words.get(key(section.repoId, entry))}
+                            <span class="words">{words.get(key(section.repoId, entry))}</span>
                         {/if}
                     </button>
                 {/each}
             </RowGroup>
         {:else}
-            <p>{folder} has no notes yet.</p>
+            {#if $repos.length > 0 && $shown.length === 0}
+                <p>All notebooks are hidden.</p>
+                <PillButton
+                    kind="quiet"
+                    label="Show all"
+                    onclick={() => void services.shown.showAll()}
+                />
+            {:else if several}
+                <p>The Inbox has no ideas.</p>
+            {:else}
+                <p>{folder} has no notes yet.</p>
+            {/if}
         {/each}
+        <HiddenIdeas {services} />
     </div>
 </section>
 
@@ -112,7 +171,7 @@
 
     .top {
         flex: none;
-        padding: 0 var(--size-18);
+        padding: 0 var(--inset-phone);
     }
 
     .content {
@@ -121,7 +180,7 @@
         flex-direction: column;
         gap: var(--size-20);
         min-height: 0;
-        padding: var(--size-12) var(--size-18) var(--size-24);
+        padding: var(--size-12) var(--inset-phone) var(--size-24);
         overflow-y: auto;
     }
 

@@ -1,10 +1,11 @@
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Line } from "@codemirror/state";
 import { ChosenLines } from "./ChosenLines";
 import { EmbedLine } from "./EmbedLine";
 import type { FormatSpan } from "./FormatSpan";
 import type { InlineKind } from "./InlineKind";
 import { MarkSpans } from "./MarkSpans";
+import { ParsedState } from "./ParsedState";
+import { TableBlock } from "./TableBlock";
 
 type Part = [from: number, to: number];
 
@@ -61,7 +62,7 @@ export class InlineRewrite {
     takes(at: number): boolean {
         const line = this.state.doc.lineAt(at);
         let closed = false;
-        syntaxTree(this.state).iterate({
+        ParsedState.tree(this.state)?.iterate({
             from: at,
             to: at,
             enter: ({ name }) => {
@@ -203,13 +204,17 @@ export class InlineRewrite {
         let closed = false;
         let table = false;
         let end = line.to;
-        syntaxTree(this.state).iterate({
+        // The line of column widths is hidden, and no format writes into it.
+        if (TableBlock.WIDTHS.test(line.text)) return [];
+        ParsedState.tree(this.state)?.iterate({
             from: line.from,
             to: line.to,
             enter: ({ name, from, to, node }) => {
                 if (InlineRewrite.CLOSED.test(name)) closed = true;
-                else if (name === "Table") table = true;
-                else if (name === "TableCell" && from >= line.from) cells.push([from, to]);
+                else if (name === "Table") {
+                    table = true;
+                    closed ||= this.#kept(from);
+                } else if (name === "TableCell" && from >= line.from) cells.push([from, to]);
                 else if (name === "HeaderMark") {
                     if (node.parent?.name.startsWith("Setext")) closed ||= from >= line.from;
                     else if (from > line.from && node.prevSibling) end = from;
@@ -220,6 +225,17 @@ export class InlineRewrite {
         return table ? cells : [[line.from + ChosenLines.start(this.state, line), end]];
     }
 
+    // True for the table at `from` when the chosen text reaches its line of widths: the two stay
+    // as they are then. A table that shows as text can be chosen without that line.
+    #kept(from: number): boolean {
+        const { doc, selection } = this.state;
+        const head = doc.lineAt(from);
+        if (head.number === 1) return false;
+        const above = doc.line(head.number - 1);
+        const { main } = selection;
+        return TableBlock.WIDTHS.test(above.text) && main.from <= above.to && main.to >= above.from;
+    }
+
     #grow(part: Part): Part {
         const line = this.state.doc.lineAt(part[0]);
         const whole: Part[] = [...line.text.matchAll(/!?\[\[[^[\]\n]+\]\]/g)].map((match) => [
@@ -227,7 +243,7 @@ export class InlineRewrite {
             line.from + match.index + match[0].length,
         ]);
         const texts: [Part, Part][] = [];
-        syntaxTree(this.state).iterate({
+        ParsedState.tree(this.state)?.iterate({
             from: line.from,
             to: line.to,
             enter: ({ name, from, to, node }) => {

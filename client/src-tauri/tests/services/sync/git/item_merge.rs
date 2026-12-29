@@ -33,6 +33,25 @@ fn two_devices_that_change_the_look_of_different_folders_keep_both() {
 }
 
 #[test]
+fn two_devices_that_change_the_look_of_different_sets_keep_both() {
+    let sandbox = Sandbox::new(false);
+    sandbox.seed(&[("a.md", b"a\n")]);
+    let mut pc = sandbox.device("PC");
+    let mut phone = sandbox.device("Phone");
+    phone.write(LOOK, "{\"sets\":[\n{\"path\":\"Icons\"}\n]}\n");
+    phone.sync();
+    pc.write(LOOK, "{\"sets\":[\n{\"path\":\"Badges\"}\n]}\n");
+
+    let report = pc.sync();
+
+    assert!(report.conflicts.is_empty(), "{report:?}");
+    assert_eq!(
+        pc.text(LOOK),
+        "{\"sets\":[\n{\"path\":\"Badges\"},\n{\"path\":\"Icons\"}\n]}\n"
+    );
+}
+
+#[test]
 fn the_newer_device_wins_the_look_of_one_folder() {
     let sandbox = Sandbox::new(false);
     sandbox.seed(&[("a.md", b"a\n")]);

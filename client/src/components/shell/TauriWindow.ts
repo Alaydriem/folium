@@ -1,14 +1,20 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { relaunch } from "@tauri-apps/plugin-process";
+import type { Api } from "../../js/app/services/Api";
 import type { WindowPort } from "./WindowPort";
 
 export class TauriWindow implements WindowPort {
+    constructor(private readonly api: Pick<Api, "restartApp">) {}
+
     minimize(): Promise<void> {
         return getCurrentWindow().minimize();
     }
 
     toggleMaximize(): Promise<void> {
         return getCurrentWindow().toggleMaximize();
+    }
+
+    startDragging(): Promise<void> {
+        return getCurrentWindow().startDragging();
     }
 
     close(): Promise<void> {
@@ -20,7 +26,7 @@ export class TauriWindow implements WindowPort {
     }
 
     restart(): Promise<void> {
-        return relaunch();
+        return this.api.restartApp();
     }
 
     onCloseRequested(handler: () => Promise<void>): Promise<() => void> {

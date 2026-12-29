@@ -1,3 +1,7 @@
+use std::path::PathBuf;
+
+use reqwest::Url;
+
 use super::git::Redactor;
 
 // The one reading of the address of a remote. An address that two readers could take in two ways
@@ -44,6 +48,17 @@ impl RemoteAddress {
         (!web && !path.is_empty()).then(|| ("ssh".to_string(), host, 22))
     }
 
+    // The folder that an address names, when it names one on this device and no server.
+    pub fn folder(address: &str) -> Option<PathBuf> {
+        if !Self::origin(address).is_some_and(|(scheme, _, _)| scheme == "file") {
+            return None;
+        }
+        match address.starts_with("file://") {
+            true => Url::parse(address).ok()?.to_file_path().ok(),
+            false => Some(PathBuf::from(address)),
+        }
+    }
+
     // The address of a clone or of a remote, in the form that is used.
     pub fn readable(raw: &str) -> Result<String, anyhow::Error> {
         let address = raw.trim();
@@ -65,7 +80,7 @@ impl RemoteAddress {
     // The address as it is saved, or why it cannot be.
     pub fn check(raw: &str) -> Result<String, anyhow::Error> {
         if raw.trim().is_empty() {
-            anyhow::bail!("Type the address of the repo.");
+            anyhow::bail!("Type the address of the repository.");
         }
         // A web client reads a backslash as a slash, so the search for a login does too.
         if Self::holds_login(&raw.trim().replace('\\', "/")) {

@@ -8,6 +8,7 @@ fn the_token_never_shows_in_debug_output() {
         token: Some("secret-token".into()),
         clone_id: "a".into(),
         sync: true,
+        waiting: None,
     };
 
     let shown = format!("{request:?}");

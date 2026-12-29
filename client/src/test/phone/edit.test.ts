@@ -67,15 +67,6 @@ describe("phone edit bar", () => {
         expect(text()).toBe("- Water");
     });
 
-    it("starts a link with the cursor inside it", () => {
-        open("See ", 4);
-
-        PhoneEdit.link(view);
-
-        expect(text()).toBe("See [[]]");
-        expect(view.state.selection.main.head).toBe(6);
-    });
-
     it("makes the chosen words bold and undoes it", () => {
         open("Water the mint", 10, 14);
 

@@ -1,4 +1,3 @@
-import { syntaxTree } from "@codemirror/language";
 import { ChangeSet, type EditorState, type Transaction } from "@codemirror/state";
 import { MarkSpans } from "./MarkSpans";
 import { ParsedState } from "./ParsedState";
@@ -24,7 +23,7 @@ export class OrphanSweep {
         // One removal can leave another mark with no partner, so it looks until none is left.
         while (watched.length > 0) {
             // A mark in a part that was not read yet is not known to be stray.
-            const current = ParsedState.upTo(state, Math.max(...watched));
+            const current = ParsedState.of(state);
             if (!current) break;
             const orphans = watched
                 .filter(
@@ -48,9 +47,8 @@ export class OrphanSweep {
     static #kept(transaction: Transaction): number[] {
         const touched: [number, number][] = [];
         transaction.changes.iterChangedRanges((from, to) => touched.push([from, to]));
-        const start = transaction.startState;
-        const last = Math.max(0, ...touched.map(([, to]) => to));
-        const before = ParsedState.upTo(start, OrphanSweep.#paragraph(start, last, 1)) ?? start;
+        const before = ParsedState.of(transaction.startState);
+        if (!before) return [];
         // A pair can span the lines of a paragraph, so the whole paragraph is looked at.
         const marks = touched.flatMap(([from, to]) =>
             MarkSpans.marks(
@@ -83,7 +81,7 @@ export class OrphanSweep {
 
     // In a new block of code the signs of a mark are the text of the person.
     static #isCode(state: EditorState, at: number): boolean {
-        let node = syntaxTree(state).resolveInner(at, 1);
+        let node = ParsedState.tree(state)!.resolveInner(at, 1);
         while (!OrphanSweep.CODE.test(node.name) && node.parent) node = node.parent;
         return OrphanSweep.CODE.test(node.name);
     }

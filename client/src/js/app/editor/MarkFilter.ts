@@ -10,6 +10,7 @@ import { CopyRange } from "./CopyRange";
 import { MarkRepair } from "./MarkRepair";
 import { MarkSpans } from "./MarkSpans";
 import { OrphanSweep } from "./OrphanSweep";
+import { ParsedState } from "./ParsedState";
 import type { Rewrite } from "./Rewrite";
 import { TextDiff } from "./TextDiff";
 
@@ -134,7 +135,8 @@ export class MarkFilter {
 
     // Dragged text takes its marks with it.
     static #moved(transaction: Transaction): TransactionSpec | readonly TransactionSpec[] {
-        const state = transaction.startState;
+        const state = ParsedState.of(transaction.startState);
+        if (!state) return [];
         const source = state.selection.main;
         const whole = CopyRange.of(state, source.from, source.to);
         // Only marks were taken: the person sees nothing there to move.

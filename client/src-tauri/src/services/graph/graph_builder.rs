@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use common::structs::{GraphData, GraphEdge, GraphNode, Link};
 
-use crate::services::links::{ChoiceFinder, FileSet, LinkResolver, RepoIndex};
+use crate::services::links::{FileSet, LinkResolver, RepoIndex};
 
 // The notes of a repo and the lines between them. Only a link makes a line, and two notes have one
 // line however many links they have. Which folders and lone notes show is for the page.
@@ -49,7 +49,7 @@ impl<'a> GraphBuilder<'a> {
             .iter()
             .map(|path| GraphNode {
                 path: path.to_string(),
-                title: ChoiceFinder::title(path).to_string(),
+                title: FileSet::title(path).to_string(),
                 folder: FileSet::folder_of(path).to_string(),
                 links: counts.get(path.as_str()).copied().unwrap_or(0),
             })

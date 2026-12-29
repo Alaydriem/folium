@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::structs::{FolderLook, FolderLookChange, LookData, RepoPath};
+use common::structs::{FolderLook, FolderLookChange, LookData, RepoPath, SetLook};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -13,6 +13,7 @@ pub struct LookItems {
     folders: Vec<Value>,
     pins: Vec<Value>,
     covers: Vec<Value>,
+    sets: Vec<Value>,
     other: BTreeMap<String, Value>,
 }
 
@@ -29,6 +30,7 @@ impl LookItems {
             folders: list("folders")?,
             pins: list("pins")?,
             covers: list("covers")?,
+            sets: list("sets")?,
             other: file.into_iter().collect(),
         })
     }
@@ -39,11 +41,15 @@ impl LookItems {
             .into_iter()
             .map(|(key, value)| (key, value.to_string()))
             .collect();
-        let lists = [
+        let mut lists = vec![
             ("folders", self.folders),
             ("pins", self.pins),
             ("covers", self.covers),
         ];
+        // A file without a set does not gain the list.
+        if !self.sets.is_empty() {
+            lists.push(("sets", self.sets));
+        }
         for (key, items) in lists {
             keys.insert(key.to_string(), ItemFile::list(&Self::sorted(items))?);
         }
@@ -68,10 +74,16 @@ impl LookItems {
             let cover = Self::inside(Self::cover_of(item)?)?;
             Some((Self::inside(ItemFile::path_of(item)?)?, cover))
         });
+        let sets = self.sets.iter().filter_map(|item| {
+            let path = Self::inside(ItemFile::path_of(item)?)?;
+            let cover = Self::set_cover_of(item).and_then(Self::inside);
+            Some((path, SetLook { cover }))
+        });
         LookData {
             folders: folders.collect(),
             pins: pins.into_iter().collect(),
             covers: covers.collect(),
+            sets: sets.collect(),
         }
     }
 
@@ -102,40 +114,105 @@ impl LookItems {
         Self::put(&mut self.covers, path, "cover", cover);
     }
 
-    // Takes the pins of an entry and of all below it away. False when there was none.
-    pub fn unpin(&mut self, path: &RepoPath) -> bool {
-        let before = self.pins.len();
+    pub fn mark_set(&mut self, path: &RepoPath, marked: bool) {
+        let is_it = |item: &Value| ItemFile::path_of(item) == Some(path.as_str());
+        if !marked {
+            self.sets.retain(|item| !is_it(item));
+        } else if !self.sets.iter().any(is_it) {
+            let item = Map::from_iter([("path".to_string(), Value::from(path.as_str()))]);
+            self.sets.push(Value::Object(item));
+        }
+    }
+
+    // Only a marked folder takes a cover. The set stays when the cover goes.
+    pub fn choose_set_cover(
+        &mut self,
+        path: &RepoPath,
+        cover: Option<&RepoPath>,
+    ) -> Result<(), anyhow::Error> {
+        let item = self
+            .sets
+            .iter_mut()
+            .find(|item| ItemFile::path_of(item) == Some(path.as_str()));
+        match (item.and_then(Value::as_object_mut), cover) {
+            (Some(item), Some(cover)) => {
+                item.insert("cover".to_string(), Value::from(cover.as_str()));
+            }
+            (Some(item), None) => {
+                item.remove("cover");
+            }
+            (None, Some(_)) => anyhow::bail!("the folder is not marked as a set"),
+            (None, None) => {}
+        }
+        Ok(())
+    }
+
+    // Takes away the pins and the sets of an entry and of all below it, and each set cover that
+    // was one of these files. False when there was none.
+    pub fn deleted(&mut self, path: &RepoPath) -> bool {
+        let before = self.pins.len() + self.sets.len();
         self.pins.retain(|item| !Self::is_below(item, path));
-        self.pins.len() < before
+        self.sets.retain(|item| !Self::is_below(item, path));
+        let mut changed = self.pins.len() + self.sets.len() < before;
+        for item in self.sets.iter_mut().filter_map(Value::as_object_mut) {
+            let gone = item
+                .get("cover")
+                .and_then(Value::as_str)
+                .is_some_and(|cover| ItemFile::below(cover, path).is_some());
+            if gone {
+                item.remove("cover");
+                changed = true;
+            }
+        }
+        changed
     }
 
     // Takes what is said about an entry and all below it to its new path. False when there is
     // nothing about it.
     pub fn moved(&mut self, from: &RepoPath, to: &RepoPath) -> bool {
-        let is_moved_cover =
-            |item: &Value| Self::cover_of(item).is_some_and(|p| ItemFile::below(p, from).is_some());
-        let lists = [&mut self.folders, &mut self.pins, &mut self.covers];
-        let found = lists
-            .iter()
-            .any(|list| list.iter().any(|item| Self::is_below(item, from)));
-        if !found && !lists[2].iter().any(is_moved_cover) {
+        let is_about = |item: &Value| {
+            Self::is_below(item, from)
+                || Self::cover_of(item).is_some_and(|p| ItemFile::below(p, from).is_some())
+        };
+        let lists = [&self.folders, &self.pins, &self.covers, &self.sets];
+        if !lists.iter().any(|list| list.iter().any(is_about)) {
             return false;
         }
-        for list in lists {
-            // What the file still says about the new place is about something that is gone.
-            list.retain(|item| Self::is_below(item, from) || !Self::is_below(item, to));
+        for list in [&mut self.folders, &mut self.pins, &mut self.covers] {
+            Self::clear_place(list, from, to);
             for item in list {
-                if item.is_string() {
-                    Self::move_text(item, from, to);
-                }
-                for key in ["path", "cover"] {
-                    if let Some(text) = item.get_mut(key) {
-                        Self::move_text(text, from, to);
-                    }
-                }
+                Self::move_item(item, from, to);
+            }
+        }
+        Self::clear_place(&mut self.sets, from, to);
+        for item in &mut self.sets {
+            let held = Self::set_cover_of(item).is_some();
+            Self::move_item(item, from, to);
+            // A cover that left the folder of its set is not its cover any more.
+            if held
+                && Self::set_cover_of(item).is_none()
+                && let Some(item) = item.as_object_mut()
+            {
+                item.remove("cover");
             }
         }
         true
+    }
+
+    // What the file still says about the new place is about something that is gone.
+    fn clear_place(list: &mut Vec<Value>, from: &RepoPath, to: &RepoPath) {
+        list.retain(|item| Self::is_below(item, from) || !Self::is_below(item, to));
+    }
+
+    fn move_item(item: &mut Value, from: &RepoPath, to: &RepoPath) {
+        if item.is_string() {
+            Self::move_text(item, from, to);
+        }
+        for key in ["path", "cover"] {
+            if let Some(text) = item.get_mut(key) {
+                Self::move_text(text, from, to);
+            }
+        }
     }
 
     fn move_text(text: &mut Value, from: &RepoPath, to: &RepoPath) {
@@ -175,6 +252,16 @@ impl LookItems {
 
     fn cover_of(item: &Value) -> Option<&str> {
         item.get("cover").and_then(Value::as_str)
+    }
+
+    // The cover of a set, when it is below the folder of the set.
+    fn set_cover_of(item: &Value) -> Option<&str> {
+        let folder = ItemFile::path_of(item)?;
+        Self::cover_of(item).filter(|cover| {
+            cover
+                .strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
     }
 
     fn is_below(item: &Value, entry: &RepoPath) -> bool {

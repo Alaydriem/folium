@@ -1,6 +1,7 @@
+use common::request::ConnectSync;
 use common::structs::{
-    ConflictAnswer, DeletionAnswer, HiddenGroup, HistoryEntry, NoteDates, RepoPath, SyncState,
-    SyncTrouble,
+    BroughtBack, ConflictAnswer, DeletionAnswer, HiddenGroup, HistoryEntry, NoteDates,
+    NoteVersions, RepoPath, SetupOutcome, SyncState, SyncTrouble, VersionPlace, VersionText,
 };
 use common::traits::SyncHost;
 use tauri::State;
@@ -18,6 +19,23 @@ pub(crate) async fn sync_now(
         .sync_now(&repo_id)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn connect_sync(
+    request: ConnectSync,
+    state: State<'_, AppState>,
+) -> Result<SetupOutcome, String> {
+    state.sync.connect(request).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn cancel_connect(
+    repo_id: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.sync.cancel_connect(&repo_id);
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -114,6 +132,66 @@ pub(crate) async fn note_dates(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn note_versions(
+    repo_id: String,
+    path: RepoPath,
+    limit: usize,
+    state: State<'_, AppState>,
+) -> Result<NoteVersions, String> {
+    state
+        .sync
+        .note_versions(&repo_id, path, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn note_version(
+    repo_id: String,
+    path: RepoPath,
+    id: Option<String>,
+    since: Option<VersionPlace>,
+    state: State<'_, AppState>,
+) -> Result<VersionText, String> {
+    state
+        .sync
+        .note_version(&repo_id, path, id, since)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn bring_back_version(
+    repo_id: String,
+    path: RepoPath,
+    id: String,
+    version_path: RepoPath,
+    state: State<'_, AppState>,
+) -> Result<BroughtBack, String> {
+    state
+        .sync
+        .bring_back_version(&repo_id, path, id, version_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn undo_bring_back(
+    repo_id: String,
+    path: RepoPath,
+    id: String,
+    version_path: RepoPath,
+    trash_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    state
+        .sync
+        .undo_bring_back(&repo_id, path, id, version_path, trash_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn restore_version(
     repo_id: String,
     entry_id: String,
@@ -125,6 +203,13 @@ pub(crate) async fn restore_version(
         .restore_version(&repo_id, &entry_id, path)
         .await
         .map_err(|e| e.to_string())
+}
+
+// The person left a note that they changed, so its version is made at once.
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn note_left(repo_id: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.sync.note_left(Some(&repo_id));
+    Ok(())
 }
 
 // The repo of the notice that the person tapped, one time for each tap.

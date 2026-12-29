@@ -1,5 +1,8 @@
-use common::structs::sync::backend::Credentials;
+use std::sync::Arc;
+
+use common::structs::sync::backend::{Credentials, HelperLogin};
 use git2::{Config, Cred, CredentialType, ErrorClass, ErrorCode, RemoteCallbacks};
+use parking_lot::Mutex;
 
 use super::credential_helper::CredentialHelper;
 use super::http::OfferedLogin;
@@ -13,18 +16,48 @@ pub(crate) struct RemoteAuth<'a> {
     token_tried: bool,
     agent_tried: bool,
     helper_tried: bool,
+    // Only what is here already: no helper and no key agent.
+    quiet: bool,
+    answered: Option<Arc<Mutex<Option<HelperLogin>>>>,
 }
 
 impl<'a> RemoteAuth<'a> {
     pub fn callbacks(credentials: &'a Credentials, config: Option<Config>) -> RemoteCallbacks<'a> {
-        OfferedLogin::offer(credentials);
-        let mut auth = Self {
+        Self::made(Self::new(credentials, config))
+    }
+
+    // As `callbacks`, and what a credential helper answers goes into `answered`.
+    pub fn recording(
+        credentials: &'a Credentials,
+        config: Option<Config>,
+        answered: Arc<Mutex<Option<HelperLogin>>>,
+    ) -> RemoteCallbacks<'a> {
+        let mut auth = Self::new(credentials, config);
+        auth.answered = Some(answered);
+        Self::made(auth)
+    }
+
+    // For a look: nothing is started and nobody is asked.
+    pub fn quiet(credentials: &'a Credentials) -> RemoteCallbacks<'a> {
+        let mut auth = Self::new(credentials, None);
+        auth.quiet = true;
+        Self::made(auth)
+    }
+
+    fn new(credentials: &'a Credentials, config: Option<Config>) -> Self {
+        Self {
             credentials,
             config,
             token_tried: false,
             agent_tried: false,
             helper_tried: false,
-        };
+            quiet: false,
+            answered: None,
+        }
+    }
+
+    fn made(mut auth: Self) -> RemoteCallbacks<'a> {
+        OfferedLogin::offer(auth.credentials);
         let mut callbacks = RemoteCallbacks::new();
         callbacks.credentials(move |url, user, allowed| auth.answer(url, user, allowed));
         callbacks
@@ -39,7 +72,7 @@ impl<'a> RemoteAuth<'a> {
         if allowed.contains(CredentialType::USERNAME) {
             return Cred::username(user.unwrap_or("git"));
         }
-        let desktop = !cfg!(any(target_os = "android", target_os = "ios"));
+        let desktop = !self.quiet && !cfg!(any(target_os = "android", target_os = "ios"));
         if allowed.contains(CredentialType::SSH_KEY) && desktop && !self.agent_tried {
             self.agent_tried = true;
             return Cred::ssh_key_from_agent(user.unwrap_or("git"));
@@ -58,6 +91,15 @@ impl<'a> RemoteAuth<'a> {
                     .as_ref()
                     .and_then(|config| CredentialHelper::lookup(config, url));
                 if let Some((name, password)) = found {
+                    if let Some(answered) = &self.answered {
+                        *answered.lock() = Some(HelperLogin {
+                            address: url.to_string(),
+                            credentials: Credentials {
+                                username: Some(name.clone()),
+                                token: Some(password.clone()),
+                            },
+                        });
+                    }
                     return Cred::userpass_plaintext(&name, &password);
                 }
             }
@@ -82,7 +124,7 @@ impl<'a> RemoteAuth<'a> {
 
     // Plain HTTP would send it in the clear, unless it does not leave this device. An address
     // with two readings could name one server here and reach another.
-    fn may_send_secret(url: &str) -> bool {
+    pub fn may_send_secret(url: &str) -> bool {
         RemoteAddress::origin(url).is_some_and(|(scheme, host, _)| {
             scheme != "http" || matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
         })

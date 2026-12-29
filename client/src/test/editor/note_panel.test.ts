@@ -34,7 +34,7 @@ describe("the dates of a note", () => {
         const first = { created_ms: null };
         expect(NoteDatesText.created(dates(), now)).toBe("14 July");
         expect(NoteDatesText.created(dates({ ...first, committed: false }), now)).toBe(
-            "No commit yet",
+            "No version yet",
         );
         expect(NoteDatesText.created(dates(first), now)).toBe("Not known");
     });
@@ -202,7 +202,7 @@ describe("the panel of a note", () => {
         });
         world.api.setSyncState(FakeApi.REPO_ID, { kind: "Running" });
         expect(read).not.toHaveBeenCalled();
-        world.api.setSyncState(FakeApi.REPO_ID, { kind: "Idle", at_ms: 1 });
+        world.api.setSyncState(FakeApi.REPO_ID, { kind: "Idle", at_ms: 1, local: false });
         expect(read).toHaveBeenCalledTimes(1);
     });
 });

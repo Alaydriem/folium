@@ -1,9 +1,13 @@
+import type { Readable } from "svelte/store";
 import { Menu, type MenuEntry } from "./Menu";
 import type { MenuAbout } from "./MenuState";
 import type { OverlayStore } from "./OverlayStore";
 
 /** Opens a menu for a right-click, a held finger, the Menu key or Shift+F10. */
 export class ContextMenu {
+    // Between a button and the menu under it.
+    private static readonly GAP = 4;
+
     #store: OverlayStore;
 
     constructor(store: OverlayStore) {
@@ -30,10 +34,17 @@ export class ContextMenu {
         const element = target instanceof HTMLElement ? target : null;
         const host = this.#store.host.getBoundingClientRect();
         const point = this.#point(event, element);
+        const { below, ...shown } = about;
+        const box = below ? element?.getBoundingClientRect() : undefined;
+        const under = box && {
+            left: box.left - host.left,
+            top: box.bottom + ContextMenu.GAP - host.top,
+        };
         const id = this.#store.nextId();
         const opened = this.#store.openMenu(
             {
-                ...about,
+                ...shown,
+                under,
                 id,
                 title,
                 entries: Menu.arrange(entries),
@@ -44,6 +55,32 @@ export class ContextMenu {
             this.#opener(element),
         );
         return opened ? id : null;
+    }
+
+    // For lines that come from a list that may not be read yet: the open menu takes the new
+    // lines when the list changes.
+    follow(
+        event: MouseEvent | PointerEvent | KeyboardEvent,
+        title: string,
+        lines: Readable<MenuEntry[]>,
+        about: MenuAbout = {},
+    ): number | null {
+        let id: number | null = null;
+        let first: MenuEntry[] = [];
+        // A store gives its value at once, and that one opens the menu.
+        const stop = lines.subscribe((entries) => {
+            if (id === null) first = entries;
+            else this.#store.relist(id, Menu.arrange(entries));
+        });
+        id = this.open(event, title, first, {
+            ...about,
+            onclose: () => {
+                stop();
+                about.onclose?.();
+            },
+        });
+        if (id === null) stop();
+        return id;
     }
 
     close(id?: number): void {

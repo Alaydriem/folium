@@ -1,0 +1,36 @@
+services:
+  folium-server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    image: folium-server
+    restart: unless-stopped
+    # Only this computer reaches the port. The https proxy in front does the rest.
+    ports:
+      - "127.0.0.1:8087:8087"
+    environment:
+      # "1" because a proxy of yours is in front and writes X-Forwarded-For. The server
+      # then counts the address that the proxy names.
+      FOLIUM_SERVER_BEHIND_PROXY: "1"
+    mem_limit: 256m
+    ulimits:
+      nofile:
+        soft: 8192
+        hard: 8192
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  data:

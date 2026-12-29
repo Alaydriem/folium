@@ -37,14 +37,14 @@ async fn a_failed_clone_leaves_no_folder_of_its_own() {
         .clone_to(&sandbox.remote_url(), &made, None)
         .await
         .unwrap();
-    provisioner.open(&made).await.unwrap();
+    provisioner.open(&made, false).await.unwrap();
     assert_eq!(
         provisioner.current_branch(&made).await.unwrap().as_deref(),
         Some("main")
     );
-    assert!(provisioner.open(&there).await.is_err());
+    assert!(provisioner.open(&there, false).await.is_err());
     provisioner.init(&there).await.unwrap();
-    provisioner.open(&there).await.unwrap();
+    provisioner.open(&there, false).await.unwrap();
 }
 
 // A made-up token with no prefix that names its maker, and the header that carries it.
@@ -80,6 +80,7 @@ async fn a_token_inside_the_address_is_kept_in_the_keyring_only() {
                 token: field,
                 clone_id: String::new(),
                 sync: false,
+                waiting: None,
             })
             .await
             .unwrap_or_else(|e| panic!("{folder}: {e}, logins {:?}", server.logins()));

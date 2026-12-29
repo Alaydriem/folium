@@ -4,7 +4,7 @@ pub enum PathError {
     EmptyPart,
     #[error("the path goes to a parent folder")]
     Parent,
-    #[error("the path is not relative to the repo")]
+    #[error("the path is not relative to the notebook")]
     Absolute,
     #[error("the path names a drive")]
     DriveLetter,
