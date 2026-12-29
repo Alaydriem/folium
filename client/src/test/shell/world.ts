@@ -26,6 +26,7 @@ export class World {
             "open_repos",
             "hidden_repos",
             "tree-open",
+            "move-folders",
             "notices_asked",
             "author_step",
             "told_background",

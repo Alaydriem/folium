@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod folder_search;
 pub mod named_signs;
 pub mod page_text;
 pub mod ranked_hit;
@@ -10,6 +11,7 @@ pub mod search_words;
 pub mod text_fold;
 pub mod text_source;
 
+pub use folder_search::FolderSearch;
 pub use named_signs::NamedSigns;
 pub use page_text::PageText;
 pub use ranked_hit::RankedHit;

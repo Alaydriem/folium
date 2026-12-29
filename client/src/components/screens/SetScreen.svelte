@@ -48,7 +48,7 @@
     const { items, state: listState } = manager;
     const { looks } = services.looks;
     const queries = SetPlaces.queries;
-    // "Move to" and "Copy link" read the folders and names of the repo.
+    // "Copy link" reads the names of the repo.
     void services.tree.load(repo);
 
     const name = folder.slice(folder.lastIndexOf("/") + 1);
@@ -71,6 +71,7 @@
         fields: ["Title", "Folder"],
         from_path: null,
         limit: 0,
+        moving: [],
     });
     const found = finder.keys;
     $effect(() => {

@@ -96,6 +96,84 @@ function large(count: number, moving: boolean) {
     return canvas;
 }
 
+// Closed folder circles in a row, as [name, notes, x, radius]. The middle of the picture is
+// (400, 300).
+function map(folders: [string, number, number, number][], apart = true) {
+    const element = document.createElement("canvas");
+    for (const [name, value] of Object.entries(TOKENS)) element.style.setProperty(name, value);
+    document.body.append(element);
+    const nodes: SceneNode[] = folders.map(([title, count, , radius]) => ({
+        path: `${title}/`,
+        title,
+        folder: title,
+        links: 0,
+        color: "--color-leaf",
+        radius,
+        island: { count, open: false, deep: false },
+    }));
+    const view = {
+        nodes,
+        lines: [],
+        positionOf: (path: string) => ({
+            x: folders.find(([title]) => `${title}/` === path)![2],
+            y: 0,
+        }),
+    } as unknown as GraphView;
+    const camera = new GraphCamera();
+    camera.width = 800;
+    camera.height = 600;
+    const canvas = new RecordingCanvas();
+    const painter = new GraphPainter(canvas.context, new GraphStyle(element));
+    const plain = { ringed: null, lit: null, picked: null, handle: null, drawing: null };
+    painter.paint(view, camera, { ...plain, apart });
+    element.remove();
+    const words = canvas.calls("fillText").map(({ text, args }) => ({ text, y: args[1] }));
+    return { painter, words };
+}
+
+describe("folder circles of a phone", () => {
+    it("have a name that is too wide under the circle, with no count", () => {
+        const { words } = map([["Harvest", 4, 0, 16]]);
+
+        expect(words.map(({ text }) => text)).toEqual(["Harvest"]);
+        expect(words[0].y).toBeGreaterThan(300 + 16);
+    });
+
+    it("have the name and the count inside when both fit", () => {
+        const { words } = map([["Beds", 4, 0, 60]]);
+
+        expect(words.map(({ text }) => text)).toEqual(["Beds", "4 notes"]);
+        expect(words.every(({ y }) => Math.abs(y - 300) < 20)).toBe(true);
+    });
+
+    it("leave out the name of the smaller folder when two would overlap", () => {
+        const close = map([
+            ["Harvest", 1, 0, 16],
+            ["Orchard", 5, 36, 16],
+        ]);
+        const far = map([
+            ["Harvest", 1, 0, 16],
+            ["Orchard", 5, 90, 16],
+        ]);
+
+        expect(close.words.map(({ text }) => text)).toEqual(["Orchard"]);
+        expect(far.words.map(({ text }) => text).sort()).toEqual(["Harvest", "Orchard"]);
+    });
+
+    it("are found under a finger by a name that shows", () => {
+        const { painter, words } = map([["Harvest", 4, 0, 16]]);
+
+        expect(painter.folderAt({ x: 400, y: words[0].y })).toBe("Harvest/");
+        expect(painter.folderAt({ x: 460, y: words[0].y })).toBeNull();
+    });
+
+    it("keep the name and the count in the middle on a wide window", () => {
+        const { words } = map([["Harvest", 4, 0, 16]], false);
+
+        expect(words.map(({ text }) => text)).toEqual(["Harvest", "4 notes"]);
+    });
+});
+
 describe("graph picture", () => {
     it("draws a large graph simply while it moves, and in full at rest", () => {
         const moving = large(600, true);

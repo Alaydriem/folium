@@ -7,6 +7,7 @@ import { InlineFormat } from "../../js/app/editor/InlineFormat";
 import { LineStyle } from "../../js/app/editor/LineStyle";
 import { LinkAt } from "../../js/app/editor/LinkAt";
 import { LinkFormat } from "../../js/app/editor/LinkFormat";
+import { FakeApi } from "../fake_api";
 import { OpenNote } from "./open";
 import { SlowClock } from "./slow_clock";
 import { NOTE, TABLE, Table } from "./table_page";
@@ -304,7 +305,9 @@ describe("a note that takes too long to read", () => {
 
     it("draws the picture of an embed when the parser gets there", async () => {
         // Near the top, so that it is on the screen, with much text under it.
-        const note = await late(() => OpenNote.with(`${ABOVE}![[leaf.png]]\n\n${TEXT}`));
+        const api = new FakeApi();
+        api.changeOnDisk(FakeApi.REPO_ID, "leaf.png", "made-up picture");
+        const note = await late(() => OpenNote.with(`${ABOVE}![[leaf.png]]\n\n${TEXT}`, {}, api));
         const picture = () => note.editor.view.contentDOM.querySelector(".cm-embed");
         expect(picture()).toBeNull();
         await vi.waitFor(() => expect(picture()).not.toBeNull(), { timeout: 3000 });

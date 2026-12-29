@@ -40,6 +40,9 @@ const context2d = {
 
 HTMLCanvasElement.prototype.getContext = vi.fn(() => context2d) as never;
 
+// happy-dom refuses to set the picture of a drag, which every browser allows.
+DataTransfer.prototype.setDragImage = () => {};
+
 afterEach(() => {
     cleanup();
     vi.clearAllMocks();

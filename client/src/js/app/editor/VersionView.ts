@@ -91,6 +91,15 @@ export class VersionView {
                 textDecorationColor: "var(--color-clay)",
             },
             ".cm-version-removed": { textDecoration: "line-through" },
+            // The quiet color of a missing link would hide that its words changed.
+            ".cm-version-added .cm-link-missing": {
+                color: "var(--color-leaf)",
+                textDecorationColor: "var(--color-leaf)",
+            },
+            ".cm-version-removed .cm-link-missing": {
+                color: "var(--color-clay)",
+                textDecorationColor: "var(--color-clay)",
+            },
             ".cm-version-gap": { marginLeft: "var(--size-6)" },
         });
     }

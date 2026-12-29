@@ -15,6 +15,7 @@ import { WriteRequests } from "./editor/WriteRequests";
 import { DroppedFiles } from "./files/DroppedFiles";
 import { FilePicker } from "./files/FilePicker";
 import type { IncomingFile } from "./files/IncomingFile";
+import { MovedText } from "./files/MovedText";
 import { MapRequests } from "./graph/MapRequests";
 import { NoteGraphRequests } from "./graph/NoteGraphRequests";
 import { AppStore } from "./services/AppStore";
@@ -182,36 +183,128 @@ export class FileActions {
         return folder !== parent && folder !== from && !folder?.startsWith(`${from}/`);
     }
 
-    // Moves into `folder`, or to the top of the repo for `null`.
-    async move(repoId: string, from: string, folder: string | null): Promise<void> {
-        const name = from.slice(from.lastIndexOf("/") + 1);
-        const to = folder ? `${folder}/${name}` : name;
-        if (!FileActions.canMove(from, folder)) return;
-        if (!(await this.saved(repoId))) return;
-        const label = EntryLook.label(name);
-        await this.attempt(`Could not move ${label}.`, repoId, async () => {
-            const preview = await this.services.api.renamePreview(repoId, from, to);
-            if (preview.unread.length > 0) {
-                if (!(await this.pastUnread(preview, "Move"))) return;
-            } else if (preview.notes > 0) {
-                const yes = await this.services.overlays.confirm.ask({
-                    title: `Move ${label}?`,
-                    body: `${FileActions.linking(preview.notes, preview.links)} Folium updates those links for you.`,
-                    action: "Move",
-                });
-                if (!yes) return;
-            }
-            await this.relocate(repoId, preview);
-            this.undoable(`Moved ${label}`, () => this.back(repoId, preview));
-        });
+    // Moves into `folder`, or to the top of the repo for `null`. True when it moved.
+    async move(repoId: string, from: string, folder: string | null): Promise<boolean> {
+        return this.moveOne(repoId, from, folder, []);
     }
 
-    // Moves several into `folder` with one question and one Undo. A file that does not move
-    // does not stop the others. True when at least one moved.
+    // Moves several into `folder` with one Undo. A file that does not move does not stop the
+    // others. True when at least one moved.
     async moveAll(
         repoId: string,
         entries: TreeEntry[],
         folder: string | null,
+        held?: HeldSelection,
+    ): Promise<boolean> {
+        return this.moveMany(repoId, entries, folder, [], held);
+    }
+
+    // Moves into the folder of a typed name or path, from the top of the repo. A folder that is
+    // there is used, also when only the capitals differ, and the others are made when
+    // something moves. True when at least one moved.
+    async moveToNew(
+        repoId: string,
+        entries: TreeEntry[],
+        typed: string,
+        held?: HeldSelection,
+    ): Promise<boolean> {
+        const names = typed
+            .split("/")
+            .map((name) => name.trim())
+            .filter((name) => name);
+        const problem = FileActions.folderProblem(names);
+        if (problem) {
+            this.services.overlays.toast.show(`${problem} Nothing was moved.`);
+            return false;
+        }
+        if (!(await this.saved(repoId))) return false;
+        let moved = false;
+        const picked = Selection.outermost(entries);
+        await this.attempt("Could not make the folder.", repoId, async () => {
+            const tree = await this.services.api.listTree(repoId);
+            let folder = "";
+            const missing: string[] = [];
+            for (const name of names) {
+                const path = folder ? `${folder}/${name}` : name;
+                const there = missing.length
+                    ? undefined
+                    : tree.find(
+                          (one) =>
+                              one.kind === "Folder" &&
+                              one.path.toLowerCase() === path.toLowerCase(),
+                      );
+                if (there) folder = there.path;
+                else {
+                    folder = path;
+                    missing.push(name);
+                }
+            }
+            moved =
+                picked.length === 1 && !held
+                    ? await this.moveOne(repoId, picked[0].path, folder, missing)
+                    : await this.moveMany(repoId, picked, folder, missing, held);
+        });
+        return moved;
+    }
+
+    // `missing` holds the last names of `folder` that are still to be made.
+    private async moveOne(
+        repoId: string,
+        from: string,
+        folder: string | null,
+        missing: string[],
+    ): Promise<boolean> {
+        const name = from.slice(from.lastIndexOf("/") + 1);
+        const to = folder ? `${folder}/${name}` : name;
+        if (!FileActions.canMove(from, folder) || !(await this.saved(repoId))) return false;
+        const label = EntryLook.label(name);
+        let moved = false;
+        await this.attempt(`Could not move ${label}.`, repoId, async () => {
+            const refused = async () => {
+                const tree = await this.services.api.listTree(repoId);
+                if (!FileActions.holds(tree, folder, missing)) return MovedText.GONE;
+                const wanted = to.toLowerCase();
+                const used = tree.find((one) => one.path.toLowerCase() === wanted);
+                return used ? MovedText.inUse(folder, used.kind) : null;
+            };
+            let why = await refused();
+            if (why) {
+                this.services.overlays.toast.show(why);
+                return;
+            }
+            const preview = await this.services.api.renamePreview(repoId, from, to);
+            if (preview.unread.length > 0) {
+                if (!(await this.pastUnread(preview, "Move"))) return;
+                // The question can stay open while a screen takes new text and files change.
+                if (!(await this.saved(repoId))) return;
+                why = await refused();
+                if (why) {
+                    this.services.overlays.toast.show(why);
+                    return;
+                }
+            }
+            const there = await this.thereByNow(repoId, folder, missing);
+            if (!there) return;
+            // Another made a part of the folder: all is asked again for the one that is there.
+            if (there.missing.length < missing.length) {
+                moved = await this.moveOne(repoId, from, there.folder, there.missing);
+                return;
+            }
+            if (!(await this.makeFolders(repoId, folder, missing))) return;
+            await this.relocate(repoId, preview);
+            moved = true;
+            await this.services.folderUses.used(repoId, folder ?? "");
+            const message = MovedText.moved(folder, preview.others.length);
+            this.undoable(message, () => this.back(repoId, preview));
+        });
+        return moved;
+    }
+
+    private async moveMany(
+        repoId: string,
+        entries: TreeEntry[],
+        folder: string | null,
+        missing: string[],
         held?: HeldSelection,
     ): Promise<boolean> {
         const picked = Selection.outermost(entries);
@@ -221,15 +314,23 @@ export class FileActions {
         const many = FileActions.artifacts(going.length);
         await this.attempt(`Could not move ${many}.`, repoId, async () => {
             const tree = await this.services.api.listTree(repoId);
+            if (!FileActions.holds(tree, folder, missing)) {
+                this.services.overlays.toast.show(MovedText.GONE);
+                return;
+            }
             // Names that are in use, so that no file takes the place of another one.
             const taken = new Set(tree.map((entry) => entry.path.toLowerCase()));
             const previews: RenamePreview[] = [];
             const moving: TreeEntry[] = [];
             let inUse = 0;
+            // What holds the name of the last file that stays.
+            let there: TreeEntry["kind"] | undefined;
             for (const entry of going) {
                 const to = folder ? `${folder}/${entry.name}` : entry.name;
                 if (taken.has(to.toLowerCase())) {
                     inUse += 1;
+                    const wanted = to.toLowerCase();
+                    there = tree.find((one) => one.path.toLowerCase() === wanted)?.kind;
                     continue;
                 }
                 try {
@@ -242,31 +343,33 @@ export class FileActions {
             }
             const done: { preview: RenamePreview; kind: TreeEntry["kind"] }[] = [];
             if (previews.length > 0) {
-                const notes = await this.linkingNotes(repoId, moving, tree);
                 const unread = FileActions.unreadOf(previews);
-                const them = FileActions.them(moving);
-                if (held && !held.shown()) return;
                 if (unread.length > 0) {
-                    const all = { from: "", to: "", notes, links: notes, unread };
-                    if (!(await this.pastUnread(all, "Move", them))) return;
-                } else if (notes > 0) {
-                    const place = folder
-                        ? folder.split("/").join(" / ")
-                        : "the top of the notebook";
-                    const linking = FileActions.linking(notes, notes, them);
-                    const yes = await this.services.overlays.confirm.ask({
-                        title: `Move ${FileActions.artifacts(moving.length)} to ${place}?`,
-                        body: `${linking} Folium updates those links for you.`,
-                        action: "Move",
-                    });
-                    if (!yes) return;
+                    const notes = await this.linkingNotes(repoId, moving, tree);
+                    if (held && !held.shown()) return;
+                    const all = { from: "", to: "", notes, links: notes, others: [], unread };
+                    if (!(await this.pastUnread(all, "Move", FileActions.them(moving)))) return;
                 }
+                if (held && !held.shown()) return;
                 // The question can stay open while a screen takes new text.
                 if (!(await this.saved(repoId))) return;
                 if (!(await this.unchanged(repoId, picked, tree, held))) {
                     this.services.overlays.toast.show("The files changed, so nothing was moved.");
                     return;
                 }
+                const now = await this.services.api.listTree(repoId);
+                if (!FileActions.holds(now, folder, missing)) {
+                    this.services.overlays.toast.show(MovedText.GONE);
+                    return;
+                }
+                const there = await this.thereByNow(repoId, folder, missing);
+                if (!there) return;
+                if (there.missing.length < missing.length) {
+                    const { folder: found, missing: rest } = there;
+                    moved = await this.moveMany(repoId, entries, found, rest, held);
+                    return;
+                }
+                if (!(await this.makeFolders(repoId, folder, missing))) return;
                 for (const [at, preview] of previews.entries()) {
                     try {
                         await this.relocate(repoId, preview);
@@ -279,15 +382,30 @@ export class FileActions {
             const failed = going.length - inUse - done.length;
             if (done.length === 0) {
                 const why = failed === 0 ? ": the name is in use." : ".";
-                this.services.overlays.toast.show(`Could not move ${many}${why}`);
+                // One file is said as a move of one.
+                const said =
+                    going.length === 1 && there
+                        ? MovedText.inUse(folder, there)
+                        : `Could not move ${many}${why}`;
+                this.services.overlays.toast.show(said);
                 return;
             }
-            const said = [`Moved ${FileActions.artifacts(done.length)}`];
-            if (failed > 0) said.push(`${failed} could not be moved`);
-            if (inUse > 0) said.push(`${inUse} stayed because the name is in use`);
-            const message = said.length === 1 ? said[0] : `${said.join(". ")}.`;
-            this.undoable(message, () => this.backAll(repoId, done));
+            // A note can link to several of them, and one that moved too is not counted.
+            const gone = done.map((one) => one.preview.from);
+            const notes = new Set(
+                done
+                    .flatMap((one) => one.preview.others)
+                    .filter((path) => !FileActions.within(path, gone)),
+            ).size;
+            // One file is said as a move of one.
+            const several = going.length === 1 ? undefined : done.length;
+            const said = [MovedText.moved(folder, notes, several)];
+            if (failed > 0) said.push(`${failed} could not be moved.`);
+            if (inUse > 0) said.push(`${inUse} stayed because the name is in use.`);
+            const message = said.join(" ");
             moved = true;
+            await this.services.folderUses.used(repoId, folder ?? "");
+            this.undoable(message, () => this.backAll(repoId, done));
         });
         return moved;
     }
@@ -597,6 +715,79 @@ export class FileActions {
         await this.services.repos.select(repoId);
     }
 
+    // Whether the part of `folder` that is not to be made is in the tree.
+    private static holds(tree: TreeEntry[], folder: string | null, missing: string[]): boolean {
+        const parts = folder?.split("/") ?? [];
+        const base = parts.slice(0, parts.length - missing.length).join("/");
+        return !base || tree.some((one) => one.kind === "Folder" && one.path === base);
+    }
+
+    // What of `folder` is still to be made, with the folders that are there by now as they are
+    // written. Null, and said so, when a file has one of the names.
+    private async thereByNow(
+        repoId: string,
+        folder: string | null,
+        missing: string[],
+    ): Promise<{ folder: string | null; missing: string[] } | null> {
+        if (missing.length === 0) return { folder, missing };
+        const tree = await this.services.api.listTree(repoId);
+        const parts = folder?.split("/") ?? [];
+        let at = parts.slice(0, parts.length - missing.length).join("/");
+        const rest = [...missing];
+        while (rest.length > 0) {
+            const path = (at ? `${at}/${rest[0]}` : rest[0]).toLowerCase();
+            const found = tree.find((one) => one.path.toLowerCase() === path);
+            if (!found) break;
+            if (found.kind !== "Folder") {
+                this.services.overlays.toast.show(MovedText.NOT_MADE);
+                return null;
+            }
+            at = found.path;
+            rest.shift();
+        }
+        return { folder: [at, ...rest].filter(Boolean).join("/"), missing: rest };
+    }
+
+    // False, and said so, when a folder got another name than the wanted one. Nothing is
+    // deleted then.
+    private async makeFolders(
+        repoId: string,
+        folder: string | null,
+        missing: string[],
+    ): Promise<boolean> {
+        const parts = folder?.split("/") ?? [];
+        for (let at = parts.length - missing.length; at < parts.length; at += 1) {
+            const above = parts.slice(0, at).join("/");
+            const made = await this.services.api.createFolder(repoId, above || null, parts[at]);
+            if (made !== parts.slice(0, at + 1).join("/")) {
+                this.services.overlays.toast.show(MovedText.NOT_MADE);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Why no folder can have one of these names, so that none is made before a later one fails.
+    private static folderProblem(names: string[]): string | null {
+        if (names.length === 0) return "A name cannot be empty.";
+        for (const name of names) {
+            if (name.startsWith(".")) return "A folder name cannot start with a dot.";
+            if (/[\\:*?"<>|\p{Cc}]/u.test(name)) {
+                return 'A folder name cannot hold \\ : * ? " < > or |.';
+            }
+            if (name.endsWith(".")) return "A folder name cannot end with a dot.";
+            // Windows keeps these for itself, and git the last one.
+            const stem = name.split(".")[0].trimEnd();
+            if (
+                /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[1-9¹²³])$/i.test(stem) ||
+                /^git~1$/i.test(name)
+            ) {
+                return `A folder cannot have the name ${name}.`;
+            }
+        }
+        return null;
+    }
+
     private static noun(entry: TreeEntry): string {
         if (entry.kind === "Folder") return "folder";
         if (entry.kind === "Note") return "note";
@@ -767,7 +958,7 @@ export class FileActions {
             if (unread.length > 0) {
                 const tree = await this.services.api.listTree(repoId);
                 const notes = await this.linkingNotes(repoId, moved, tree);
-                const all = { from: "", to: "", notes, links: notes, unread };
+                const all = { from: "", to: "", notes, links: notes, others: [], unread };
                 if (!(await this.pastUnread(all, "Undo", FileActions.them(moved)))) return;
             }
             let back = 0;
@@ -828,13 +1019,17 @@ export class FileActions {
         entries: TreeEntry[],
         tree: TreeEntry[],
     ): Promise<number> {
-        const inside = (path: string) =>
-            entries.some((entry) => path === entry.path || path.startsWith(`${entry.path}/`));
+        const roots = entries.map((entry) => entry.path);
         const files = FileActions.filesOf(entries, tree);
         const answers = await Promise.all(
             files.map((file) => this.services.api.noteLinks(repoId, file.path)),
         );
         const from = answers.flatMap((links) => links.incoming.map((link) => link.from_path));
-        return new Set(from.filter((path) => !inside(path))).size;
+        return new Set(from.filter((path) => !FileActions.within(path, roots))).size;
+    }
+
+    // Whether the path is one of these, or inside one of them.
+    static within(path: string, roots: string[]): boolean {
+        return roots.some((root) => path === root || path.startsWith(`${root}/`));
     }
 }

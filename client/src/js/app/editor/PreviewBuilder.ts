@@ -222,6 +222,11 @@ export class PreviewBuilder {
         // `[[target]]` also parses as a link; it is read from the text.
         if (marks.length < 2 || !address) return;
         this.#plain.push([address.from, address.to]);
+        // It is text to edit, so it takes a press as any other text does.
+        if (this.links.isGone(this.view.state.sliceDoc(node.from, node.to))) {
+            this.#mark("cm-link-missing", node.from, node.to);
+            return;
+        }
         this.#mark("cm-link", marks[0].to, marks[1].from);
         this.#soft(marks[0].from, marks[0].to, node.from, node.to);
         this.#soft(marks[1].from, node.to, node.from, node.to);
@@ -234,7 +239,7 @@ export class PreviewBuilder {
         const line = state.doc.lineAt(node.from);
         const text = state.sliceDoc(node.from, node.to);
         const embed = EmbedLine.parse(text);
-        if (!embed || node.to > line.to) return;
+        if (!embed || node.to > line.to || this.links.isGone(embed.target)) return;
         if (this.#at(node.from, node.to) && !this.#chosen(node.from)) return;
         // Alone on its line, the image is under it; in running text it takes the place of the mark.
         if (line.text.trim() === text) {
@@ -325,7 +330,12 @@ export class PreviewBuilder {
             const divider = number === first + 1;
             const widget = divider
                 ? new TextWidget("", "cm-table-divider")
-                : new TableRowWidget(line.text, number === first);
+                : new TableRowWidget(
+                      line.text,
+                      number === first,
+                      (raw) => this.links.isGone(raw),
+                      this.links.flips,
+                  );
             this.#found.push(Decoration.replace({ widget }).range(line.from, line.to));
             let name = divider ? "cm-table-divider-line" : "cm-table-line";
             if (number === first) name += " cm-table-first";
@@ -383,12 +393,23 @@ export class PreviewBuilder {
             const to = from + match[0].length;
             if (this.#isPlain(from)) continue;
             const alone = text.trim() === match[0];
-            const embed = alone && EmbedLine.parse(match[0]) !== null;
+            const embed = alone ? EmbedLine.parse(match[0]) : null;
             // A text that is only read shows an embed as it is written: no picture stands under it.
             if (this.written && (match[1] || embed)) continue;
-            if (embed) {
+            if (embed && !this.links.isGone(embed.target)) {
                 if (this.#at(from, to) && !this.#chosen(start)) this.#mark("cm-mark", from, to);
                 else this.#hideSource(from, to);
+                continue;
+            }
+            // A picture or page that is gone is only its text.
+            if (embed) continue;
+            const raw = `[[${match[2]}]]`;
+            if (this.links.isGone(raw)) {
+                // A picture in running text is its text too; a link says that it goes nowhere.
+                const picture = match[1] && EmbedLine.parse(match[0]);
+                if (!picture) {
+                    this.#mark("cm-link cm-link-missing", from, to, { "data-link": raw });
+                }
                 continue;
             }
             const inner = from + match[1].length + 2;
@@ -396,12 +417,8 @@ export class PreviewBuilder {
             const target = bar < 0 ? match[2] : match[2].slice(0, bar);
             // What shows: the text after the bar, or else the last part of the target.
             const label = bar < 0 ? inner + target.lastIndexOf("/") + 1 : inner + bar + 1;
-            const answer = this.links.peek(`[[${match[2]}]]`);
-            const missing = answer && !answer.path ? " cm-link-missing" : "";
             const shown = this.#at(from, to);
-            this.#mark(`cm-link${missing}`, shown ? inner : label, to - 2, {
-                "data-link": `[[${match[2]}]]`,
-            });
+            this.#mark("cm-link", shown ? inner : label, to - 2, { "data-link": raw });
             if (shown) {
                 this.#mark("cm-mark", from, inner);
                 this.#mark("cm-mark", to - 2, to);

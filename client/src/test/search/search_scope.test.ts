@@ -52,7 +52,14 @@ class HeldApi extends FakeApi {
                 request,
                 answer: (hits) => {
                     const count = hits.length;
-                    resolve({ hits, found: count, matches: count, notes: count, notebooks: [] });
+                    resolve({
+                        hits,
+                        found: count,
+                        matches: count,
+                        notes: count,
+                        notebooks: [],
+                        folders: [],
+                    });
                 },
                 fail: () => reject(new Error("broken")),
             }),

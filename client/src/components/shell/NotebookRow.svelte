@@ -1,15 +1,13 @@
 <script lang="ts">
     import { onDestroy, untrack } from "svelte";
-    import { FileActions } from "../../js/app/FileActions";
-    import { DroppedFiles } from "../../js/app/files/DroppedFiles";
     import { DropGuard } from "../../js/app/files/DropGuard";
-    import { PastedName } from "../../js/app/files/PastedName";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import type { Repo } from "../../js/bindings/Repo";
     import Glyph from "../look/parts/Glyph.svelte";
     import RepoSign from "../look/parts/RepoSign.svelte";
     import { RepoDye } from "../repos/RepoDye";
+    import { NotebookDrop } from "./NotebookDrop";
     import { NotebookMenu } from "./NotebookMenu";
     import type { ShellServices } from "./ShellServices";
 
@@ -43,50 +41,20 @@
     // take nothing.
     const takes = $derived(!hidden && !repo.missing);
     let dropOn = $state(false);
+    const dragView = TreeDrag.shared.view;
+    const taking = $derived(
+        $dragView?.repoId === repo.id && $dragView.over === "notebook" && $dragView.to === null,
+    );
 
-    // The file of this notebook that a drop moves to the top.
-    function moving(event: DragEvent): string | null {
-        const row = TreeDrag.shared.in(event.dataTransfer);
-        if (row?.repoId !== repo.id || !FileActions.canMove(row.path, null)) return null;
-        return row.path;
-    }
+    const drops = untrack(() => new NotebookDrop(services, repo.id, () => takes));
 
     function over(event: DragEvent): void {
-        const files = DroppedFiles.has(event.dataTransfer);
-        if (!takes || (!files && moving(event) === null)) return;
-        event.preventDefault();
-        if (files) event.dataTransfer!.dropEffect = "copy";
-        dropOn = true;
+        if (drops.over(event)) dropOn = true;
     }
 
     function drop(event: DragEvent): void {
-        const data = event.dataTransfer;
-        const from = takes ? moving(event) : null;
         dropOn = false;
-        TreeDrag.shared.end();
-        if (takes && data && DroppedFiles.has(data)) {
-            event.preventDefault();
-            void add(data);
-        } else if (from) {
-            event.preventDefault();
-            void new FileActions(services).move(repo.id, from, null);
-        }
-    }
-
-    function paste(event: ClipboardEvent): void {
-        const data = event.clipboardData;
-        if (!takes || !data || !DroppedFiles.has(data)) return;
-        event.preventDefault();
-        void add(data, new Date());
-    }
-
-    // `pasted` is set for what the clipboard held.
-    async function add(data: DataTransfer, pasted?: Date): Promise<void> {
-        const [repoId, actions] = [repo.id, new FileActions(services)];
-        const files = await DroppedFiles.read(data);
-        const named = pasted ? PastedName.of(files, pasted) : files;
-        await actions.addIncoming(repoId, null, named);
-        await services.opened.toggle(repoId, true);
+        drops.drop(event);
     }
 
     onDestroy(DropGuard.onEnd(() => (dropOn = false)));
@@ -97,14 +65,15 @@
 </script>
 
 <div
-    class={["notebook", { hidden }]}
+    class={["notebook", { hidden, takes: taking }]}
     role="presentation"
-    data-drop-target={dropOn || undefined}
+    data-notebook-row={repo.id}
+    data-drop-target={dropOn || taking || undefined}
     ondragover={over}
     ondragleave={(event) =>
         !event.currentTarget.contains(event.relatedTarget as Node | null) && (dropOn = false)}
     ondrop={drop}
-    onpaste={paste}
+    onpaste={(event) => drops.paste(event)}
     {@attach attach}
 >
     <button
@@ -225,6 +194,15 @@
         background: var(--color-lift);
     }
 
+    .notebook.takes {
+        background: var(--color-accent-wash);
+        box-shadow: none;
+    }
+
+    .takes .text {
+        color: var(--color-accent);
+    }
+
     @media (hover: hover) {
         .notebook:hover {
             background: var(--color-lift);
@@ -244,6 +222,12 @@
             width: var(--size-25);
             margin-left: 0;
             opacity: 1;
+        }
+    }
+
+    @media (hover: hover) {
+        .notebook.takes:hover {
+            background: var(--color-accent-wash);
         }
     }
 

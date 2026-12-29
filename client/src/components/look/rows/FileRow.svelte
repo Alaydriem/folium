@@ -17,6 +17,8 @@
         menuOpen?: boolean;
         // Marks the folder that a dragged row would move into.
         dropTarget?: boolean;
+        // Fills the row that a dragged row would move into.
+        takes?: boolean;
         // A row that is not in a tree, such as a pinned one, is a plain button.
         plain?: boolean;
         // A folder shows whether it is open, and a file keeps the room of that arrow.
@@ -34,6 +36,7 @@
         state = "plain",
         menuOpen = false,
         dropTarget = false,
+        takes = false,
         plain = false,
         arrows = false,
         icon,
@@ -42,13 +45,16 @@
     }: Props = $props();
 
     const id = $props.id();
+
+    // The levels that a narrow list steps in. The styles below hold the same number.
+    const LEVELS = 5;
 </script>
 
 <button
     type="button"
     role={plain ? undefined : "treeitem"}
     {...rest}
-    class={["file-row", state, { selected, folder, arrows, "menu-open": menuOpen }, extra]}
+    class={["file-row", state, { selected, folder, arrows, takes, "menu-open": menuOpen }, extra]}
     style:--depth={depth}
     data-drop-target={dropTarget || undefined}
     aria-label={label}
@@ -58,6 +64,9 @@
     aria-current={plain && selected ? "page" : undefined}
     aria-expanded={folder ? open : undefined}
 >
+    {#if arrows && depth > LEVELS}
+        <span class="deeper"><Glyph name="inside" color="var(--color-quiet)" /></span>
+    {/if}
     {#if arrows}
         <span class="arrow">
             {#if folder}<Glyph name={open ? "down" : "right"} color="var(--color-quiet)" />{/if}
@@ -90,6 +99,11 @@
         display: flex;
         flex: none;
         width: var(--size-12);
+    }
+
+    /* Only a narrow list stops its steps in. */
+    .deeper {
+        display: none;
     }
 
     .label {
@@ -143,6 +157,17 @@
         box-shadow: inset 0 0 0 var(--size-2) var(--color-accent);
     }
 
+    .file-row.takes:not(:disabled) {
+        background: var(--color-accent-wash);
+        box-shadow: none;
+        color: var(--color-accent);
+    }
+
+    /* The icon of a folder has its own color. */
+    .file-row.takes > :global(svg) {
+        color: var(--color-accent) !important;
+    }
+
     @media (pointer: coarse) {
         .file-row {
             min-height: var(--size-touch);
@@ -171,6 +196,16 @@
         /* The arrow steps each level in by itself. No deeper than five levels. */
         .file-row.arrows {
             --indent: calc(min(var(--depth), 5) * var(--size-18));
+            position: relative;
+        }
+
+        /* In the free room before the arrow of the folder, so that no name gets shorter. */
+        .deeper {
+            --glyph-size: var(--size-12);
+            position: absolute;
+            left: var(--indent);
+            display: flex;
+            opacity: var(--opacity-far);
         }
 
         .label {

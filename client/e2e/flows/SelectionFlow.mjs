@@ -130,7 +130,13 @@ export class SelectionFlow {
         const two = await this.first(s, 2);
         await this.pick(s, two, phone);
         await this.bar(s).getByRole("button", { name: "Move" }).click();
-        await this.item(s, SelectionFlow.TARGET).click();
+        await s.page
+            .getByRole("dialog")
+            .filter({ has: s.page.getByRole("listbox", { name: "Folders" }) })
+            .getByRole("option")
+            .filter({ hasText: SelectionFlow.TARGET })
+            .first()
+            .click();
         await s.until("the 2 moved", () =>
             two.every(
                 (name) =>

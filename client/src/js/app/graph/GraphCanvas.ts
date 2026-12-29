@@ -31,6 +31,9 @@ export class GraphCanvas {
     // What lies over the picture at this time. With it, the first view keeps the names clear.
     insets: (() => Insets) | null = null;
 
+    // Whether the picture is that of a phone, where names of folders stand under small circles.
+    apart: (() => boolean) | null = null;
+
     // Called after each frame, for what lies over the picture at places of the graph.
     painted: (() => void) | null = null;
 
@@ -176,6 +179,7 @@ export class GraphCanvas {
             handle: this.#press || this.#isIsland(this.#hovered) ? null : this.#hovered,
             drawing,
             clear: this.clear,
+            apart: this.apart?.() ?? false,
             moving: moved || this.#handled(),
         });
         this.painted?.();
@@ -220,7 +224,8 @@ export class GraphCanvas {
             const { x, y } = points[index];
             points[index] = { x: x - radius, y: y - radius };
             points.push({ x: x + radius, y: y + radius });
-            reach.push({ side: 0, up: 0, down: 0 });
+            const named = !island.open && this.apart?.();
+            reach.push({ side: 0, up: 0, down: named ? GraphPainter.below() : 0 });
         });
         this.camera.fit(points, reach);
     }
@@ -269,7 +274,7 @@ export class GraphCanvas {
         const spot = this.camera.toGraph(at);
         const hit = this.view.hit(spot.x, spot.y, 8 / this.camera.scale);
         if (hit?.kind === "node" && !this.view.node(hit.path)?.island?.open) return hit;
-        const named = this.#named(at);
+        const named = this.#named(at) ?? this.#painter?.folderAt(at);
         return named ? { kind: "node", path: named } : hit;
     }
 

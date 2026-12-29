@@ -583,6 +583,7 @@
         element.addEventListener("pointerdown", () => (tapped = null));
         element.addEventListener("click", pickColor);
         canvas.insets = insets;
+        canvas.apart = () => !!phone?.narrow;
         canvas.painted = () => {
             const camera = canvas!.camera;
             const next = (view.grounds ?? []).map(({ id, center, radius }) => ({
@@ -635,7 +636,8 @@
     {#if head}
         {#each heads as one (one.id)}
             <div class="head" style:left="{one.x}px" style:top="{one.y}px">
-                {@render head(one.id, one.width)}
+                <!-- The circles of the map show the folder colors and their names themselves. -->
+                {@render head(one.id, steps === "map" ? 0 : one.width)}
             </div>
         {/each}
     {/if}

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::structs::search::SearchHit;
+use crate::structs::search::{FolderHit, SearchHit};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "./../../client/src/js/bindings/")]
@@ -13,4 +13,6 @@ pub struct SearchResponse {
     pub notes: u32,
     // The ids of the notebooks whose name was found.
     pub notebooks: Vec<String>,
+    // The limit of the request does not cut them.
+    pub folders: Vec<FolderHit>,
 }

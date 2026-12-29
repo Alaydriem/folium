@@ -69,6 +69,7 @@ export class LibraryManager {
             fields: ["Title", "Folder"],
             from_path: null,
             limit: 0,
+            moving: [],
         });
         // The answer has keys with the notebook; the list knows its files by path.
         const paths = derived(this.finder.keys, (keys) =>

@@ -91,6 +91,31 @@ export class Finger {
         this.world.phone.shell("input", "swipe", ...points.map(String), String(ms));
     }
 
+    // A finger that goes down and stays, for a hold. `move` and `up` follow it.
+    async down(x, y) {
+        this.at = [x, y];
+        await this.motion("DOWN", x, y);
+    }
+
+    // In steps, so that the page sees the finger on its way.
+    async move(x, y, steps = 6) {
+        const [fromX, fromY] = this.at;
+        for (let step = 1; step <= steps; step++) {
+            const part = step / steps;
+            await this.motion("MOVE", fromX + (x - fromX) * part, fromY + (y - fromY) * part);
+        }
+        this.at = [x, y];
+    }
+
+    async up() {
+        await this.motion("UP", ...this.at);
+    }
+
+    async motion(action, x, y) {
+        const point = await this.pixels(x, y);
+        this.world.phone.shell("input", "motionevent", action, ...point.map(String));
+    }
+
     selected() {
         return this.page.evaluate(() => getSelection().toString());
     }

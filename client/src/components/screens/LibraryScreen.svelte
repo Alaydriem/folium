@@ -4,6 +4,7 @@
     import { FileActions } from "../../js/app/FileActions";
     import { LibraryManager } from "../../js/app/LibraryManager";
     import { LibraryShelf } from "../../js/app/LibraryShelf";
+    import { MoveRequests } from "../../js/app/files/MoveRequests";
     import { ViewChoice } from "../../js/app/ViewChoice";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
     import { Menu, MENU_DIVIDER, type MenuEntry } from "../../js/app/overlay/Menu";
@@ -92,7 +93,7 @@
         }
     });
 
-    // "Move to" and "Copy link" read the folders and names of a notebook.
+    // "Copy link" reads the names of a notebook.
     async function readTree(id: string): Promise<void> {
         if (!$trees[id]) await services.tree.load(id);
     }
@@ -297,24 +298,16 @@
             ),
         );
 
-    function moveLines(): MenuEntry[] {
-        if (groups.length !== 1) return [];
+    // The picking stays as it is from the opening of the window until the move has ended.
+    function movePicked(): void {
+        if (groups.length !== 1) return;
         const [{ repoId, entries }] = groups;
-        return builder.moveAllTo(
-            repoId,
-            entries,
-            (folder) => void run(() => actions.moveAll(repoId, entries, folder, held(repoId))),
+        void run(
+            () =>
+                new Promise<boolean>((done) =>
+                    MoveRequests.shared.ask({ repoId, entries, held: held(repoId), done }),
+                ),
         );
-    }
-
-    async function movePicked(event: MouseEvent): Promise<void> {
-        if (busy || groups.length !== 1) return;
-        const button = event.currentTarget as HTMLElement;
-        await readTree(groups[0].repoId);
-        const box = button.getBoundingClientRect();
-        const at = new MouseEvent("contextmenu", { clientX: box.left, clientY: box.bottom });
-        Object.defineProperty(at, "currentTarget", { value: button });
-        services.overlays.contextMenu.open(at, "Move to", moveLines(), { below: true });
     }
 
     // Another filter, order or folder can drop cards from the selection.
@@ -339,7 +332,7 @@
     }
 
     // The menu of a card has the line that picks it or drops it, after the one for the link.
-    // On a picked card with others picked, "Move to" and "Delete" are for all of them.
+    // On a picked card with others picked, "Move to..." and "Delete" are for all of them.
     function cardLines(entries: MenuEntry[], key: string): MenuEntry[] {
         const dropping = $picked.has(key);
         const select: MenuEntry = {
@@ -353,10 +346,9 @@
         const lines = entries.map((one) => {
             if (!several || !Menu.isItem(one)) return one;
             if (one.label === "Delete") return { ...one, pick: () => void deletePicked() };
-            if (one.label !== "Move to") return one;
-            const submenu = moveLines();
+            if (one.label !== "Move to...") return one;
             const hint = blocked ? "One notebook only" : one.hint;
-            return { ...one, submenu, hint, disabled: submenu.length === 0 };
+            return { ...one, hint, disabled: blocked !== "", pick: movePicked };
         });
         const link = lines.findIndex((one) => Menu.isItem(one) && one.label === "Copy link");
         const all =
@@ -375,7 +367,7 @@
         // No wait for a tree that is read, so that the menu opens at once.
         if (!$trees[id]) return readTree(id).then(() => setLines(id, entry, key));
         const lines = builder.entry(id, entry);
-        const move = lines.findIndex((one) => Menu.isItem(one) && one.label === "Move to");
+        const move = lines.findIndex((one) => Menu.isItem(one) && one.label === "Move to...");
         lines.splice(move + 1, 0, ...builder.openFolder(id, entry.path));
         return cardLines(lines, key);
     }
@@ -571,7 +563,7 @@
             sets={chosenSets.length}
             files={chosenSets.reduce((sum, set) => sum + set.files.length, 0)}
             onall={() => filter(() => selection.all(keysShown()))}
-            onmove={(event) => void movePicked(event)}
+            onmove={movePicked}
             ondelete={() => void deletePicked()}
             onclose={() => filter(endPicking)}
         />

@@ -21,4 +21,7 @@ pub struct SearchRequest {
     // The most hits to answer with. 0 means all.
     #[serde(default)]
     pub limit: u32,
+    // The paths that would move. A folder that can take none of them is left out.
+    #[serde(default)]
+    pub moving: Vec<String>,
 }

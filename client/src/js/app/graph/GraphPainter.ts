@@ -13,6 +13,8 @@ import type { SceneNode } from "./SceneNode";
 export class GraphPainter {
     // The room between a dot and its name.
     private static readonly CLEAR = 6;
+    // The height of a name under a folder circle.
+    static readonly UNDER = 18;
     private static readonly BEND = 14;
     private static readonly PIECES = 16;
     // A graph with more lines than this is drawn in a simpler way while it moves: straight
@@ -24,6 +26,8 @@ export class GraphPainter {
 
     readonly #placer = new LabelPlacer();
     readonly #widths = new Map<string, number>();
+    // The names under the folder circles of the last picture.
+    #under: LabelBox[] = [];
 
     constructor(
         private readonly context: CanvasRenderingContext2D,
@@ -49,6 +53,7 @@ export class GraphPainter {
 
     paint(view: PictureView, camera: GraphCamera, paint: GraphPaint): void {
         const context = this.context;
+        this.#under = [];
         if (paint.clear) {
             context.clearRect(0, 0, camera.width, camera.height);
         } else {
@@ -77,10 +82,11 @@ export class GraphPainter {
         for (const node of open) this.#ring(node, camera, at);
         this.#lines(view, camera, at, paint, light);
         for (const node of closed) {
-            this.#bubble(node, camera, at, this.#strength(node.path, near, paint));
+            this.#bubble(node, camera, at, this.#strength(node.path, near, paint), !!paint.apart);
         }
         this.#dots(camera, at, nodes, near, paint);
-        this.#names(camera, at, nodes, near, paint, light);
+        const taken = paint.apart ? this.#folderNames(closed, camera, at, near, paint) : [];
+        this.#names(camera, at, nodes, near, paint, light, taken);
         for (const node of open) this.#title(node, camera, at);
         this.#handle(camera, at, nodes, paint);
     }
@@ -104,7 +110,13 @@ export class GraphPainter {
     }
 
     // A line that goes on behind a bubble shows through it a little.
-    #bubble(node: SceneNode, camera: GraphCamera, at: Map<string, Point>, strength: number): void {
+    #bubble(
+        node: SceneNode,
+        camera: GraphCamera,
+        at: Map<string, Point>,
+        strength: number,
+        apart: boolean,
+    ): void {
         const context = this.context;
         const center = at.get(node.path) as Point;
         context.globalAlpha = 0.86;
@@ -113,6 +125,7 @@ export class GraphPainter {
         this.#circle(center, GraphPainter.radius(node, camera));
         context.fill();
         this.#disc(node, camera, at, 0.24 * strength, 0.7 * strength);
+        if (apart && !this.#holds(node, camera)) return;
 
         const family = this.style.token("--font-writer");
         context.globalAlpha = strength;
@@ -122,10 +135,81 @@ export class GraphPainter {
         context.font = strong;
         this.#write(node.title, { x: center.x, y: center.y - 8 }, "--color-ink", wide);
         context.font = `400 ${this.style.token("--type-12")} ${family}`;
-        const count = node.island?.count ?? 0;
-        const words = count === 1 ? "1 note" : `${count} notes`;
-        this.#write(words, { x: center.x, y: center.y + 11 }, "--color-soft", wide);
+        this.#write(
+            GraphPainter.#count(node),
+            { x: center.x, y: center.y + 11 },
+            "--color-soft",
+            wide,
+        );
         context.globalAlpha = 1;
+    }
+
+    static #count(node: SceneNode): string {
+        const count = node.island?.count ?? 0;
+        return count === 1 ? "1 note" : `${count} notes`;
+    }
+
+    // Whether the name and the count of a folder fit in its circle.
+    #holds(node: SceneNode, camera: GraphCamera): boolean {
+        const plain = `400 ${this.style.token("--type-12")} ${this.style.token("--font-writer")}`;
+        const width = Math.max(
+            this.#width(node.title, this.#strong()),
+            this.#width(GraphPainter.#count(node), plain),
+        );
+        return width <= 1.8 * GraphPainter.radius(node, camera);
+    }
+
+    // Writes the names that do not fit in their circles under them. The folder with the most
+    // notes goes first. The result is the room that all names of folders take.
+    #folderNames(
+        closed: SceneNode[],
+        camera: GraphCamera,
+        at: Map<string, Point>,
+        near: Set<string>,
+        paint: GraphPaint,
+    ): LabelBox[] {
+        const inside: LabelBox[] = [];
+        const under: LabelBox[] = [];
+        for (const node of closed) {
+            const center = at.get(node.path) as Point;
+            const radius = GraphPainter.radius(node, camera);
+            const width = this.#width(node.title, this.#strong()) + 8;
+            const left = center.x - width / 2;
+            if (this.#holds(node, camera)) {
+                const top = center.y - GraphPainter.UNDER;
+                const height = 2 * GraphPainter.UNDER;
+                inside.push({ path: node.path, left, top, width, height, links: Infinity });
+                continue;
+            }
+            under.push({
+                path: node.path,
+                left,
+                top: center.y + radius + GraphPainter.CLEAR,
+                width,
+                height: GraphPainter.UNDER,
+                links: paint.lit === node.path ? Infinity : (node.island?.count ?? 0),
+            });
+        }
+        const shown = this.#placer.place([...inside, ...under]);
+        this.#under = under.filter(({ path }) => shown.has(path));
+        for (const { path, left, top, width, height } of this.#under) {
+            const node = closed.find((one) => one.path === path) as SceneNode;
+            this.context.font = this.#strong();
+            this.context.globalAlpha = this.#strength(path, near, paint);
+            const middle = { x: left + width / 2, y: top + height / 2 };
+            this.#write(node.title, middle, "--color-ink", true);
+        }
+        this.context.globalAlpha = 1;
+        return [...inside, ...this.#under].map((box) => ({ ...box, links: Infinity }));
+    }
+
+    // The folder circle whose name under it is at this point of the screen.
+    folderAt({ x, y }: Point): string | null {
+        const box = this.#under.find(
+            ({ left, top, width, height }) =>
+                x >= left && x <= left + width && y >= top && y <= top + height,
+        );
+        return box?.path ?? null;
     }
 
     // The name of an open island is on the top of its ring.
@@ -191,6 +275,11 @@ export class GraphPainter {
             up: radius + halo,
             down: radius + GraphPainter.CLEAR + (open ? 16 : 15),
         };
+    }
+
+    // How far the name under a folder circle goes below its edge.
+    static below(): number {
+        return GraphPainter.CLEAR + GraphPainter.UNDER;
     }
 
     // The width of the name on an open island.
@@ -373,6 +462,7 @@ export class GraphPainter {
         near: Set<string>,
         paint: GraphPaint,
         light: boolean,
+        taken: LabelBox[],
     ): void {
         const context = this.context;
         const family = this.style.token("--font-writer");
@@ -400,7 +490,7 @@ export class GraphPainter {
             boxes.sort((a, b) => b.links - a.links);
             boxes = boxes.slice(0, GraphPainter.MOVING_NAMES);
         }
-        const shown = this.#placer.place(boxes);
+        const shown = this.#placer.place([...taken, ...boxes]);
         context.textAlign = "center";
         context.textBaseline = "middle";
         context.lineJoin = "round";

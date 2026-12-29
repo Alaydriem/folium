@@ -98,6 +98,7 @@ export class SearchManager {
                             fields: this.titles ? ["Title"] : ["Title", "Folder", "Text"],
                             from_path: null,
                             limit: 0,
+                            moving: [],
                         });
                         arrived(id, answer.hits);
                     } catch {

@@ -32,7 +32,7 @@ export class MenuTarget {
             const key = (e: KeyboardEvent) => {
                 if (ContextMenu.isMenuKey(e)) open(e);
             };
-            const press = new LongPress(element, open);
+            const press = new LongPress(element, open, request.lift);
             element.addEventListener("contextmenu", open);
             element.addEventListener("keydown", key);
             return () => {

@@ -73,7 +73,7 @@ impl AppState {
             storage.clone(),
             paths.data_dir.clone(),
         );
-        let search = SearchService::new_shared(repos.clone(), links.clone());
+        let search = SearchService::new_shared(repos.clone(), links.clone(), files.clone());
         let graph = GraphService::new_shared(repos.clone(), links.clone(), events.clone());
         let look = LookService::new_shared(repos.clone(), events.clone());
         let artifacts = ArtifactService::new_shared(

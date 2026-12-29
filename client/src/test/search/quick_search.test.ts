@@ -13,6 +13,7 @@ const answer = (paths: string[], notebooks: string[] = []): SearchResponse => ({
     matches: 0,
     notes: 0,
     notebooks,
+    folders: [],
 });
 
 function made() {
@@ -25,6 +26,7 @@ function made() {
         fields: ["Title"],
         from_path: null,
         limit: 0,
+        moving: [],
     });
     const keys = () => {
         const now = get(quick.keys);

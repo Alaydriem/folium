@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CoverRequests } from "../../js/app/editor/CoverRequests";
 import { Menu, type MenuEntry, type MenuItem } from "../../js/app/overlay/Menu";
 import { MenuBuilder } from "../../js/app/MenuBuilder";
+import { MoveRequests } from "../../js/app/files/MoveRequests";
 import { FilePicker } from "../../js/app/files/FilePicker";
 import { MapRequests } from "../../js/app/graph/MapRequests";
 import type { EntryKind, TreeEntry } from "../../js/bindings";
@@ -51,7 +52,7 @@ describe("menus of board 17", () => {
             "Copy link",
             "Choose a cover",
             "Show in graph",
-            "Move to",
+            "Move to...",
             "Duplicate",
             "History",
             "Show in Explorer",
@@ -120,7 +121,7 @@ describe("menus of board 17", () => {
             "Show on map",
             "Leave out of the graph",
             "Rename",
-            "Move to",
+            "Move to...",
             "Show in Explorer",
             "Delete",
         ]);
@@ -187,7 +188,7 @@ describe("menus of board 17", () => {
             "Open in browser",
             "Copy link",
             "Rename",
-            "Move to",
+            "Move to...",
             "Open its folder",
             "Show in Explorer",
             "Delete",
@@ -210,6 +211,29 @@ describe("menus of board 17", () => {
         vi.spyOn(world.api, "listRepos").mockResolvedValue([{ ...repo, missing: true }]);
         await world.services.repos.load();
         expect(labels(builder.for({ kind: "repo", repoId: REPO }))).not.toContain("Add files...");
+    });
+
+    it("one_line_in_the_menu", () => {
+        const several = [
+            entry("Pots/Clay.md", "Note"),
+            entry("Pots", "Folder"),
+            entry("Pots/map.html", "Artifact"),
+            entry("Pots/leaf.png", "Image"),
+        ];
+        for (const one of several) {
+            const move = items(builder.entry(REPO, one)).filter((item) =>
+                item.label.startsWith("Move"),
+            );
+            expect(move).toHaveLength(1);
+            expect(move[0].label).toBe("Move to...");
+            expect(move[0].submenu).toBeUndefined();
+            expect(move[0].disabled).toBeFalsy();
+
+            move[0].pick!(move[0]);
+
+            expect(get(MoveRequests.shared.open)).toEqual({ repoId: REPO, entries: [one] });
+            MoveRequests.shared.close(get(MoveRequests.shared.open)!);
+        }
     });
 
     it("lists a tab", async () => {

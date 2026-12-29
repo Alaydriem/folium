@@ -954,6 +954,9 @@ describe("graph page with several notebooks", () => {
         const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(10);
         const { world } = await open(["Workshop"], undefined, true, true);
         const colors = await screen.findByRole("group", { name: "Folder colors of Workshop" });
+        // The circles of the map have their colors and names themselves.
+        await vi.waitFor(() => expect(colors).toHaveClass("crowded"));
+        await fireEvent.click(screen.getByRole("button", { name: "All notes" }));
         await vi.waitFor(() => expect(colors).not.toHaveClass("crowded"));
         const color = within(colors).getByRole("button", { name: "Beds" });
         vi.spyOn(color, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 300, 60, 44));
@@ -973,6 +976,7 @@ describe("graph page with several notebooks", () => {
         const { world } = await open(["Workshop"], undefined, true, true);
         const menuOpen = () => get(world.services.overlays.store.menu);
         const colors = await screen.findByRole("group", { name: "Folder colors of Workshop" });
+        await fireEvent.click(screen.getByRole("button", { name: "All notes" }));
         await vi.waitFor(() => expect(colors).toHaveClass("crowded"));
         const color = within(colors).getByRole("button", { name: "Beds" });
         vi.spyOn(color, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 300, 60, 44));

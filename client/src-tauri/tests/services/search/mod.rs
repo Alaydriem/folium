@@ -1,5 +1,6 @@
 // One `mod` line for each mirrored file of src/services/search/.
 mod backend;
+mod folder_search;
 mod one_search;
 mod page_text;
 mod repo_search;

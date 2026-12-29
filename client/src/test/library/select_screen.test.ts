@@ -59,6 +59,20 @@ function choose(made: World, label: string): void {
     found.pick!(found);
 }
 
+// The library in the whole window, which has the window "Move to...".
+async function shell(width = 1200, mobile = false) {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+    const made = await world(mobile);
+    render(AppShell, { props: { services: made.services } });
+    await waitFor(() => expect(get(made.services.repos.ready)).toBe(true));
+    await made.services.tabs.open({ kind: "library", repoId: FakeApi.REPO_ID });
+    await card("Clay pots");
+    return made;
+}
+
+const toTop = async () =>
+    fireEvent.click(await screen.findByRole("option", { name: /Top of the notebook/ }));
+
 async function library() {
     const made = await world();
     render(LibraryHarness, { services: made.services });
@@ -167,14 +181,14 @@ describe("picking in the library", () => {
         );
     });
 
-    it("lists the folders for Move and moves the picked ones", async () => {
-        const made = await library();
+    it("opens the folder window for Move and moves the picked ones", async () => {
+        const made = await shell();
         await key("a", { ctrlKey: true });
 
         await fireEvent.click(within(bar()!).getByRole("button", { name: "Move" }));
-        expect(labels(made)).toContain("Top of the notebook");
-        expect(labels(made)).toContain("Garden/Beds");
-        choose(made, "Top of the notebook");
+        expect(await screen.findByText("Move 3 artifacts")).toBeInTheDocument();
+        expect(await screen.findByRole("option", { name: /Beds/ })).toBeInTheDocument();
+        await toTop();
 
         await waitFor(async () =>
             expect((await made.api.listArtifacts(REPO)).map((one) => one.path).sort()).toEqual([
@@ -191,7 +205,7 @@ describe("picking in the library", () => {
         await fireEvent.contextMenu(await card("Clay pots"));
         const all = labels(made);
         expect(all.indexOf("Select")).toBe(all.indexOf("Copy link") + 1);
-        expect(all.indexOf("Open its folder")).toBe(all.indexOf("Move to") + 1);
+        expect(all.indexOf("Open its folder")).toBe(all.indexOf("Move to...") + 1);
         choose(made, "Select");
 
         await waitFor(() => expect(picked()).toEqual(["Clay pots"]));
@@ -310,13 +324,19 @@ describe("while several are moved or deleted", () => {
     });
 
     it("moves nothing when a picked card went away", async () => {
-        const made = await library();
+        const made = await shell();
         made.api.changeOnDisk(REPO, "Plan.md", `[[${PAGES[1]}]]`);
         await key("a", { ctrlKey: true });
+        // Only a note that cannot be changed makes a move ask.
+        const preview = made.api.renamePreview.bind(made.api);
+        vi.spyOn(made.api, "renamePreview").mockImplementation(async (repo, from, to) => ({
+            ...(await preview(repo, from, to)),
+            unread: [{ path: "Locked.md" }] as never,
+        }));
         const rename = vi.spyOn(made.api, "renameEntry");
         const toast = vi.spyOn(made.services.overlays.toast, "show");
         await fireEvent.click(within(bar()!).getByRole("button", { name: "Move" }));
-        choose(made, "Top of the notebook");
+        await toTop();
         const open = await asked(made);
 
         await made.api.deleteEntry(REPO, PAGES[2]);
@@ -454,7 +474,7 @@ describe("Open its folder", () => {
 
         await fireEvent.contextMenu(await screen.findByRole("treeitem", { name: "Clay pots" }));
 
-        await waitFor(() => expect(labels(made)).toContain("Move to"));
+        await waitFor(() => expect(labels(made)).toContain("Move to..."));
         expect(labels(made)).not.toContain("Open its folder");
     });
 });
@@ -597,10 +617,40 @@ describe("the Select button", () => {
         await pick("Clay pots");
 
         await fireEvent.click(tool("Move"));
-        await waitFor(() => expect(labels(made)).toContain("Top of the notebook"));
-        choose(made, "Top of the notebook");
+        await toTop();
 
         await waitFor(() => expect(bar()).toBeNull());
+    });
+
+    it("keeps the picking when the folder window is closed", async () => {
+        const made = await show(390, true);
+        await pick("Clay pots");
+
+        await fireEvent.click(tool("Move"));
+        await fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(picked()).toEqual(["Clay pots"]);
+        // Nothing runs any more, so the picking can go on.
+        await fireEvent.click(await card("Moon table"), { detail: 1 });
+        expect(picked()).toEqual(["Clay pots", "Moon table"]);
+    });
+
+    it("moves all picked from the menu of a picked card", async () => {
+        const made = await show(1200, true);
+        await pick("Clay pots");
+        await fireEvent.click(await card("Moon table"), { detail: 1 });
+
+        await fireEvent.contextMenu(await card("Clay pots"));
+        await waitFor(() => expect(labels(made)).toContain("Move to..."));
+        choose(made, "Move to...");
+        expect(await screen.findByText("Move 2 artifacts")).toBeInTheDocument();
+        await toTop();
+
+        await waitFor(() => expect(bar()).toBeNull());
+        expect((await made.api.listArtifacts(REPO)).map((one) => one.path)).toEqual(
+            expect.arrayContaining(["Clay pots.html", "Moon table.html"]),
+        );
     });
 });
 

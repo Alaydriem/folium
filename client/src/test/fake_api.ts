@@ -38,6 +38,7 @@ import type {
     SaveOutcome,
     SaveRequest,
     SearchField,
+    FolderHit,
     SearchHit,
     SearchKind,
     SearchRequest,
@@ -553,7 +554,19 @@ export class FakeApi implements Api {
     async renamePreview(repoId: string, from: string, to: string): Promise<RenamePreview> {
         const links = this.links(repoId).filter((link) => this.isWithin(link.to_path, from));
         const notes = new Set(links.map((link) => link.from_path)).size;
-        return { from, to, notes, links: links.length, unread: [] };
+        const changed = links.filter(
+            (link) =>
+                !this.isWithin(link.from_path, from) && this.rewritten(link, from, to) !== link.raw,
+        );
+        const others = [...new Set(changed.map((link) => link.from_path))];
+        return { from, to, notes, links: links.length, others, unread: [] };
+    }
+
+    /** The link as it reads after the move: a path follows, and a name alone only a new name. */
+    private rewritten(link: Link, from: string, to: string): string {
+        const target = (to + (link.to_path ?? from).slice(from.length)).replace(/\.md$/, "");
+        const named = link.raw.includes("/") ? target : FakeLinks.title(target);
+        return link.raw.replace(/^\[\[[^\]|#]+/, `[[${named}`);
     }
 
     async renameEntry(repoId: string, from: string, to: string): Promise<RenamePreview> {
@@ -564,9 +577,7 @@ export class FakeApi implements Api {
 
         for (const link of links.reverse()) {
             const file = this.existing(repoId, link.from_path);
-            const target = moved(link.to_path ?? from).replace(/\.md$/, "");
-            const named = link.raw.includes("/") ? target : FakeLinks.title(target);
-            const raw = link.raw.replace(/^\[\[[^\]|#]+/, `[[${named}`);
+            const raw = this.rewritten(link, from, to);
             const text = file.text.slice(0, link.start) + raw + file.text.slice(link.end);
             this.write(repoId, link.from_path, text, "Action");
         }
@@ -850,7 +861,67 @@ export class FakeApi implements Api {
             matches: hits.reduce((sum, hit) => sum + hit.matches, 0),
             notes: hits.filter((hit) => hit.kind === "Note").length,
             notebooks,
+            folders: kinds.includes("Folder") ? await this.folders(request) : [],
         };
+    }
+
+    /** The rules of the folder search in the plainest way. */
+    private async folders(request: SearchRequest): Promise<FolderHit[]> {
+        // Words with a slash are a path, and the last part is for the name of the folder.
+        const typed = request.query
+            .split("/")
+            .map((part) => part.trim())
+            .filter((part) => part);
+        const parts = typed.map((part) => this.words(part));
+        const words = parts.at(-1) ?? [];
+        const whole = typed.map((part) => this.fold(part)).join("/");
+        const query = words.join(" ");
+        const moving = request.moving;
+        const found: { hit: FolderHit; rank: number[] }[] = [];
+        for (const repoId of request.repo_ids) {
+            const tree = await FakeApi.prototype.listTree.call(this, repoId);
+            const files = tree.filter((one) => one.kind === "Note" || one.kind === "Artifact");
+            const folders = tree.filter((one) => one.kind === "Folder").map((one) => one.path);
+            for (const path of ["", ...folders]) {
+                const moves = moving.some((one) => path === one || path.startsWith(`${one}/`));
+                const holds = moving.every((one) => FakeLinks.folder(one) === path);
+                if (moves || (moving.length && holds)) continue;
+                const name = this.fold(path.slice(path.lastIndexOf("/") + 1));
+                const parent = this.fold(FakeLinks.folder(path));
+                if (parts.length > 1) {
+                    // Each part before the last one takes a later name of the path.
+                    const above = parent.split("/");
+                    let at = 0;
+                    const holds = parts.slice(0, -1).every((part) => {
+                        while (at < above.length) {
+                            const one = above[at++];
+                            if (part.every((w) => one.includes(w))) return true;
+                        }
+                        return false;
+                    });
+                    if (!holds || !words.every((w) => name.includes(w))) continue;
+                } else if (!words.every((w) => name.includes(w) || parent.includes(w))) continue;
+                const level = !words.every((w) => name.includes(w))
+                    ? 2
+                    : name.startsWith(query)
+                      ? 0
+                      : 1;
+                const full = words.every((w) => ` ${name} `.includes(` ${w} `));
+                const count = files.filter((one) =>
+                    path ? one.path.startsWith(`${path}/`) : !one.path.includes("/"),
+                ).length;
+                const rank = words.length
+                    ? [Number(this.fold(path) !== whole), level, Number(!full), path.length]
+                    : [];
+                found.push({ hit: { path, files: count }, rank });
+            }
+        }
+        // The sort is stable, so the order of the file list decides last.
+        found.sort((a, b) => {
+            const at = a.rank.findIndex((value, index) => value !== b.rank[index]);
+            return at < 0 ? 0 : a.rank[at] - b.rank[at];
+        });
+        return found.map((one) => one.hit);
     }
 
     async syncNow(repoId: string): Promise<SyncState> {

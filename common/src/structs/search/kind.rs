@@ -8,6 +8,8 @@ pub enum SearchKind {
     // Every file that is no note.
     Artifact,
     Notebook,
+    // Where a move can go.
+    Folder,
 }
 
 impl SearchKind {

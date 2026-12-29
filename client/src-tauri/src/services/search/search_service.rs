@@ -2,26 +2,37 @@ use std::sync::Arc;
 
 use common::request::SearchRequest;
 use common::response::SearchResponse;
-use common::structs::{EntryKind, SearchField, SearchHit, SearchKind};
+use common::structs::{EntryKind, FolderHit, SearchField, SearchHit, SearchKind};
 use tauri_plugin_curia::curia;
 
-use super::{RankedHit, RepoSearch, SearchRank, SearchWords};
+use super::{FolderSearch, RankedHit, RepoSearch, SearchRank, SearchWords};
+use crate::services::files::FileService;
 use crate::services::links::{FileSet, LinkService, RepoIndex};
 use crate::services::repos::RepoService;
 
-// The one way to search: notes, artifacts and notebooks in one answer.
+// The one way to search: notes, artifacts, notebooks and folders in one answer.
 pub struct SearchService {
     repos: Arc<RepoService>,
     links: Arc<LinkService>,
+    // The index knows files only, so the folders come from the tree.
+    files: Arc<FileService>,
 }
 
 impl SearchService {
-    pub fn new(repos: Arc<RepoService>, links: Arc<LinkService>) -> Self {
-        Self { repos, links }
+    pub fn new(repos: Arc<RepoService>, links: Arc<LinkService>, files: Arc<FileService>) -> Self {
+        Self {
+            repos,
+            links,
+            files,
+        }
     }
 
-    pub fn new_shared(repos: Arc<RepoService>, links: Arc<LinkService>) -> Arc<Self> {
-        Arc::new(Self::new(repos, links))
+    pub fn new_shared(
+        repos: Arc<RepoService>,
+        links: Arc<LinkService>,
+        files: Arc<FileService>,
+    ) -> Arc<Self> {
+        Arc::new(Self::new(repos, links, files))
     }
 
     pub async fn search(&self, request: SearchRequest) -> Result<SearchResponse, anyhow::Error> {
@@ -29,7 +40,7 @@ impl SearchService {
             || request
                 .kinds
                 .iter()
-                .any(|kind| *kind != SearchKind::Notebook);
+                .any(|kind| matches!(kind, SearchKind::Note | SearchKind::Artifact));
         let mut response = if files {
             self.files(&request).await?
         } else {
@@ -37,6 +48,9 @@ impl SearchService {
         };
         if request.kinds.contains(&SearchKind::Notebook) {
             response.notebooks = self.notebooks(&request).await?;
+        }
+        if request.kinds.contains(&SearchKind::Folder) {
+            response.folders = self.folders(&request).await?;
         }
         Ok(response)
     }
@@ -111,7 +125,17 @@ impl SearchService {
             matches,
             notes,
             notebooks: Vec::new(),
+            folders: Vec::new(),
         }
+    }
+
+    // A move stays in its notebook, and a folder hit names none: only the first one is asked.
+    async fn folders(&self, request: &SearchRequest) -> Result<Vec<FolderHit>, anyhow::Error> {
+        let Some(repo_id) = request.repo_ids.first() else {
+            return Ok(Vec::new());
+        };
+        let entries = self.files.tree(repo_id).await?;
+        Ok(FolderSearch::find(&entries, request))
     }
 
     // The ids of the asked notebooks whose name holds every word, the best first.

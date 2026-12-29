@@ -1,5 +1,6 @@
 <script lang="ts">
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
+    import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { FormatBarState } from "../../js/app/editor/FormatBarState";
     import EditBar from "../look/panels/EditBar.svelte";
     import FormatTools from "../look/panels/FormatTools.svelte";
@@ -7,6 +8,7 @@
     import type { SidePanelView } from "../look/panels/SidePanelView";
     import type { TabTarget } from "../shell/TabTarget";
     import { PhoneContext } from "./PhoneContext";
+    import PhoneDrop from "./PhoneDrop.svelte";
     import { PhoneEdit } from "./PhoneEdit";
     import PhoneFoot from "./PhoneFoot.svelte";
 
@@ -24,6 +26,7 @@
     const shell = phone.state;
     const graphs = NoteGraphRequests.shared.open;
     const { current } = FormatBarState;
+    const dragView = TreeDrag.shared.view;
     const format = $derived($current?.view);
     // The graph of a note lies over its text, so there is no text to tap.
     const covered = $derived(
@@ -65,7 +68,9 @@
     <FormatTools view={$current!.editor} state={$format!.state} menu={$current!.menu} up />
 {/snippet}
 
-{#if target?.kind === "note"}
+{#if $dragView?.pointer === "touch"}
+    <PhoneDrop />
+{:else if target?.kind === "note"}
     {#if editing}
         <div class={["edit", { raised }]} data-bar="edit">
             <EditBar

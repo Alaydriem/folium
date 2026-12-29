@@ -1,3 +1,10 @@
+<script module lang="ts">
+    // Takes the place of the picture that the browser draws for a drag. It is loaded before the
+    // first drag, or the browser draws its own.
+    const blank = new Image();
+    blank.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+</script>
+
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
     import type { Attachment } from "svelte/attachments";
@@ -5,9 +12,14 @@
     import { FileActions } from "../../js/app/FileActions";
     import { DroppedFiles } from "../../js/app/files/DroppedFiles";
     import { DropGuard } from "../../js/app/files/DropGuard";
+    import type { DragView } from "../../js/app/files/DragView";
+    import { EdgeScroll } from "../../js/app/files/EdgeScroll";
+    import { FingerDrag } from "../../js/app/files/FingerDrag";
+    import type { FingerList } from "../../js/app/files/FingerList";
     import { FolderCut } from "../../js/app/files/FolderCut";
     import { FolderInView } from "../../js/app/files/FolderInView";
     import type { FolderRow } from "../../js/app/files/FolderRow";
+    import { FolderWait } from "../../js/app/files/FolderWait";
     import { PastedName } from "../../js/app/files/PastedName";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
@@ -15,6 +27,7 @@
     import { TreeManager } from "../../js/app/TreeManager";
     import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import { EntryLook } from "../look/parts/EntryLook";
+    import { PhoneContext } from "../phone/PhoneContext";
     import FileRow from "../look/rows/FileRow.svelte";
     import { RowMark } from "./RowMark";
     import type { ShellServices } from "./ShellServices";
@@ -50,8 +63,6 @@
         inset?: number;
         // Scrolls to the open file when the tab changes.
         follow?: boolean;
-        // Lets a row be dragged.
-        drags?: boolean;
         // Gives each folder an arrow that shows whether it is open.
         arrows?: boolean;
     }
@@ -69,7 +80,6 @@
         onview,
         inset = 0,
         follow = true,
-        drags = true,
         arrows = false,
     }: Props = $props();
 
@@ -143,6 +153,21 @@
     let focused = $state<string | null>(null);
     let menuPath = $state<string | null>(null);
     let dropOn = $state<string | null>(null);
+    // The row of this list that is dragged. The browser forgets a drag whose row is gone.
+    let held = $state<string | null>(null);
+    // The row that a finger holds and has not moved yet.
+    let lifted = $state<string | null>(null);
+    let finger: FingerDrag | null = null;
+    // Takes the back button from a drag that is over.
+    let unback: (() => void) | undefined;
+    const phoneShell = PhoneContext.find();
+    const dragView = TreeDrag.shared.view;
+    // The folder that a drop of the dragged row moves into. The row of the notebook is not here.
+    const taking = $derived(
+        $dragView?.repoId === repoId && !$dragView.over ? $dragView.to : undefined,
+    );
+    let waiting: FolderWait | undefined;
+    const edge = new EdgeScroll();
 
     // The one row that Tab reaches.
     const stop = $derived(
@@ -165,14 +190,15 @@
     });
     onDestroy(() => tell(null));
 
-    // Only the rows in view are drawn, and the ones that hold the focus or a menu.
+    // Only the rows in view are drawn, and the ones that hold the focus, a menu or a drag.
     const drawn = $derived.by(() => {
         const first = Math.max(0, Math.floor(top / rowHeight) - SPARE);
         const last = Math.ceil((top + (height || 800)) / rowHeight) + SPARE;
         const out: { row: FolderRow; key: string; at: number }[] = [];
         rows.forEach((row, at) => {
             const key = keyOf(row);
-            if ((at >= first && at <= last) || key === stop || key === menuPath) {
+            const kept = key === stop || key === menuPath || key === held;
+            if ((at >= first && at <= last) || kept) {
                 out.push({ row, key, at });
             }
         });
@@ -411,6 +437,13 @@
         return path.slice(0, Math.max(0, path.lastIndexOf("/"))) || null;
     }
 
+    // As `folderOf`, for the path of a row. A row for more files ends in "/".
+    function folderAt(path: string): string | null {
+        if (path.endsWith("/")) return path.slice(0, -1) || null;
+        const line = lines.find((one) => one.entry.path === path);
+        return line ? folderOf(line) : null;
+    }
+
     // The row that is dragged, when a drop in this folder moves it.
     function moving(event: DragEvent, folder: string | null): string | null {
         const row = TreeDrag.shared.in(event.dataTransfer);
@@ -423,21 +456,125 @@
         return !(event.target as Element).closest("[role=treeitem]");
     }
 
+    // A finger lifts a row itself, so the browser starts no drag of its own for it.
+    function press(event: PointerEvent): void {
+        (event.currentTarget as HTMLElement).draggable = event.pointerType === "mouse";
+    }
+
     function drag(event: DragEvent, line: TreeLine): void {
         event.dataTransfer?.setData(TreeDrag.TYPE, line.entry.path);
+        event.dataTransfer?.setDragImage?.(blank, 0, 0);
         TreeDrag.shared.start(repoId, line.entry);
+        held = line.entry.path;
     }
 
     function dragEnd(): void {
         dropOn = null;
+        held = null;
+        waiting?.stop();
+        edge.stop();
         TreeDrag.shared.end();
     }
 
+    // Ends what a finger holds.
+    function put(): void {
+        finger = null;
+        lifted = null;
+        unback?.();
+        unback = undefined;
+        dragEnd();
+    }
+
+    const fingers: FingerList = {
+        get repoId() {
+            return repoId;
+        },
+        entry: (path) => lines.find((one) => one.entry.path === path)?.entry,
+        folderAt,
+        lift: (path, drag) => {
+            finger = drag;
+            lifted = held = path;
+        },
+        carry: (drag) => {
+            lifted = null;
+            unback = phoneShell?.over(() => drag.cancel());
+        },
+        aim,
+        scroll: scrollAt,
+        take: (into) => {
+            const from = held;
+            const moves = from !== null && into !== undefined;
+            if (moves) waiting?.drop(into);
+            put();
+            if (moves) void new FileActions(services).move(repoId, from, into);
+        },
+        put,
+    };
+
+    // A sync can take the dragged row away, and no event of the browser says so.
+    $effect(() => {
+        if (held === null || rows.some((row) => keyOf(row) === held)) return;
+        untrack(put);
+    });
+
+    // A finger that rests has another row under it after a scroll or a folder that opened.
+    $effect(() => {
+        void [rows, top];
+        untrack(() => finger?.again());
+    });
+
     // The dragged row stays known: a drop on another part of the window still needs it.
-    onDestroy(DropGuard.onEnd(() => (dropOn = null)));
+    onDestroy(
+        DropGuard.onEnd(() => {
+            dropOn = null;
+            edge.stop();
+        }),
+    );
+    onDestroy(() => {
+        waiting?.stop();
+        edge.stop();
+    });
+
+    // Tells the label and the wait where a row of this notebook is held.
+    function aim(
+        x: number,
+        y: number,
+        folder: string | null | undefined,
+        over?: DragView["over"],
+    ): void {
+        const row = TreeDrag.shared.current;
+        if (row?.repoId !== repoId) return;
+        const takes = folder !== undefined && FileActions.canMove(row.path, folder);
+        TreeDrag.shared.at(x, y, takes ? folder : undefined, over);
+        waiting ??= new FolderWait(services.tree, repoId);
+        // The row of the notebook and the bar are off the list. The dragged folder opens
+        // nothing of its own.
+        if (over || folder === undefined) return waiting.over(null);
+        const own = folder === row.path || folder?.startsWith(`${row.path}/`);
+        waiting.over(own ? FolderCut.parent(row.path) || null : folder);
+    }
+
+    // A way from one row to another is not a way out.
+    function leave(event: DragEvent): void {
+        dropOn = null;
+        const next = event.relatedTarget as Node | null;
+        if (!scroller?.contains(next)) waiting?.over(null);
+    }
+
+    // The list that holds the dragged row scrolls, also when the pointer is beside its rows.
+    function scrollAt(x: number, y: number): void {
+        const list = box();
+        if (held === null || !list) return;
+        const { left, right } = list.getBoundingClientRect();
+        if (x < left || x > right) edge.stop();
+        else edge.at(list, y, inset);
+    }
 
     function over(event: DragEvent, folder: string | null): void {
         const files = DroppedFiles.has(event.dataTransfer);
+        if (!files && TreeDrag.shared.in(event.dataTransfer)) {
+            aim(event.clientX, event.clientY, folder);
+        }
         if (!files && moving(event, folder) === null) {
             dropOn = null;
             return;
@@ -449,14 +586,19 @@
 
     function drop(event: DragEvent, folder: string | null): void {
         const data = event.dataTransfer;
-        const from = moving(event, folder);
+        const row = TreeDrag.shared.in(data);
+        // The rows can move under a resting pointer, so the folder that was named counts.
+        const named = row ? TreeDrag.shared.to : undefined;
+        const into = named === undefined ? folder : named;
+        const from = moving(event, into);
+        if (from) waiting?.drop(into);
         dragEnd();
         if (data && DroppedFiles.has(data)) {
             event.preventDefault();
             void add(data, folder);
         } else if (from) {
             event.preventDefault();
-            void new FileActions(services).move(repoId, from, folder);
+            void new FileActions(services).move(repoId, from, into);
         }
     }
 
@@ -465,9 +607,7 @@
         if (!data || !DroppedFiles.has(data)) return;
         event.preventDefault();
         const row = (event.target as Element).closest<HTMLElement>("[data-path]")?.dataset.path;
-        const line = lines.find((one) => one.entry.path === row);
-        const more = row?.endsWith("/") ? row.slice(0, -1) || null : null;
-        void add(data, line ? folderOf(line) : more, new Date());
+        void add(data, row === undefined ? null : folderAt(row), new Date());
     }
 
     // `pasted` is set for what the clipboard held.
@@ -499,11 +639,14 @@
             },
             overlays,
             onclose: () => (menuPath = null),
+            lift: new FingerDrag(fingers, path),
         });
         menuTargets.set(path, attach);
         return attach;
     }
 </script>
+
+<svelte:window ondragover={(event) => scrollAt(event.clientX, event.clientY)} />
 
 <div
     class={["tree", { flat, empty: rows.length === 0 }]}
@@ -513,10 +656,10 @@
     data-repo={repoId}
     bind:this={scroller}
     bind:clientHeight={() => height, (own) => !flat && (height = own)}
-    data-drop-target={dropOn === "" || undefined}
+    data-drop-target={dropOn === "" || taking === null || undefined}
     onscroll={() => !flat && measure()}
     ondragover={(event) => isEmptyPart(event) && over(event, null)}
-    ondragleave={() => (dropOn = null)}
+    ondragleave={leave}
     ondrop={(event) => isEmptyPart(event) && drop(event, null)}
     onpaste={paste}
 >
@@ -535,12 +678,18 @@
                         depth={line.depth}
                         open={line.open}
                         selected={line.entry.path === selected}
-                        dropTarget={line.entry.path === dropOn}
+                        dropTarget={line.entry.path === dropOn || line.entry.path === taking}
+                        takes={line.entry.path === taking}
                         tabindex={line.entry.path === stop ? 0 : -1}
                         data-path={line.entry.path}
                         aria-posinset={line.position}
                         aria-setsize={line.size}
-                        draggable={drags ? "true" : undefined}
+                        class={line.entry.path === lifted
+                            ? "lifted"
+                            : line.entry.path === held
+                              ? "moving"
+                              : undefined}
+                        onpointerdown={press}
                         ondragstart={(event) => drag(event, line)}
                         ondragend={dragEnd}
                         ondragover={(event) => over(event, folderOf(line))}
@@ -558,6 +707,7 @@
                         label="Show {row.more} more"
                         depth={row.depth}
                         dropTarget={dropOn === row.folder && dropOn !== ""}
+                        takes={taking === row.folder}
                         tabindex={key === stop ? 0 : -1}
                         data-path={key}
                         ondragover={(event) => over(event, folder)}
@@ -602,6 +752,16 @@
 
     .rows {
         position: relative;
+    }
+
+    /* Held by a finger, and ready to be dragged. */
+    .rows :global(.file-row.lifted) {
+        background: var(--color-lift);
+        box-shadow: var(--shadow-pop);
+    }
+
+    .rows :global(.file-row.moving) {
+        opacity: var(--opacity-disabled);
     }
 
     .slot {

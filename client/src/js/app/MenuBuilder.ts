@@ -5,6 +5,7 @@ import type { ShellServices } from "../../components/shell/ShellServices";
 import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import { FileActions } from "./FileActions";
+import { MoveRequests } from "./files/MoveRequests";
 import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
 
 /**
@@ -308,40 +309,13 @@ export class MenuBuilder {
         );
     }
 
-    // The folders that several entries can move to.
-    moveAllTo(
-        repoId: string,
-        entries: TreeEntry[],
-        move: (folder: string | null) => void,
-    ): MenuEntry[] {
-        return this.targets(repoId, entries).map((folder) => ({
-            label: folder || "Top of the notebook",
-            icon: "folder" as const,
-            pick: () => move(folder || null),
-        }));
-    }
-
+    // The window that opens finds the folder.
     private moveTo(repoId: string, entry: TreeEntry): MenuItem {
-        const submenu: MenuEntry[] = this.targets(repoId, [entry]).map((folder) => ({
-            label: folder || "Top of the notebook",
-            icon: "folder" as const,
-            pick: () => void this.actions.move(repoId, entry.path, folder || null),
-        }));
-        return { label: "Move to", icon: "folder", submenu, disabled: submenu.length === 0 };
-    }
-
-    // The folders of the repo, without those inside an entry and the one that holds them all.
-    // Empty for the top of the repo.
-    private targets(repoId: string, entries: TreeEntry[]): string[] {
-        const folders = (get(this.services.tree.trees)[repoId]?.entries ?? [])
-            .filter((one) => one.kind === "Folder")
-            .map((one) => one.path)
-            .filter((path) =>
-                entries.every((entry) => path !== entry.path && !path.startsWith(`${entry.path}/`)),
-            );
-        return ["", ...folders].filter((folder) =>
-            entries.some((entry) => FileActions.canMove(entry.path, folder || null)),
-        );
+        return {
+            label: "Move to...",
+            icon: "folder",
+            pick: () => MoveRequests.shared.ask({ repoId, entries: [entry] }),
+        };
     }
 
     // The folder of the attached files of a note is not listed in Files.

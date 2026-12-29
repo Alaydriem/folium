@@ -2,4 +2,4 @@
 import type { SearchField } from "./SearchField";
 import type { SearchKind } from "./SearchKind";
 
-export type SearchRequest = { query: string, repo_ids: Array<string>, folder: string | null, kinds: Array<SearchKind>, fields: Array<SearchField>, from_path: string | null, limit: number, };
+export type SearchRequest = { query: string, repo_ids: Array<string>, folder: string | null, kinds: Array<SearchKind>, fields: Array<SearchField>, from_path: string | null, limit: number, moving: Array<string>, };

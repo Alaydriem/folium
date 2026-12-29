@@ -12,7 +12,8 @@
         // The notes of the notebook, when they are counted.
         count?: number;
         contextMenu: ContextMenu;
-        // How wide the circle of the notebook is on the screen.
+        // How much room the folder colors have on the screen, which is the width of the circle of
+        // the notebook. 0 when they have no place.
         room: number;
     }
     let { repo, manager, count, contextMenu, room }: Props = $props();
@@ -33,7 +34,7 @@
 
     $effect(() => {
         void folders;
-        crowded = strip.offsetWidth > room;
+        crowded = !room || strip.offsetWidth > room;
     });
 
     // The notes of no folder cannot be left out.
@@ -134,8 +135,7 @@
         pointer-events: auto;
     }
 
-    /* On a phone the colors lie over the circles. They show only when the circle of the
-       notebook is wide enough for them. A finger goes through to the picture, which opens the
+    /* On a phone the colors lie over the notes. They show only when they have room. A finger goes through to the picture, which opens the
        menu of a color when the tap hits nothing of its own. */
     @container folium (max-width: 559.98px) {
         .folder {

@@ -18,7 +18,7 @@ export interface TableParts {
 /** The cells of one table line, and their text with the inline marks shown as formats. */
 export class TableCells {
     private static readonly INLINE =
-        /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(~~[^~]+~~)|(!?\[\[[^\]]+\]\])|(\[[^\]]+\]\([^)]+\))/g;
+        /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(~~[^~]+~~)|(!?\[\[[^\]]+\]\])|(\[[^\]]+\]\((?=[^)])(?:<[^<>]*>)?(?:[^()]|\([^()]*\))*\))/g;
 
     // Where the cells of a line are. A bar separates two cells unless a backslash escapes it, which
     // is what the Markdown parser reads.
@@ -55,13 +55,18 @@ export class TableCells {
         );
     }
 
-    static render(cell: string, into: HTMLElement): void {
+    // `gone` says whether a whole link names a file that is not there.
+    static render(cell: string, into: HTMLElement, gone?: (raw: string) => boolean): void {
         let last = 0;
         for (const match of cell.matchAll(TableCells.INLINE)) {
             into.append(cell.slice(last, match.index));
             const piece = TableCells.#piece(match);
             // Where a link starts in the text of the cell, for a click on it.
-            if (piece.className === "cm-link") piece.dataset.at = String(match.index);
+            if (piece.className === "cm-link") {
+                piece.dataset.at = String(match.index);
+                const raw = match[0].replace(/^!/, "").replaceAll("\\|", "|");
+                if (gone?.(raw)) piece.classList.add("cm-link-missing");
+            }
             into.append(piece);
             last = match.index + match[0].length;
         }

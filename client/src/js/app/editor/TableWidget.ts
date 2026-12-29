@@ -8,6 +8,7 @@ import { TableCells } from "./TableCells";
 export interface TableWidgetOwner {
     readonly field: TableCellField;
     readonly handles: TableHandles;
+    missing(raw: string): boolean;
     press(view: EditorView, dom: HTMLElement, event: MouseEvent): void;
     menu(view: EditorView, dom: HTMLElement, event: MouseEvent): void;
 }
@@ -19,6 +20,7 @@ export class TableWidget extends WidgetType {
         private readonly block: TableBlock,
         private readonly open: OpenCell | null,
         private readonly found: CellPosition | null,
+        private readonly answers: number,
     ) {
         super();
     }
@@ -27,6 +29,7 @@ export class TableWidget extends WidgetType {
         const { open, found } = this;
         return (
             other.block.text === this.block.text &&
+            other.answers === this.answers &&
             other.open?.serial === open?.serial &&
             other.open?.reset === open?.reset &&
             other.open?.outside === open?.outside &&
@@ -102,11 +105,12 @@ export class TableWidget extends WidgetType {
                 delete cell.dataset.text;
             }
             owner.field.show(open, text);
-        } else if (cell.dataset.text !== text) {
+        } else if (cell.dataset.text !== text || cell.dataset.answers !== String(this.answers)) {
             cell.dataset.text = text;
+            cell.dataset.answers = String(this.answers);
             const shown = document.createElement("div");
             shown.className = "cm-cell-text";
-            TableCells.render(text, shown);
+            TableCells.render(text, shown, (raw) => owner.missing(raw));
             cell.replaceChildren(shown);
         }
     }

@@ -96,4 +96,77 @@ describe("long press", () => {
         vi.advanceTimersByTime(600);
         expect(pressed).not.toHaveBeenCalled();
     });
+
+    describe("for a row that lifts", () => {
+        const step = () => vi.fn<(event?: PointerEvent) => void>();
+        let lift: Record<"start" | "move" | "drop" | "cancel", ReturnType<typeof step>>;
+        const send = (type: string, x: number, y: number) =>
+            row.dispatchEvent(Pointer.event(type, x, y));
+        const touch = (type: string) => {
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            row.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+
+        beforeEach(() => {
+            press.destroy();
+            lift = { start: step(), move: step(), drop: step(), cancel: step() };
+            press = new LongPress(row, pressed, lift);
+        });
+
+        it("lifts at 500 ms, with a short vibration, and presses when the finger leaves", () => {
+            const vibrate = vi.fn();
+            Object.defineProperty(navigator, "vibrate", { configurable: true, value: vibrate });
+            send("pointerdown", 10, 10);
+            vi.advanceTimersByTime(500);
+            expect(lift.start).toHaveBeenCalledOnce();
+            expect(vibrate).toHaveBeenCalledWith(10);
+            send("pointermove", 10, 19);
+            expect(pressed).not.toHaveBeenCalled();
+            send("pointerup", 10, 19);
+            expect(pressed).toHaveBeenCalledOnce();
+            expect(lift.cancel).toHaveBeenCalledOnce();
+            expect(lift.move).not.toHaveBeenCalled();
+            expect(lift.drop).not.toHaveBeenCalled();
+        });
+
+        it("drags after 10 px, and presses nothing", () => {
+            const click = vi.fn();
+            row.addEventListener("click", click);
+            send("pointerdown", 10, 10);
+            vi.advanceTimersByTime(500);
+            send("pointermove", 10, 40);
+            send("pointermove", 10, 12);
+            send("pointerup", 10, 12);
+            row.dispatchEvent(Pointer.click());
+            expect(lift.move).toHaveBeenCalledTimes(2);
+            expect(lift.drop).toHaveBeenCalledOnce();
+            expect(pressed).not.toHaveBeenCalled();
+            expect(click).not.toHaveBeenCalled();
+        });
+
+        it("puts the row back on a cancel, and when the row goes away", () => {
+            send("pointerdown", 10, 10);
+            vi.advanceTimersByTime(500);
+            send("pointercancel", 10, 10);
+            expect(lift.cancel).toHaveBeenCalledOnce();
+            send("pointerup", 10, 10);
+            expect(pressed).not.toHaveBeenCalled();
+
+            send("pointerdown", 10, 10);
+            vi.advanceTimersByTime(500);
+            press.destroy();
+            expect(lift.cancel).toHaveBeenCalledTimes(2);
+        });
+
+        it("keeps the page still only after the lift", () => {
+            send("pointerdown", 10, 10);
+            expect(touch("touchmove")).toBe(false);
+            vi.advanceTimersByTime(500);
+            expect(touch("touchmove")).toBe(true);
+            send("pointerup", 10, 10);
+            expect(touch("touchend")).toBe(true);
+            expect(touch("touchmove")).toBe(false);
+        });
+    });
 });

@@ -3,6 +3,8 @@
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
     import { onDestroy, onMount, untrack } from "svelte";
     import { DropGuard } from "../../js/app/files/DropGuard";
+    import type { MoveRequest } from "../../js/app/files/MoveRequest";
+    import { MoveRequests } from "../../js/app/files/MoveRequests";
     import { BackgroundMode } from "../../js/app/BackgroundMode";
     import { OverlayContext } from "../../js/app/overlay/OverlayContext";
     import { NoticePrompt } from "../../js/app/NoticePrompt";
@@ -21,10 +23,12 @@
     import OverlayHost from "../overlay/OverlayHost.svelte";
     import AuthorStep from "../repos/AuthorStep.svelte";
     import ReposView from "../repos/ReposView.svelte";
+    import FolderPicker from "../search/FolderPicker.svelte";
     import SearchScreen from "../screens/SearchScreen.svelte";
     import ScreenHost from "./ScreenHost.svelte";
     import FolderLookPicker from "./FolderLookPicker.svelte";
     import type { PickerRequest } from "./PickerRequest";
+    import DragLabel from "./DragLabel.svelte";
     import { ShellContext } from "./ShellContext";
     import type { ShellServices } from "./ShellServices";
     import Sidebar from "./Sidebar.svelte";
@@ -227,6 +231,24 @@
         });
     });
 
+    const moves = MoveRequests.shared.open;
+    let moving = $state.raw<MoveRequest | null>(null);
+
+    $effect(() => {
+        const request = $moves;
+        if (!request) return;
+        untrack(() => {
+            moving = request;
+            overlays.panel.open({
+                label: "Move to...",
+                content: moveWindow,
+                width: "var(--width-move)",
+                page: true,
+                onclose: () => MoveRequests.shared.close(request),
+            });
+        });
+    });
+
     const background = new BackgroundMode(
         shell.api,
         shell.window,
@@ -338,6 +360,8 @@
 
     onDestroy(() => {
         destroyed = true;
+        // The next window must not open with what this one was asked.
+        if ($moves) MoveRequests.shared.close($moves);
         phoneShell.stop();
         notices.stop();
         backButton.take(false);
@@ -360,6 +384,14 @@
 {#snippet folderLook()}
     {#if picker}
         <FolderLookPicker services={shell} repoId={picker.repoId} path={picker.path} />
+    {/if}
+{/snippet}
+
+{#snippet moveWindow()}
+    {#if moving}
+        {#key moving}
+            <FolderPicker request={moving} />
+        {/key}
     {/if}
 {/snippet}
 
@@ -441,6 +473,7 @@
         {/if}
     </DesktopFrame>
     <OverlayHost {overlays} />
+    <DragLabel />
 </div>
 
 <style>

@@ -21,11 +21,16 @@ export class EmbedLine {
             if (EmbedLine.PAGE.test(name)) return new EmbedLine("page", raw, wiki[2] ?? name);
             return null;
         }
-        const markdown = /^!\[([^\]\n]*)\]\(\s*<?([^)\n>]+?)>?(?:\s+"[^"]*")?\s*\)$/.exec(trimmed);
+        const markdown = /^!\[([^\]\n]*)\]\(\s*(<?)([^)\n>]+?)>?(?:\s+"[^"]*")?\s*\)$/.exec(
+            trimmed,
+        );
         if (!markdown) return null;
-        const [, alt, address] = markdown;
+        const [, alt, angle, address] = markdown;
         if (EmbedLine.REMOTE.test(address)) return new EmbedLine("image", address, alt);
         const kind = EmbedLine.PAGE.test(address) ? "page" : "image";
-        return new EmbedLine(kind, `[${alt}](${address})`, alt);
+        // A space is part of an address only between angle brackets.
+        // Without the brackets in the text, what follows a space is the title.
+        const written = angle && /\s/.test(address) ? `<${address}>` : address;
+        return new EmbedLine(kind, `[${alt}](${written})`, alt);
     }
 }

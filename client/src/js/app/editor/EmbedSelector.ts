@@ -44,9 +44,12 @@ export class EmbedSelector {
                 }),
             ),
             // The caret would show as a stub beside the line that is out of sight.
-            EditorView.editorAttributes.compute(["selection", "doc"], (state) => ({
-                class: EmbedSelection.at(state) ? "cm-embed-chosen" : "",
-            })),
+            EditorView.editorAttributes.compute(
+                ["selection", "doc", this.blocks.field()],
+                (state) => ({
+                    class: EmbedSelection.at(state) ? "cm-embed-chosen" : "",
+                }),
+            ),
         ];
     }
 
@@ -160,6 +163,7 @@ export class EmbedSelector {
     #step(view: EditorView, down: 1 | -1): boolean {
         const { state } = view;
         const target = EmbedArrow.target(state, down, (embed, at) => {
+            if (state.facet(EmbedSelection.gone)(embed.target)) return false;
             if (embed.kind !== "page") return true;
             const ordinal = this.blocks.pages(state, embed.target).indexOf(at);
             return this.frames

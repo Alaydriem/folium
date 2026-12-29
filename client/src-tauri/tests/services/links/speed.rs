@@ -52,7 +52,11 @@ async fn links_of_five_thousand_notes_are_fast() {
     index.apply(std::slice::from_ref(&changed)).unwrap();
     let apply = started.elapsed();
 
-    let search = SearchService::new_shared(fixture.base.repos.clone(), fixture.links.clone());
+    let search = SearchService::new_shared(
+        fixture.base.repos.clone(),
+        fixture.links.clone(),
+        fixture.base.files.clone(),
+    );
     fixture.outgoing(&changed).await;
     let mut searches = Vec::new();
     for query in ["note 4321", "stone bridge", "e", "nothing like this"] {
@@ -64,6 +68,7 @@ async fn links_of_five_thousand_notes_are_fast() {
             fields: SearchField::all(),
             from_path: None,
             limit: 0,
+            moving: Vec::new(),
         };
         let started = Instant::now();
         let response = search.search(request).await.unwrap();

@@ -75,6 +75,7 @@ describe("the picker before a word is typed", () => {
             fields: ["Title", "Folder", "Text"],
             from_path: FROM,
             limit: 0,
+            moving: [],
         };
         const { found } = await world.api.search(request);
         await waitFor(() => expect(rows().length).toBe(found));

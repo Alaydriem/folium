@@ -119,6 +119,7 @@ export class GraphManager implements PictureSource {
             fields: ["Title", "Folder"],
             from_path: null,
             limit: 0,
+            moving: [],
         });
     }
 

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The short buzz when a held row lifts. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- A backup of Android takes one file of the app, which holds no note and no secret. The
          manifest of the app is made again by `tauri android init`, so this is merged into it from

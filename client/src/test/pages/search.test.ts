@@ -28,6 +28,7 @@ describe("search panel", () => {
             matches: 1,
             notes: 1,
             notebooks: [],
+            folders: [],
         });
         const opened = vi.spyOn(world.services.tabs, "open").mockResolvedValue(undefined as never);
         const onclose = vi.fn();

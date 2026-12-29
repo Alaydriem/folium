@@ -1,6 +1,7 @@
 import { waitFor } from "@testing-library/svelte";
 import { describe, expect, it } from "vitest";
 import { EmbedLine } from "../../js/app/editor/EmbedLine";
+import { FakeApi } from "../fake_api";
 import { OpenNote } from "./open";
 
 describe("the link of an added picture", () => {
@@ -14,7 +15,10 @@ describe("the link of an added picture", () => {
     });
 
     const captions = async (text: string) => {
-        const note = await OpenNote.with(`one\n${text}\n`);
+        const api = new FakeApi();
+        // The picture is there, at whatever address the link has for it.
+        api.resolveLink = async () => ({ path: "image.png", heading: null, choices: [] });
+        const note = await OpenNote.with(`one\n${text}\n`, {}, api);
         const content = note.editor.view.dom;
         await waitFor(() => expect(content.querySelector(".cm-embed")).not.toBeNull());
         return [...content.querySelectorAll(".cm-caption")].map((found) => found.textContent);

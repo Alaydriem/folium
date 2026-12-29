@@ -3,9 +3,13 @@ import { tick } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PhoneShell } from "../../components/phone/PhoneShell";
+import AppShell from "../../components/shell/AppShell.svelte";
+import DragLabel from "../../components/shell/DragLabel.svelte";
 import { FileActions } from "../../js/app/FileActions";
 import { Menu } from "../../js/app/overlay/Menu";
+import { TreeDrag } from "../../js/app/files/TreeDrag";
 import { FakeApi } from "../fake_api";
+import { Pointer } from "../overlay/pointer";
 import { World } from "../shell/world";
 import { FakeLayout } from "./fake_layout";
 import NotebooksHarness from "./NotebooksHarness.svelte";
@@ -148,6 +152,79 @@ describe("the files page of a phone", () => {
         await fireEvent.contextMenu(row("plan"));
         expect(labels()).toContain("Pin");
         expect(row("plan")).not.toHaveAttribute("draggable", "true");
+    });
+
+    const touch = async (name: string, type: string, y: number) => {
+        row(name).dispatchEvent(Pointer.event(type, 40, y));
+        await tick();
+    };
+    const lift = async (name: string) => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await touch(name, "pointerdown", 200);
+        vi.advanceTimersByTime(500);
+        vi.useRealTimers();
+        await tick();
+    };
+
+    it("cancels a drag with the back button", async () => {
+        await open("Projects");
+        show();
+        document.elementFromPoint = () => row("Photos");
+        await lift("plan");
+        await touch("plan", "pointermove", 260);
+        expect(row("plan")).toHaveClass("moving");
+
+        expect(await phone.back()).toBe(true);
+        await tick();
+        expect(row("plan")).not.toHaveClass("moving");
+        await touch("plan", "pointerup", 260);
+        TreeDrag.shared.end();
+
+        const paths = (await world.api.listTree(shed)).map((entry) => entry.path);
+        expect(paths).toContain("Projects/plan.md");
+    });
+
+    const notebookRow = () => notebook().parentElement!;
+
+    it("takes a drag of a finger on the row of its notebook, to the top", async () => {
+        await open("Projects");
+        render(DragLabel);
+        show();
+        document.elementFromPoint = () => notebook();
+        await lift("plan");
+        await touch("plan", "pointermove", 260);
+
+        expect(notebookRow()).toHaveClass("takes");
+        expect(screen.getByTestId("drag-label")).toHaveTextContent("to the top of the notebook");
+
+        await touch("plan", "pointerup", 260);
+        await waitFor(async () => {
+            const paths = (await world.api.listTree(shed)).map((entry) => entry.path);
+            expect(paths).toContain("plan.md");
+        });
+    });
+
+    it("takes a drag of the mouse on the row of its notebook, to the top", async () => {
+        await open("Projects");
+        show();
+        const dataTransfer = {
+            types: [TreeDrag.TYPE],
+            setData: () => {},
+            getData: () => "",
+            files: [],
+            items: [],
+        };
+        await fireEvent.dragStart(row("plan"), { dataTransfer });
+
+        expect(await fireEvent.dragOver(notebook(), { dataTransfer })).toBe(false);
+        expect(notebookRow()).toHaveClass("takes");
+        await fireEvent.drop(notebook(), { dataTransfer });
+
+        await waitFor(async () => {
+            const paths = (await world.api.listTree(shed)).map((entry) => entry.path);
+            expect(paths).toContain("plan.md");
+        });
+        expect(notebookRow()).not.toHaveClass("takes");
     });
 
     it("has the title and no path at the top of the list", async () => {
@@ -572,5 +649,57 @@ describe("the files page of a phone", () => {
         show();
 
         expect(row("plan").querySelector("svg")).not.toBeNull();
+    });
+});
+
+describe("the bottom bar of a phone during a drag", () => {
+    let world: World;
+
+    beforeEach(async () => {
+        await World.clear();
+        // The window is as wide as a phone.
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+            configurable: true,
+            get: () => 390,
+        });
+        world = new World(true);
+        world.api.changeOnDisk(GARDEN, "Water plan.md", "");
+    });
+
+    afterEach(() => {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+        TreeDrag.shared.end();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("the_bar_takes_a_drop", async () => {
+        render(AppShell, { props: { services: world.services } });
+        const row = await screen.findByRole("treeitem", { name: "Water plan" });
+        const dock = () => screen.queryByRole("navigation", { name: "Folium" });
+        const bar = () => screen.queryByText("Drop here to find a folder");
+        expect(dock()).toBeInTheDocument();
+        const touch = async (type: string, y: number) => {
+            row.dispatchEvent(Pointer.event(type, 40, y));
+            await tick();
+        };
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await touch("pointerdown", 200);
+        vi.advanceTimersByTime(500);
+        vi.useRealTimers();
+        document.elementFromPoint = () => null;
+        await touch("pointermove", 400);
+        expect(bar()).toBeInTheDocument();
+        expect(dock()).not.toBeInTheDocument();
+
+        document.elementFromPoint = () => bar();
+        await touch("pointermove", 700);
+        await touch("pointerup", 700);
+
+        expect(await screen.findByRole("dialog", { name: "Move to..." })).toBeInTheDocument();
+        expect(screen.getByText("Move Water plan")).toBeInTheDocument();
+        expect(bar()).not.toBeInTheDocument();
+        expect(dock()).toBeInTheDocument();
     });
 });

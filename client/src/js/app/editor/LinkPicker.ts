@@ -206,6 +206,7 @@ export class LinkPicker {
                 fields: ["Title", "Folder", "Text"],
                 from_path: this.notePath,
                 limit: LinkPicker.#MOST,
+                moving: [],
             });
         } catch {
             // The error can name the words, so only the repo is logged.

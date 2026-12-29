@@ -653,6 +653,9 @@
         if (chosen !== null) untrack(() => editor?.setShowMarks(chosen));
     });
 
+    // A file has its new name before the links have their new text.
+    onDestroy(shell.tree.onRenamed((repo) => (repo === repoId ? editor?.holdLinks() : undefined)));
+
     let unlisten: (() => void) | null = null;
     let left = false;
 

@@ -2,6 +2,7 @@ import { AddressFlow } from "../flows/AddressFlow.mjs";
 import { AddFilesFlow } from "../flows/AddFilesFlow.mjs";
 import { ArtifactFlow } from "../flows/ArtifactFlow.mjs";
 import { BackgroundFlow } from "../flows/BackgroundFlow.mjs";
+import { BrokenLinkFlow } from "../flows/BrokenLinkFlow.mjs";
 import { CloneFlow } from "../flows/CloneFlow.mjs";
 import { CoverFlow } from "../flows/CoverFlow.mjs";
 import { DeletionFlow } from "../flows/DeletionFlow.mjs";
@@ -18,6 +19,7 @@ import { LineEndFlow } from "../flows/LineEndFlow.mjs";
 import { LinkFlow } from "../flows/LinkFlow.mjs";
 import { LostTextFlow } from "../flows/LostTextFlow.mjs";
 import { MeasureFlow } from "../flows/MeasureFlow.mjs";
+import { MoveFlow } from "../flows/MoveFlow.mjs";
 import { NotebooksFlow } from "../flows/NotebooksFlow.mjs";
 import { NotebooksSpeedFlow } from "../flows/NotebooksSpeedFlow.mjs";
 import { NoteWidthFlow } from "../flows/NoteWidthFlow.mjs";
@@ -62,6 +64,8 @@ export class Groups {
         probe: [ProbeFlow],
         // Takes a notebook off the list and adds many, so it runs alone.
         notebooks: [NotebooksFlow],
+        // Adds notebooks of its own to an app with none, so it runs alone.
+        move: [MoveFlow, BrokenLinkFlow],
         // The flows after the sync flow use its clones.
         sync: [CloneFlow, AddressFlow, SyncFlow, DeletionFlow, ScreensFlow, TroubleFlow],
         // The sync server holds a second ring for a minute, so its flow is long. It makes its own

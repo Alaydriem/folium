@@ -2,6 +2,7 @@ import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import { get, writable, type Writable } from "svelte/store";
 import type { Snippet } from "svelte";
 import { FileImporter } from "../../js/app/files/FileImporter";
+import { FolderUses } from "../../js/app/files/FolderUses";
 import { GraphFolders } from "../../js/app/graph/GraphFolders";
 import { LookManager } from "../../js/app/LookManager";
 import { LostText } from "../../js/app/LostText";
@@ -34,6 +35,7 @@ export class ShellServices {
     readonly shown: ShownRepos;
     readonly opened: OpenRepos;
     readonly tree: TreeManager;
+    readonly folderUses: FolderUses;
     readonly looks: LookManager;
     readonly menus: ShellMenus;
     readonly graphFolders: GraphFolders;
@@ -78,6 +80,7 @@ export class ShellServices {
             if (get(waiting.screen) && get(repos).length) waiting.leave();
         });
         this.tree = new TreeManager(api, events, this.tabs, this.flushes);
+        this.folderUses = new FolderUses(this.tree);
         this.looks = new LookManager(api, events, this.tree.trees);
         this.menus = new ShellMenus(this.tabs, this.tree);
         this.graphFolders = new GraphFolders(api, events, this.tree.trees);

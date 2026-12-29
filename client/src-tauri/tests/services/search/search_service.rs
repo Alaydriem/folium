@@ -18,7 +18,11 @@ impl LinksFixture {
     }
 
     async fn ask(&self, request: SearchRequest) -> SearchResponse {
-        let service = SearchService::new_shared(self.base.repos.clone(), self.links.clone());
+        let service = SearchService::new_shared(
+            self.base.repos.clone(),
+            self.links.clone(),
+            self.base.files.clone(),
+        );
         service.search(request).await.unwrap()
     }
 

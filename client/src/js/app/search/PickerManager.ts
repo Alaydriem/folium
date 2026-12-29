@@ -163,6 +163,7 @@ export class PickerManager {
                 fields: ["Title", "Folder", "Text"],
                 from_path: this.fromPath,
                 limit: question.limit,
+                moving: [],
             });
         } catch {
             // The error can name the words, so only the repo is logged.

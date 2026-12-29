@@ -71,6 +71,17 @@ describe("FileRow", () => {
         expect(row).toHaveAccessibleDescription("23");
     });
 
+    it("has one arrow from the level where the list stops its steps in", () => {
+        const signs = [5, 6, 9].map((depth) => {
+            const { container, unmount } = render(FileRow, { label: "Basil", arrows: true, depth });
+            const count = container.querySelectorAll(".deeper svg").length;
+            unmount();
+            return count;
+        });
+
+        expect(signs).toEqual([0, 1, 1]);
+    });
+
     it("opens with the keyboard", async () => {
         const onclick = vi.fn();
         render(FileRow, { label: "Basil", onclick });

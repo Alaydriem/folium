@@ -415,3 +415,94 @@ async fn a_rename_that_did_not_end_is_finished_before_the_next_one() {
 
     assert_eq!(fixture.text("A.md"), "[[New]]");
 }
+
+// The notes whose text a move changes and that do not move themselves.
+async fn others(fixture: &LinksFixture, from: &str, to: &str) -> Vec<String> {
+    let preview = fixture
+        .links
+        .rename_preview(Fixture::REPO, Fixture::path(from), Fixture::path(to))
+        .await
+        .unwrap();
+    preview.others
+}
+
+#[tokio::test]
+async fn a_name_link_needs_no_change_and_a_path_link_does() {
+    let fixture = LinksFixture::new(&[
+        ("Beds/Water plan.md", ""),
+        ("By name.md", "[[Water plan]]"),
+        ("By path.md", "[[Beds/Water plan]] [[Beds/Water plan]]"),
+    ]);
+
+    let changed = others(&fixture, "Beds/Water plan.md", "Plants/Water plan.md").await;
+
+    assert_eq!(changed, ["By path.md"]);
+}
+
+#[tokio::test]
+async fn a_note_that_moves_is_not_one_of_the_others() {
+    let fixture = LinksFixture::new(&[
+        ("North.md", ""),
+        ("Beds/Water plan.md", "[n](../North.md)"),
+        ("Beds/Rows.md", "[[Beds/Water plan]]"),
+        ("Outside.md", "[w](Beds/Water%20plan.md)"),
+    ]);
+
+    let note = fixture
+        .links
+        .rename_preview(
+            Fixture::REPO,
+            Fixture::path("Beds/Water plan.md"),
+            Fixture::path("Plants/Far/Water plan.md"),
+        )
+        .await
+        .unwrap();
+    let folder = others(&fixture, "Beds", "Plants/Beds").await;
+
+    // The moved note changes its own relative link, and is not counted for it.
+    assert_eq!(note.notes, 3);
+    assert_eq!(note.others, ["Beds/Rows.md", "Outside.md"]);
+    assert_eq!(folder, ["Outside.md"]);
+}
+
+#[tokio::test]
+async fn a_moved_page_and_a_moved_picture_keep_their_embeds() {
+    let note = "![[Beds/Map.html]]\n![Gate](Beds/gate.png)\n[Map](Beds/Map.html)\n";
+    let files = [
+        ("A.md", note),
+        ("Beds/Map.html", "x"),
+        ("Beds/gate.png", "x"),
+    ];
+
+    let page = LinksFixture::new(&files);
+    page.rename("Beds/Map.html", "Plans/Map.html")
+        .await
+        .unwrap();
+    assert_eq!(
+        page.text("A.md"),
+        "![[Plans/Map.html]]\n![Gate](Beds/gate.png)\n[Map](Plans/Map.html)\n"
+    );
+
+    let picture = LinksFixture::new(&files);
+    picture
+        .rename("Beds/gate.png", "Plans/gate.png")
+        .await
+        .unwrap();
+    assert_eq!(
+        picture.text("A.md"),
+        "![[Beds/Map.html]]\n![Gate](Plans/gate.png)\n[Map](Beds/Map.html)\n"
+    );
+
+    let folder = LinksFixture::new(&files);
+    folder.rename("Beds", "Plants/Beds").await.unwrap();
+    // The name in double brackets still finds the page, so it stays as it is written.
+    assert_eq!(
+        folder.text("A.md"),
+        "![[Beds/Map.html]]\n![Gate](Plants/Beds/gate.png)\n[Map](Plants/Beds/Map.html)\n"
+    );
+    let (map, gate) = ("Plants/Beds/Map.html", "Plants/Beds/gate.png");
+    assert_eq!(
+        folder.targets("A.md").await,
+        [map, gate, map].map(|path| Some(path.to_string()))
+    );
+}

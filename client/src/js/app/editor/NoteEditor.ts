@@ -101,7 +101,7 @@ export class NoteEditor {
         void this.destroy();
         const { api, repoId, host } = this.options;
         this.#document = document;
-        const links = new LinkCache(api, repoId, document.path, () => this.#redraw());
+        const links = new LinkCache(api, repoId, document.path, (flipped) => this.#redraw(flipped));
         const media = new MediaSource(api, repoId, links, this.options.remote);
         const blocks: EmbedBlocks = new EmbedBlocks(media, (target) => frames.height(target));
         const frames: EmbedFrames = new EmbedFrames(
@@ -127,9 +127,15 @@ export class NoteEditor {
         );
         this.#menu = menu;
         const failed = (message: string) => this.options.failed?.(message);
-        const tables = new TableBlocks(opener, menu, failed, () => {
-            void this.flush().catch(() => {});
-        });
+        const tables = new TableBlocks(
+            opener,
+            menu,
+            failed,
+            () => {
+                void this.flush().catch(() => {});
+            },
+            (raw) => links.isGone(raw),
+        );
         this.#tables = tables;
         const paste = new PasteHandler(this.options.importer, repoId, document.path, failed);
         this.#paste = paste;
@@ -170,7 +176,12 @@ export class NoteEditor {
                     dropCursor(),
                     rectangularSelection(),
                     EditorView.lineWrapping,
-                    EditorView.contentAttributes.of({ spellcheck: "true" }),
+                    // The editor turns these off on its own. A keyboard helps in a note.
+                    EditorView.contentAttributes.of({
+                        autocorrect: "on",
+                        autocapitalize: "sentences",
+                        spellcheck: "true",
+                    }),
                     picker.extension(),
                     LinkFormat.picks.of(() => this.#pickWords()),
                     ParsedState.ahead,
@@ -205,6 +216,7 @@ export class NoteEditor {
                     highlightSelectionMatches(),
                     EditorLook.extension(),
                     LivePreview.extension(links, media, tables, () => this.#showMarks),
+                    EmbedSelection.gone.of((target) => links.isGone(target)),
                     blocks.field(),
                     paste.extension(),
                     heading.extension(),
@@ -270,6 +282,20 @@ export class NoteEditor {
             focused,
             scrollTop,
             showMarks: this.#showMarks,
+        };
+    }
+
+    /** Keeps the look of the links while Folium moves files. What it gives ends this. */
+    holdLinks(): () => void {
+        const links = this.#links;
+        const release = links?.hold();
+        return () => {
+            // Another note can be open by now.
+            if (!release || this.#links !== links) return;
+            release(this.path);
+            this.#frames?.forget();
+            // All is read once more: what was drawn during the move had the kept answers.
+            this.#redraw(true);
         };
     }
 
@@ -441,7 +467,15 @@ export class NoteEditor {
         });
     }
 
-    #redraw(): void {
-        this.#view?.dispatch({ effects: LivePreview.redraw.of(null) });
+    // With `flipped`, the parts that stand in the place of text are read again.
+    #redraw(flipped = false): void {
+        const view = this.#view;
+        const links = this.#links;
+        if (!view || !links) return;
+        const effects = [LivePreview.redraw.of(null)];
+        if (flipped) effects.push(EmbedBlocks.answered.of(null));
+        view.dispatch({ effects });
+        if (flipped) this.#frames?.drop((target) => links.isGone(target));
+        this.#frames?.place(view);
     }
 }

@@ -88,4 +88,21 @@ describe("menu target", () => {
         await tick();
         expect(screen.getByRole("menuitem", { name: "After" })).toBeInTheDocument();
     });
+
+    it("opens the menu of a row that lifts when the finger leaves", async () => {
+        vi.useFakeTimers();
+        const lift = { start: vi.fn(), move: vi.fn(), drop: vi.fn(), cancel: vi.fn() };
+        const { row, cleanup } = setUp({ lift });
+
+        row.dispatchEvent(Pointer.event("pointerdown", 10, 10));
+        vi.advanceTimersByTime(500);
+        await tick();
+        expect(screen.queryByRole("menu")).toBeNull();
+
+        row.dispatchEvent(Pointer.event("pointerup", 10, 10));
+        await tick();
+        expect(screen.getByRole("menu")).toBeInTheDocument();
+        cleanup();
+        row.remove();
+    });
 });

@@ -62,6 +62,7 @@ pub use repo::NotebookPlace;
 pub use repo::Repo;
 pub use repo::RepoColor;
 pub use repo::RepoSettings;
+pub use search::FolderHit;
 pub use search::SearchField;
 pub use search::SearchGroup;
 pub use search::SearchHit;

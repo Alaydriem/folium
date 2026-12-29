@@ -22,6 +22,7 @@ export type { EntryKind } from './EntryKind';
 export type { FileChange } from './FileChange';
 export type { FolderCheck } from './FolderCheck';
 export type { FolderCount } from './FolderCount';
+export type { FolderHit } from './FolderHit';
 export type { FolderLook } from './FolderLook';
 export type { FolderLookChange } from './FolderLookChange';
 export type { GitIdentity } from './GitIdentity';

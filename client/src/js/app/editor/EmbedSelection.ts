@@ -1,4 +1,4 @@
-import type { EditorState } from "@codemirror/state";
+import { Facet, type EditorState } from "@codemirror/state";
 import { EmbedBlocks } from "./EmbedBlocks";
 import { EmbedLine } from "./EmbedLine";
 import { ParsedState } from "./ParsedState";
@@ -8,6 +8,11 @@ import { ParsedState } from "./ParsedState";
  * whole line of an embed, or the mark of a picture in running text.
  */
 export class EmbedSelection {
+    /** Says whether an embed names a file that is not there. Such an embed is only text. */
+    static readonly gone = Facet.define<(target: string) => boolean, (target: string) => boolean>({
+        combine: (given) => given[0] ?? (() => false),
+    });
+
     private constructor(
         readonly from: number,
         readonly to: number,
@@ -24,7 +29,7 @@ export class EmbedSelection {
         if (to > line.to) return null;
         const text = state.sliceDoc(from, to);
         const embed = EmbedLine.parse(text);
-        if (!embed) return null;
+        if (!embed || state.facet(EmbedSelection.gone)(embed.target)) return null;
         if (from === line.from && to === line.to) {
             return EmbedBlocks.inCode(state, from)
                 ? null

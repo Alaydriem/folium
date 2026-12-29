@@ -1,6 +1,9 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import type { Attachment } from "svelte/attachments";
+    import { DropGuard } from "../../js/app/files/DropGuard";
     import type { FolderInView } from "../../js/app/files/FolderInView";
+    import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import { MenuGlyph } from "../overlay/MenuGlyph";
     import type { Repo } from "../../js/bindings";
@@ -11,6 +14,7 @@
     import SectionLabel from "../look/rows/SectionLabel.svelte";
     import { RepoDye } from "../repos/RepoDye";
     import FileTree from "../shell/FileTree.svelte";
+    import { NotebookDrop } from "../shell/NotebookDrop";
     import { NotebookMenu } from "../shell/NotebookMenu";
     import { ShellContext } from "../shell/ShellContext";
     import { SyncReason } from "../shell/SyncReason";
@@ -35,6 +39,11 @@
     const { open: opened } = services.opened;
     const { trees } = services.tree;
     const menu = new NotebookMenu(services);
+    const dragView = TreeDrag.shared.view;
+    // The notebook whose row would take a dragged row to the top.
+    const taking = $derived(
+        $dragView?.over === "notebook" && $dragView.to === null ? $dragView.repoId : null,
+    );
 
     const shownIds = $derived(new Set($shown.map((repo) => repo.id)));
     const label = $derived(
@@ -106,6 +115,19 @@
         return attach;
     }
 
+    // The notebook whose row a drag of the mouse is on.
+    let dropOn = $state<string | null>(null);
+    onDestroy(DropGuard.onEnd(() => (dropOn = null)));
+
+    // In a narrow window of a PC the mouse drags here too.
+    function dropsOf(repo: Repo): NotebookDrop {
+        return new NotebookDrop(services, repo.id, () => shownIds.has(repo.id) && !repo.missing);
+    }
+
+    function leave(event: DragEvent & { currentTarget: HTMLElement }): void {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropOn = null;
+    }
+
     // A hidden notebook stays closed.
     function press(repoId: string): void {
         if (!shownIds.has(repoId)) return;
@@ -120,7 +142,19 @@
     {const tree = $derived($trees[repo.id])}
     {const said = $derived(line(repo))}
     <div class={["block", { hidden: !shownIds.has(repo.id) }]} data-block={repo.id}>
-        <div class="notebook" {@attach target(repo)}>
+        <div
+            class={["notebook", { takes: taking === repo.id }]}
+            data-notebook-row={repo.id}
+            data-drop-target={dropOn === repo.id || taking === repo.id || undefined}
+            role="presentation"
+            ondragover={(event) => dropsOf(repo).over(event) && (dropOn = repo.id)}
+            ondragleave={leave}
+            ondrop={(event) => {
+                dropOn = null;
+                dropsOf(repo).drop(event);
+            }}
+            {@attach target(repo)}
+        >
             <button
                 type="button"
                 class="open"
@@ -202,7 +236,6 @@
                     short
                     arrows
                     follow={false}
-                    drags={false}
                 />
             {/if}
         {/if}
@@ -258,6 +291,15 @@
         background: var(--color-hair);
     }
 
+    /* For files from outside. A dragged row fills the row in its place. */
+    .notebook[data-drop-target]:not(.takes) {
+        box-shadow: inset 0 0 0 var(--size-2) var(--color-accent);
+    }
+
+    .notebook.takes {
+        background: var(--color-accent-wash);
+    }
+
     .arrow {
         --glyph-size: var(--size-12);
         display: flex;
@@ -273,6 +315,10 @@
         line-height: var(--leading-24);
         white-space: nowrap;
         text-overflow: ellipsis;
+    }
+
+    .takes .name {
+        color: var(--color-accent);
     }
 
     /* Stands below the name, past the arrow and the tile. */

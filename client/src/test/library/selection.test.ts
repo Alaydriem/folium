@@ -96,6 +96,8 @@ describe("an action for several artifacts", () => {
         toast = vi.spyOn(world.services.overlays.toast, "show").mockImplementation(() => {});
         file(rain.path);
         file(beans.path);
+        await world.api.createFolder(REPO, null, "Plans");
+        await world.api.createFolder(REPO, "Orchard", "Plans");
     });
 
     const linkers = () => {
@@ -104,23 +106,24 @@ describe("an action for several artifacts", () => {
         file("Shed/Three.md", "[[Bean rows.html]]");
     };
 
-    it("asks once before a move, with the number of artifacts and linking notes", async () => {
+    it("moves several that notes link to without a question", async () => {
         linkers();
-        const done = actions.moveAll(REPO, [rain, beans], "Orchard/Plans");
-        const open = await question();
+        await actions.moveAll(REPO, [rain, beans], "Orchard/Plans");
 
-        expect(open.title).toBe("Move 2 artifacts to Orchard / Plans?");
-        expect(open.body).toBe("3 notes link to them. Folium updates those links for you.");
-        open.answer(true, "");
-        await done;
-
+        expect(get(world.services.overlays.store.question)).toBeNull();
         expect(await files()).toContain("Orchard/Plans/Rain chart.html");
         expect(await files()).toContain("Orchard/Plans/Bean rows.html");
-        expect(message()).toBe("Moved 2 artifacts");
+        // The links name the files alone, so none of them needs a change.
+        expect(message()).toBe("Moved 2 artifacts to Plans.");
     });
 
     it("moves nothing when the person says no", async () => {
         linkers();
+        const preview = world.api.renamePreview.bind(world.api);
+        vi.spyOn(world.api, "renamePreview").mockImplementation(async (repo, from, to) => ({
+            ...(await preview(repo, from, to)),
+            unread: [{ path: "Shed/Locked.md" }] as never,
+        }));
         const rename = vi.spyOn(world.api, "renameEntry");
         const done = actions.moveAll(REPO, [rain, beans], "Plans");
         await answer(false);
@@ -140,7 +143,7 @@ describe("an action for several artifacts", () => {
 
         await actions.moveAll(REPO, [rain, beans, kale], "Plans");
 
-        expect(message()).toBe("Moved 2 artifacts. 1 could not be moved.");
+        expect(message()).toBe("Moved 2 artifacts to Plans. 1 could not be moved.");
         expect(await files()).toEqual([
             "Orchard/Bean rows.html",
             "Plans/Kale.html",
@@ -161,7 +164,7 @@ describe("an action for several artifacts", () => {
 
         await actions.moveAll(REPO, [rain, entry("Shed/Rain chart.html")], "Plans");
 
-        expect(message()).toBe("Moved 1 artifact. 1 stayed because the name is in use.");
+        expect(message()).toBe("Moved 1 artifact to Plans. 1 stayed because the name is in use.");
         expect(await files()).toContain("Plans/Rain chart.html");
         expect(await files()).toContain("Shed/Rain chart.html");
     });
@@ -171,7 +174,7 @@ describe("an action for several artifacts", () => {
 
         await actions.moveAll(REPO, [rain], "Plans");
 
-        expect(message()).toBe("Could not move 1 artifact: the name is in use.");
+        expect(message()).toBe("Plans has a file with this name already. Nothing was moved.");
         expect(await files()).toContain("Orchard/Rain chart.html");
     });
 
@@ -248,19 +251,18 @@ describe("an action for several artifacts", () => {
 
     const text = async (path: string) => (await world.api.openDocument(REPO, path)).text;
 
-    it("asks about the files that will move, and says why the others stay", async () => {
+    it("moves the files that can move, and says why the others stay", async () => {
         file("Plans/Bean rows.html", "kept");
         const kale = entry("Orchard/Kale.html");
         file(kale.path);
         file("Shed/One.md", "[[Orchard/Rain chart.html]]");
 
-        const done = actions.moveAll(REPO, [rain, beans, kale], "Plans");
-        const open = await question();
-        expect(open.title).toBe("Move 2 artifacts to Plans?");
-        open.answer(true, "");
-        await done;
+        await actions.moveAll(REPO, [rain, beans, kale], "Plans");
 
-        expect(message()).toBe("Moved 2 artifacts. 1 stayed because the name is in use.");
+        expect(message()).toBe(
+            "Moved 2 artifacts to Plans. 1 note links to them, and its links are updated. " +
+                "1 stayed because the name is in use.",
+        );
     });
 
     it("does not reserve a name for a file that cannot be moved", async () => {
@@ -273,7 +275,7 @@ describe("an action for several artifacts", () => {
 
         await actions.moveAll(REPO, [rain, entry("Shed/Rain chart.html")], "Plans");
 
-        expect(message()).toBe("Moved 1 artifact. 1 could not be moved.");
+        expect(message()).toBe("Moved 1 artifact to Plans. 1 could not be moved.");
         expect(await files()).toContain("Plans/Rain chart.html");
     });
 
@@ -281,9 +283,7 @@ describe("an action for several artifacts", () => {
         const links = "![[Orchard/Rain chart.html]] [[Orchard/Bean rows.html]]";
         file("Shed/One.md", links);
 
-        const done = actions.moveAll(REPO, [rain, beans], "Plans");
-        await answer(true);
-        await done;
+        await actions.moveAll(REPO, [rain, beans], "Plans");
         expect(await text("Shed/One.md")).toBe(
             "![[Plans/Rain chart.html]] [[Plans/Bean rows.html]]",
         );
@@ -297,11 +297,7 @@ describe("an action for several artifacts", () => {
         file("Orchard/Icons/Herbs/b.html");
         file("Shed/One.md", "[[Orchard/Icons/a.html]]");
 
-        const done = actions.moveAll(REPO, [entry("Orchard/Icons", "Folder")], "Plans");
-        const open = await question();
-        expect(open.title).toBe("Move 1 artifact to Plans?");
-        open.answer(true, "");
-        await done;
+        await actions.moveAll(REPO, [entry("Orchard/Icons", "Folder")], "Plans");
 
         expect(await files()).toContain("Plans/Icons/Herbs/b.html");
         expect(await text("Shed/One.md")).toBe("[[Plans/Icons/a.html]]");

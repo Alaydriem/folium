@@ -75,6 +75,7 @@ describe("the list at the cursor", () => {
             fields: ["Title", "Folder", "Text"],
             from_path: OpenNote.PATH,
             limit: 8,
+            moving: [],
         });
     });
 

@@ -14,6 +14,9 @@ export interface GraphPaint {
     drawing: { from: string; to: Point } | null;
     // Leaves the ground open, so that what is behind the picture shows.
     clear?: boolean;
+    // On a phone, a name that is wider than its folder circle stands under it, and no two of
+    // these names overlap.
+    apart?: boolean;
     // True while the picture moves. A large graph is then drawn in a simpler way.
     moving?: boolean;
 }

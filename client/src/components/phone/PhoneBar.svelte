@@ -62,7 +62,7 @@
             note_count: 0,
             ignored: false,
         };
-        // "Move to" reads the folders of the repo.
+        // "Copy link" reads the names of the repo.
         void services.tree.load(target.repoId);
         services.overlays.contextMenu.open(
             event,

@@ -50,7 +50,7 @@
     <button
         type="button"
         class="move"
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-describedby={blocked ? "move-blocked" : undefined}
         disabled={count === 0 || blocked !== ""}
         onclick={onmove}

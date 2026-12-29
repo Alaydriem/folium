@@ -77,6 +77,8 @@ export class EditorLook {
                     cursor: "pointer",
                 },
                 ".cm-link-missing": {
+                    color: "var(--color-quiet)",
+                    textDecoration: "underline var(--size-1) var(--color-quiet)",
                     textDecorationStyle: "dashed",
                     textUnderlineOffset: "var(--size-4)",
                 },

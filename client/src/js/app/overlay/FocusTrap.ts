@@ -16,8 +16,11 @@ export class FocusTrap {
         document.removeEventListener("keydown", this.#onKey, true);
     }
 
+    // What Tab reaches: not what is taken out of its order, and not what does not show.
     #stops(): HTMLElement[] {
-        return [...this.element.querySelectorAll<HTMLElement>(FocusTrap.FOCUSABLE)];
+        return [...this.element.querySelectorAll<HTMLElement>(FocusTrap.FOCUSABLE)].filter(
+            (one) => one.getAttribute("tabindex") !== "-1" && (one.checkVisibility?.() ?? true),
+        );
     }
 
     #key(e: KeyboardEvent): void {

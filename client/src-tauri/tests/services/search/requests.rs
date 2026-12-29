@@ -16,6 +16,7 @@ impl Requests {
             fields: SearchField::all(),
             from_path: None,
             limit: 0,
+            moving: Vec::new(),
         }
     }
 }

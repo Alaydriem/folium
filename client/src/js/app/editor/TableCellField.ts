@@ -65,7 +65,10 @@ export class TableCellField {
         this.#sizer.className = "cm-cell-sizer";
         this.#sizer.setAttribute("aria-hidden", "true");
         this.input.rows = 1;
-        this.input.spellcheck = true;
+        // The same help from a keyboard as in the text of the note.
+        this.input.setAttribute("autocorrect", "on");
+        this.input.setAttribute("autocapitalize", "sentences");
+        this.input.setAttribute("spellcheck", "true");
         this.input.setAttribute("aria-label", "Table cell");
         this.element.append(this.#sizer, this.input);
 

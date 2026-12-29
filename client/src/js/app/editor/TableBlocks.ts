@@ -19,6 +19,7 @@ import {
     type DecorationSet,
     type ViewUpdate,
 } from "@codemirror/view";
+import { EmbedBlocks } from "./EmbedBlocks";
 import type { EditorMenu } from "./EditorMenu";
 import { EmbedSelector } from "./EmbedSelector";
 import type { LinkOpener } from "./LinkOpener";
@@ -44,6 +45,8 @@ interface TableState {
     // Where the block starts that shows as text.
     text: number | null;
     serial: number;
+    // Raised when a file that a link names is gone or back, so that the cells are drawn anew.
+    answers: number;
     shown: DecorationSet;
 }
 
@@ -75,6 +78,8 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         private readonly failed: (message: string) => void,
         // The focus left a cell.
         private readonly gone: () => void,
+        // Whether a link of a cell names a file that is not there.
+        readonly missing: (raw: string) => boolean,
     ) {
         this.handles = new TableHandles(new TableMenu(this, menus), this);
     }
@@ -305,7 +310,7 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         return (this.#state ??= StateField.define<TableState>({
             create: (state) => {
                 const blocks = TableBlock.all(state);
-                const value = { blocks, open: null, text: null, serial: 0 };
+                const value = { blocks, open: null, text: null, serial: 0, answers: 0 };
                 return { ...value, shown: this.#draw(state, value) };
             },
             update: (value, made) => this.#next(value, made),
@@ -319,7 +324,8 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         const opening = made.effects.find((effect) => effect.is(TableBlocks.#open));
         const closing = made.effects.some((effect) => effect.is(TableBlocks.#close));
         const texted = made.effects.find((effect) => effect.is(TableBlocks.#asText));
-        const told = opening || closing || texted;
+        const answered = made.effects.some((effect) => effect.is(EmbedBlocks.answered));
+        const told = opening || closing || texted || answered;
         if (!made.docChanged && !grown && !made.selection && !told) return value;
 
         const blocks =
@@ -334,7 +340,13 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         } else if (open) {
             open = this.#kept(value, open, blocks, made);
         }
-        const next = { blocks, open, serial, text: this.#textAfter(value, blocks, made, open) };
+        const next = {
+            blocks,
+            open,
+            serial,
+            answers: value.answers + (answered ? 1 : 0),
+            text: this.#textAfter(value, blocks, made, open),
+        };
         if (texted) next.text = texted.value as number;
         return { ...next, shown: this.#draw(state, next) };
     }
@@ -416,7 +428,7 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
                     const open = value.open?.at === block.from ? value.open : null;
                     const found =
                         !open && block.holds(anchor, head) ? block.cellAt(state, head) : null;
-                    const widget = new TableWidget(this, block, open, found);
+                    const widget = new TableWidget(this, block, open, found, value.answers);
                     return Decoration.replace({ widget, block: true }).range(block.from, block.to);
                 }),
         );

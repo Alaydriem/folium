@@ -1,7 +1,14 @@
 import { syntaxTree } from "@codemirror/language";
-import { RangeSetBuilder, StateField, type EditorState, type Range } from "@codemirror/state";
+import {
+    RangeSetBuilder,
+    StateEffect,
+    StateField,
+    type EditorState,
+    type Range,
+} from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { EmbedLine } from "./EmbedLine";
+import { EmbedSelection } from "./EmbedSelection";
 import { ImageWidget } from "./ImageWidget";
 import type { MediaSource } from "./MediaSource";
 import { PageWidget } from "./PageWidget";
@@ -12,6 +19,9 @@ import { ParsedState } from "./ParsedState";
  * a cursor that enters the line never makes it again.
  */
 export class EmbedBlocks {
+    // Sent when an answer about a link arrives, or the answers are forgotten.
+    static readonly answered = StateEffect.define<null>();
+
     #field: StateField<DecorationSet> | null = null;
 
     constructor(
@@ -39,6 +49,9 @@ export class EmbedBlocks {
             // Only the changed lines are read again, so that a large note stays fast.
             update: (value, transaction) => {
                 const { state, startState } = transaction;
+                if (transaction.effects.some((effect) => effect.is(EmbedBlocks.answered))) {
+                    return this.#all(state);
+                }
                 if (!transaction.docChanged) {
                     // The parser got further, so a line that was left out can be judged now.
                     const further = syntaxTree(startState) !== syntaxTree(state);
@@ -81,6 +94,8 @@ export class EmbedBlocks {
         if (!line.text.includes("[")) return null;
         const embed = EmbedLine.parse(line.text);
         if (!embed || EmbedBlocks.inCode(state, line.from)) return null;
+        // Nothing stands under a file that is not there: its line shows as it is written.
+        if (state.facet(EmbedSelection.gone)(embed.target)) return null;
         const widget =
             embed.kind === "page"
                 ? new PageWidget(embed.target, this.pageHeight)

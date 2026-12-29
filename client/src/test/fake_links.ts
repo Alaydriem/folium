@@ -16,10 +16,10 @@ export class FakeLinks {
     }
 
     static resolve(raw: string, paths: readonly string[], fromPath = ""): ResolvedLink {
-        const address = /^!?\[[^\]]*\]\(([^)]*)\)$/.exec(raw)?.[1];
+        const address = /^!?\[[^\]]*\]\((.*)\)$/.exec(raw)?.[1];
         if (address !== undefined) {
             const folder = FakeLinks.folder(fromPath);
-            const path = `${folder ? `${folder}/` : ""}${decodeURIComponent(address)}`;
+            const path = `${folder ? `${folder}/` : ""}${decodeURIComponent(address.replace(/^<|>$/g, ""))}`;
             return { path: paths.includes(path) ? path : null, heading: null, choices: [] };
         }
         const [target, heading] = raw

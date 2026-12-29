@@ -61,7 +61,7 @@
     }
 
     const builder = new MenuBuilder(services);
-    // "Move to" and "Copy link" read the folders and names of the repo.
+    // "Copy link" reads the names of the repo.
     void services.tree.load(untrack(() => repoId));
 
     function more(event: MouseEvent): void {

@@ -19,6 +19,8 @@ async function open(text: string, { readOnly, options }: Setup = {}): Promise<Op
     const api = new FakeApi();
     api.changeOnDisk(FakeApi.REPO_ID, ".attachments/leaf.png", "made-up picture");
     api.changeOnDisk(FakeApi.REPO_ID, "Bed plan.html", "<p>Mint</p>");
+    // The picture of the marks in running text.
+    api.changeOnDisk(FakeApi.REPO_ID, "leaf.png", "made-up picture");
     if (readOnly) {
         const whole = api.openDocument.bind(api);
         api.openDocument = async (repo, path) => ({

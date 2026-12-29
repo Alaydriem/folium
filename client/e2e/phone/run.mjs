@@ -16,6 +16,7 @@ import { GraphFlow } from "./flows/GraphFlow.mjs";
 import { LeaveFlow } from "./flows/LeaveFlow.mjs";
 import { LeftLockFlow } from "./flows/LeftLockFlow.mjs";
 import { LockedFlow } from "./flows/LockedFlow.mjs";
+import { MoveFlow } from "./flows/MoveFlow.mjs";
 import { NoticeFlow } from "./flows/NoticeFlow.mjs";
 import { OfflineFlow } from "./flows/OfflineFlow.mjs";
 import { PickerFlow } from "./flows/PickerFlow.mjs";
@@ -72,6 +73,7 @@ const flows = [
     new GraphFlow(),
     new ResetFlow(),
     new FilesFlow(),
+    new MoveFlow(),
     new VersionsFlow(),
     new SetupFlow(),
 ];

@@ -47,6 +47,13 @@ export class EmbedFrames {
         }
     }
 
+    /** Closes the pages whose file is not there, so that one that comes back is made new. */
+    drop(gone: (target: string) => boolean): void {
+        for (const [key, frame] of [...this.#frames]) {
+            if (gone(frame.target)) this.#close(key);
+        }
+    }
+
     height(target: string): number {
         return this.#heights.get(target) ?? EmbedFrames.HEIGHT;
     }
@@ -132,8 +139,8 @@ export class EmbedFrames {
             this.made(view);
             this.place(view);
         } catch {
-            // No such page: its room stays empty, and the link text is in the note. It is asked
-            // for again after the files change.
+            // No such page: the note shows the text of the link. It is asked for again after the
+            // files change.
         }
     }
 

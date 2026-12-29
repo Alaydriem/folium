@@ -138,6 +138,7 @@ impl Numbers {
                     fields: SearchField::all(),
                     from_path: None,
                     limit: 0,
+                    moving: Vec::new(),
                 };
                 let response = search.search(request).await.unwrap();
                 times.push(started.elapsed());
@@ -190,7 +191,11 @@ impl Numbers {
         self.line("links of one note", time);
         self.slowest(&links).await;
 
-        let search = SearchService::new(self.fixture.base.repos.clone(), links.clone());
+        let search = SearchService::new(
+            self.fixture.base.repos.clone(),
+            links.clone(),
+            self.fixture.base.files.clone(),
+        );
         self.searches(&search, "while the text is taken in").await;
         let time = Self::filled(&links).await;
         self.line("rest of the time to take in the text", time);
