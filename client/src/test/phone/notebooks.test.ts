@@ -59,15 +59,69 @@ describe("the notebooks of a phone", () => {
         expect(screen.getByRole("button", { name: "Show Shed" })).toBeInTheDocument();
     });
 
-    it("reads no files of a hidden notebook", async () => {
+    it("counts the shown notebooks only when there is more than one", async () => {
+        show();
+        expect(screen.getByText("All 2 shown")).toBeInTheDocument();
+
+        await world.services.repos.forget(shed);
+
+        await waitFor(() => expect(screen.queryByText(/shown$/)).toBeNull());
+    });
+
+    it("reads no files of a hidden and closed notebook", async () => {
         await world.services.shown.toggle(shed);
-        await world.services.opened.toggle(shed, true);
         await world.services.opened.toggle(GARDEN, true);
         const read = vi.spyOn(world.api, "listTree");
         show();
 
         await waitFor(() => expect(read.mock.calls.map(([id]) => id)).toContain(GARDEN));
         expect(read.mock.calls.map(([id]) => id)).not.toContain(shed);
+    });
+
+    it("opens a hidden notebook and its files, and leaves it hidden", async () => {
+        await world.services.shown.toggle(shed);
+        show();
+
+        await fireEvent.click(row("Shed"));
+        await fireEvent.click(await screen.findByRole("treeitem", { name: "Tools" }));
+
+        await waitFor(() =>
+            expect(place()).toMatchObject({
+                view: "screen",
+                target: { repoId: shed, path: "Tools.md" },
+            }),
+        );
+        expect(world.services.shown.isShown(shed)).toBe(false);
+        expect(get(world.services.shown.shown).map((one) => one.id)).not.toContain(shed);
+        expect(get(world.services.looks.looks)[shed]).toBeDefined();
+    });
+
+    it("keeps a notebook open or closed when the eye is pressed", async () => {
+        await world.services.opened.toggle(GARDEN, false);
+        await world.services.opened.toggle(shed, true);
+        show();
+        await screen.findByRole("treeitem", { name: "Tools" });
+
+        await fireEvent.click(screen.getByRole("button", { name: "Hide Shed" }));
+        await fireEvent.click(screen.getByRole("button", { name: "Hide Sample notes" }));
+        await screen.findByRole("button", { name: "Show Sample notes" });
+
+        expect(row("Shed")).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByRole("treeitem", { name: "Tools" })).toBeInTheDocument();
+        expect(row("Sample notes")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("gives a hidden row the same lines as before, and keeps its arrow", async () => {
+        show();
+        const block = () => row("Shed").closest("[data-block]")!;
+        const before = block().textContent;
+
+        await fireEvent.click(screen.getByRole("button", { name: "Hide Shed" }));
+        await screen.findByRole("button", { name: "Show Shed" });
+
+        expect(block().textContent).toBe(before);
+        expect(row("Shed").querySelector(".arrow svg")).not.toBeNull();
+        expect(row("Shed")).not.toHaveAttribute("aria-disabled");
     });
 
     it("opens the menu of a notebook with a long press", async () => {
@@ -149,6 +203,17 @@ describe("the notebooks of a phone", () => {
         await world.services.repos.select(shed);
 
         expect(await idea()).toEqual([shed]);
+    });
+
+    it.each([
+        ["open", true],
+        ["closed", false],
+    ])("puts an idea in the right place for a hidden and %s notebook", async (_, open) => {
+        await world.services.shown.toggle(shed);
+        await world.services.repos.select(shed);
+        await world.services.opened.toggle(shed, open);
+
+        expect(await idea()).toEqual([open ? shed : GARDEN]);
     });
 
     it("keeps the notebook for ideas in the settings of the device", async () => {

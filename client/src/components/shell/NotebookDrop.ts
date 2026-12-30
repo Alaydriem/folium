@@ -12,7 +12,7 @@ export class NotebookDrop {
     constructor(
         private readonly services: ShellServices,
         private readonly repoId: string,
-        // A hidden notebook and a gone folder take nothing.
+        // A gone folder takes nothing.
         private readonly takes: () => boolean,
     ) {}
 

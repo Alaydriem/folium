@@ -81,11 +81,15 @@
         justify-content: center;
         gap: var(--size-2);
         width: var(--size-66);
-        height: var(--size-52);
+        min-height: var(--size-52);
         border-radius: var(--size-27);
     }
 
+    /* A word that is wider than its item would lie over the next one. */
     .dock .label {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
         font-size: var(--type-11);
         line-height: var(--leading-14);
     }

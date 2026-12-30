@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 
 export class MeasureFlow {
     name = "measure start and typing with 5,000 notes";
+    // It is heavy, so it runs only when it is named.
+    asked = true;
 
     fill(s) {
         for (let at = 0; at < 5000; at++) {

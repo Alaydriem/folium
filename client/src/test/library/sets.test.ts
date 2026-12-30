@@ -76,6 +76,15 @@ describe("the sets of the library", () => {
         expect(shown({}, [], { Seeds: { cover: null } })).toEqual([]);
     });
 
+    it("holds no text files, which stay as they are", () => {
+        const code: ArtifactItem = { ...item("Tools/Icons/Herbs/water.py"), kind: "Text" };
+        const items = [...FILES, code];
+
+        expect(paths(ArtifactSets.inside(items, SET))).not.toContain(code.path);
+        expect(ArtifactSets.inside(items, SET)).toHaveLength(4);
+        expect(shown({ kind: "Text" }, items)).toContain(code.path);
+    });
+
     it("leaves the attached pictures out", () => {
         const attached = item("Tools/Icons/.attachments/Note.md/a.png");
 

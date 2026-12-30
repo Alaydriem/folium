@@ -52,17 +52,18 @@
     // The open notebook whose row has gone under the lines.
     let inView = $state<string | null>(null);
 
-    const openShown = $derived($shown.filter((repo) => !repo.missing && $opened.includes(repo.id)));
+    // A hidden notebook opens like any other.
+    const openRepos = $derived($repos.filter((repo) => !repo.missing && $opened.includes(repo.id)));
 
     // The files of each open notebook are read. The pins are a small file of their own.
     $effect(() => {
-        const open = openShown;
+        const open = openRepos;
         const pinned = $shown.filter((repo) => !repo.missing);
         untrack(() => {
             for (const repo of open) {
                 if (!$trees[repo.id]) void services.tree.load(repo.id);
             }
-            for (const repo of pinned) {
+            for (const repo of new Set([...open, ...pinned])) {
                 if (!$looks[repo.id]) void services.looks.load(repo.id);
             }
         });
@@ -93,7 +94,7 @@
     }
 
     $effect(() => {
-        void [moved, openShown, $trees, $openFolders];
+        void [moved, openRepos, $trees, $openFolders];
         untrack(find);
     });
 
@@ -132,7 +133,7 @@
             wanted = null;
             return;
         }
-        if (!openShown.every((one) => $trees[one.id])) return;
+        if (!openRepos.every((one) => $trees[one.id])) return;
         const tree = notebooks?.treeOf(next.repoId);
         if (!tree) return;
         const there = !!$trees[next.repoId]?.paths.has(next.path);
@@ -345,7 +346,7 @@
     }
 
     const top = $derived.by(() => {
-        const repo = openShown.find((one) => one.id === inView);
+        const repo = openRepos.find((one) => one.id === inView);
         if (!repo) return null;
         const view = views[repo.id];
         if (!view || !$trees[repo.id]?.paths.has(view.path)) {
@@ -421,6 +422,7 @@
                                         RowMark.pinned(
                                             entry.kind,
                                             $looks[repoId]!.folderOf(entry.path),
+                                            entry.name,
                                         )}
                                     onfolder={(path) => openFolder(repoId, path)}
                                 />

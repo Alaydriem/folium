@@ -22,6 +22,8 @@ export class GraphFlow {
         await page.press("Graph");
         await picture.rest();
         w.picture("start");
+        const over = await picture.overlaps();
+        w.check(!over.length, `names over each other: ${over}`);
         await this.pinches(w, page, picture, fingers);
         await this.color(w, page, picture, fingers);
         await this.holds(w, page, picture);
@@ -74,34 +76,24 @@ export class GraphFlow {
         await w.sleep(500);
     }
 
-    // The folder colors show when the circle of their notebook is wide enough for them. A tap
-    // on one that lies over no circle still opens its menu.
+    // The map has no folder colors, because its circles have them. With all notes they show when
+    // the circle of their notebook is wide enough for them. A tap on one opens its menu.
     async color(w, page, picture, fingers) {
         const buttons = "[aria-label^='Folder colors of'] button";
         await this.whole(page, picture);
         const early = await picture.box(buttons);
-        w.check(!early.length, `colors wider than their circle: ${early.map((one) => one.text)}`);
-        const trees = await picture.circle("Trees");
-        await fingers.pinch(trees, [200, trees[1] + 130], { spread: 90 });
-        await picture.rest();
-        const names = await picture.names();
-        const circles = ["Beds", "Tools", "Paint", "Wood", "Trees", "Harvest"].map((name) => [
-            names[name][0],
-            names[name][1] + 8,
-        ]);
+        w.check(!early.length, `folder colors on the map: ${early.map((one) => one.text)}`);
+        // These notes have no links, so only their notebooks and the folder colors show.
+        await page.press("All notes");
+        await page.until("folder colors", async () => (await picture.box(buttons)).length > 0);
+        await w.sleep(700);
+        w.picture("colors");
         const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
         const colors = await picture.box(buttons);
         const free = colors
             .filter(({ text }) => text !== "Other folders")
             .map(({ left, right, top, bottom }) => [(left + right) / 2, (top + bottom) / 2])
-            .find(
-                ([x, y]) =>
-                    x > 0 &&
-                    x < width &&
-                    y > 140 &&
-                    y < height - 110 &&
-                    circles.every(([cx, cy]) => Math.hypot(x - cx, y - cy) > 50),
-            );
+            .find(([x, y]) => x > 0 && x < width && y > 140 && y < height - 110);
         w.check(free, `no folder color to tap, of ${colors.map((one) => one.text)}`);
         await fingers.tap(free);
         w.check(await this.menu(page), "a tap on a folder color opened no menu");

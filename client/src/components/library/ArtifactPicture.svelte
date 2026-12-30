@@ -1,19 +1,27 @@
 <script lang="ts">
+    import type { Api } from "../../js/app/services/Api";
     import type { ArtifactItem } from "../../js/bindings";
     import Preview from "../look/parts/Preview.svelte";
+    import CodePicture from "./CodePicture.svelte";
     import { PictureCopy } from "./PictureCopy";
     import { StandIn } from "./StandIn";
 
     interface Props {
         item: ArtifactItem;
+        // What the lines of a code file are read with.
+        code?: { api: Api; repoId: string; seen: boolean };
     }
-    let { item }: Props = $props();
+    let { item, code }: Props = $props();
 
     let broken = $state<string | null>(null);
 </script>
 
 <span class={["picture", { page: item.kind === "Artifact" }]}>
-    {#if item.preview && item.preview !== broken}
+    {#if item.kind === "Text"}
+        {#if code}
+            <CodePicture {...code} path={item.path} changed={item.modified_ms} />
+        {/if}
+    {:else if item.preview && item.preview !== broken}
         <img
             class={{ copy: PictureCopy.of(item) }}
             src={item.preview}

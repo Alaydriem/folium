@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(desktop)]
 use tauri_plugin_curia::curia;
+#[cfg(desktop)]
+use tauri_plugin_deep_link::DeepLinkExt;
 
 #[cfg(all(windows, feature = "test-instance"))]
 use super::test_menu::TestMenu;
@@ -253,6 +255,8 @@ impl Background {
     // The window is shown, and the page tells the person about the other program.
     pub(crate) fn started_again(app: &AppHandle, arguments: &[String], folder: &str) {
         Self::show(app);
+        // The package takes a link from them, when a link is all that they are.
+        app.deep_link().handle_cli_arguments(arguments.iter());
         let other = arguments
             .first()
             .zip(std::env::current_exe().ok())

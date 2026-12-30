@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
 import { FileActions } from "../../js/app/FileActions";
+import { OutsideActions } from "../../js/app/files/OutsideActions";
 import { MENU_DIVIDER, type MenuEntry } from "../../js/app/overlay/Menu";
-import type { Repo } from "../../js/bindings/Repo";
+import { NotebookChoice } from "./NotebookChoice";
 import type { SettingsPart } from "./SettingsPart";
 import type { ShellServices } from "./ShellServices";
 import { TabState } from "./TabState";
@@ -9,6 +10,7 @@ import { TabState } from "./TabState";
 // What a notebook of the sidebar can be asked to do.
 export class NotebookMenu {
     private readonly actions: FileActions;
+    private readonly outside: OutsideActions;
 
     // `made` hears of the notebook that a folder or a file was added to.
     constructor(
@@ -16,6 +18,7 @@ export class NotebookMenu {
         private readonly made?: (repoId: string) => void,
     ) {
         this.actions = new FileActions(services);
+        this.outside = new OutsideActions(services);
     }
 
     entries(repoId: string): MenuEntry[] {
@@ -93,19 +96,18 @@ export class NotebookMenu {
         ];
     }
 
-    // The notebook of the open note, else the one used last, else the first one shown. One
-    // whose folder is gone takes no note.
+    // The notebook of the open note, else the one that NotebookChoice picks.
     noteTarget(): string | null {
-        const { tabs, repos, shown } = this.services;
+        const { tabs, repos, shown, opened } = this.services;
         const target = TabState.target(tabs.activeTab());
-        const there = (repo: Repo) => !repo.missing;
-        const open = get(repos.repos).filter(there);
-        if (target?.kind === "note" && open.some((one) => one.id === target.repoId)) {
+        const all = get(repos.repos);
+        if (
+            target?.kind === "note" &&
+            all.some((one) => one.id === target.repoId && !one.missing)
+        ) {
             return target.repoId;
         }
-        const last = get(repos.current);
-        const all = get(shown.shown).filter(there);
-        return all.find((repo) => repo.id === last)?.id ?? all[0]?.id ?? null;
+        return NotebookChoice.of(all, get(repos.current), get(shown.shown), get(opened.open));
     }
 
     newNote(repoId: string): Promise<void> {
@@ -132,7 +134,7 @@ export class NotebookMenu {
                 entries.push({
                     label: platform.mac ? "Show in Finder" : "Show in Explorer",
                     icon: "folder-open",
-                    pick: () => void this.actions.reveal(repoId, null),
+                    pick: () => void this.outside.reveal(repoId, null),
                 });
             }
         }

@@ -284,7 +284,14 @@ impl RepoService {
     ) -> Result<NotebookPlace, anyhow::Error> {
         let parent = parent.map_or_else(|| self.paths.documents_dir.clone(), PathBuf::from);
         let name = name.to_string();
-        tokio::task::spawn_blocking(move || PlaceFinder::find(&parent, &name)).await?
+        // The same folders that an add counts as taken.
+        let mut listed: Vec<PathBuf> = self
+            .stored()?
+            .into_iter()
+            .map(|repo| repo.root.into())
+            .collect();
+        listed.extend(self.clones.roots());
+        tokio::task::spawn_blocking(move || PlaceFinder::find(&parent, &name, &listed)).await?
     }
 
     // The address that the repo syncs with, without a login. None without a remote.

@@ -25,12 +25,12 @@ export class FolderInView {
         let cut: true | undefined;
         rows.forEach((row, index) => {
             let count = 0;
-            if (!("line" in row)) {
+            if ("more" in row) {
                 if (row.folder === path) {
                     count = row.more;
                     cut = true;
                 }
-            } else if (row.line.entry.kind !== "Folder") {
+            } else if ("line" in row && row.line.entry.kind !== "Folder") {
                 count = FolderCut.parent(row.line.entry.path) === path ? 1 : 0;
             }
             files += count;

@@ -10,10 +10,12 @@ export class ArtifactSets {
         return "files" in entry;
     }
 
-    // Every file below the folder, at any depth. Attached pictures belong to their note.
+    // Every file below the folder, at any depth. Attached pictures belong to their note, and
+    // a set holds no text files.
     static inside(items: ArtifactItem[], folder: string): ArtifactItem[] {
         return items.filter(
             (item) =>
+                item.kind !== "Text" &&
                 item.path.startsWith(`${folder}/`) &&
                 LibraryFolders.folder(item.path) !== LibraryFolders.ATTACHMENTS,
         );

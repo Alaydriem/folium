@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::response::LinkAnswer;
 use common::structs::{AppEvent, AppSettings, RepoPath};
 #[cfg(desktop)]
 use tauri::Manager;
@@ -9,11 +10,11 @@ use tauri_plugin_curia::curia;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::EventBus;
-use crate::host::{OpenRequest, SyncHostType};
+use crate::host::{LinkRequest, OpenRequest, SyncHostType};
 use crate::services::artifacts::{ArtifactService, ArtifactStorage};
 use crate::services::files::FileService;
 use crate::services::graph::GraphService;
-use crate::services::links::LinkService;
+use crate::services::links::{FoliumLinkFinder, LinkService};
 use crate::services::look::LookService;
 use crate::services::relay::{RelayService, RelayTimes};
 use crate::services::remote_images::RemoteImageService;
@@ -60,6 +61,7 @@ impl AppState {
             ..
         } = &*core;
         OpenRequest::listen(events.clone());
+        LinkRequest::listen(events.clone());
         // A rename takes the stored data of artifacts along, so links has it too.
         let storage = ArtifactStorage::new_shared(
             paths.data_dir.join("artifact_storage"),
@@ -164,6 +166,20 @@ impl AppState {
         #[cfg(mobile)]
         let _ = app;
         Ok(settings)
+    }
+
+    // None when no link waits.
+    pub async fn take_open_link(&self) -> Result<Option<LinkAnswer>, anyhow::Error> {
+        match LinkRequest::take() {
+            Some(link) => self.find_link(&link).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn find_link(&self, link: &str) -> Result<LinkAnswer, anyhow::Error> {
+        FoliumLinkFinder::new(self.repos.clone(), self.look.clone())
+            .find(link)
+            .await
     }
 
     // None names the repo folder itself.

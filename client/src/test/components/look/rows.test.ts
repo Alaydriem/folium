@@ -71,15 +71,25 @@ describe("FileRow", () => {
         expect(row).toHaveAccessibleDescription("23");
     });
 
-    it("has one arrow from the level where the list stops its steps in", () => {
-        const signs = [5, 6, 9].map((depth) => {
-            const { container, unmount } = render(FileRow, { label: "Basil", arrows: true, depth });
-            const count = container.querySelectorAll(".deeper svg").length;
+    it("has a corner in its arrow where the list stops its steps in", () => {
+        const sign = (depth: number, folder: boolean, open = false) => {
+            const props = { label: "Basil", arrows: true, depth, folder, open };
+            const { container, unmount } = render(FileRow, props);
+            const name = container.querySelector<HTMLElement>(".arrow")!.dataset.sign;
             unmount();
-            return count;
-        });
+            return name;
+        };
 
-        expect(signs).toEqual([0, 1, 1]);
+        expect([sign(5, true), sign(5, true, true), sign(5, false)]).toEqual([
+            "right",
+            "down",
+            undefined,
+        ]);
+        expect([sign(6, true), sign(9, true, true), sign(6, false)]).toEqual([
+            "insideRight",
+            "insideDown",
+            "inside",
+        ]);
     });
 
     it("opens with the keyboard", async () => {

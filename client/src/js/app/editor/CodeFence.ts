@@ -1,5 +1,6 @@
 import type { EditorState, TransactionSpec } from "@codemirror/state";
 import { ChosenLines } from "./ChosenLines";
+import { CodeBlock } from "./CodeBlock";
 import { ParsedState } from "./ParsedState";
 
 /** A block of code around whole lines. */
@@ -22,7 +23,7 @@ export class CodeFence {
         const to = lines[lines.length - 1].line.to;
         // Half a block inside a new one would leave an open fence, or a table with no head.
         return [from, to].every((at) => {
-            const block = CodeFence.#at(state, at, /^(FencedCode|Table)$/);
+            const block = CodeBlock.at(state, at) ?? CodeFence.#table(state, at);
             return !block || (block.from >= from && block.to <= to);
         });
     }
@@ -71,7 +72,7 @@ export class CodeFence {
     static #whole(state: EditorState): { from: number; to: number } | null {
         const { from, to, empty } = state.selection.main;
         if (empty) return null;
-        const block = CodeFence.#at(state, from);
+        const block = CodeBlock.at(state, from);
         if (!block?.closed) return null;
         const start = state.doc.lineAt(block.from).to + 1;
         const end = state.doc.lineAt(block.to).from - 1;
@@ -80,19 +81,13 @@ export class CodeFence {
         return /^[\s>]*$/.test(rest) ? block : null;
     }
 
-    static #at(
-        state: EditorState,
-        at: number,
-        names = /^FencedCode$/,
-    ): { from: number; to: number; closed: boolean } | null {
+    static #table(state: EditorState, at: number): { from: number; to: number } | null {
         const tree = ParsedState.tree(state);
         if (!tree) return null;
         for (const side of [1, -1] as const) {
             let node = tree.resolveInner(at, side);
-            while (!names.test(node.name) && node.parent) node = node.parent;
-            if (!names.test(node.name)) continue;
-            const closed = node.getChildren("CodeMark").length === 2;
-            return { from: node.from, to: node.to, closed };
+            while (node.name !== "Table" && node.parent) node = node.parent;
+            if (node.name === "Table") return { from: node.from, to: node.to };
         }
         return null;
     }

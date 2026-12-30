@@ -37,9 +37,8 @@
         }),
     );
 
-    // The row is the top of the tree of its notebook. A hidden notebook and a gone folder
-    // take nothing.
-    const takes = $derived(!hidden && !repo.missing);
+    // The row is the top of the tree of its notebook. A gone folder takes nothing.
+    const takes = $derived(!repo.missing);
     let dropOn = $state(false);
     const dragView = TreeDrag.shared.view;
     const taking = $derived(
@@ -81,7 +80,6 @@
         class="name"
         data-notebook={repo.id}
         aria-expanded={open}
-        aria-disabled={hidden || undefined}
         onclick={onpress}
         onkeydown={onkeys}
     >
@@ -181,8 +179,7 @@
         border-radius: var(--radius-control);
     }
 
-    .hidden .name,
-    .hidden .side {
+    .hidden .name > :not(.arrow) {
         opacity: var(--opacity-far);
     }
 

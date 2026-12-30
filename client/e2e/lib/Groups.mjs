@@ -4,12 +4,15 @@ import { ArtifactFlow } from "../flows/ArtifactFlow.mjs";
 import { BackgroundFlow } from "../flows/BackgroundFlow.mjs";
 import { BrokenLinkFlow } from "../flows/BrokenLinkFlow.mjs";
 import { CloneFlow } from "../flows/CloneFlow.mjs";
+import { CodeBlockFlow } from "../flows/CodeBlockFlow.mjs";
+import { CodeFileFlow } from "../flows/CodeFileFlow.mjs";
 import { CoverFlow } from "../flows/CoverFlow.mjs";
 import { DeletionFlow } from "../flows/DeletionFlow.mjs";
 import { DragWindowFlow } from "../flows/DragWindowFlow.mjs";
 import { ExternalContentFlow } from "../flows/ExternalContentFlow.mjs";
 import { FolderLookFlow } from "../flows/FolderLookFlow.mjs";
 import { FolderMenuFlow } from "../flows/FolderMenuFlow.mjs";
+import { FoliumLinkFlow } from "../flows/FoliumLinkFlow.mjs";
 import { FormatFlow } from "../flows/FormatFlow.mjs";
 import { GraphFlow } from "../flows/GraphFlow.mjs";
 import { GraphMapFlow } from "../flows/GraphMapFlow.mjs";
@@ -18,20 +21,14 @@ import { LengthFlow } from "../flows/LengthFlow.mjs";
 import { LineEndFlow } from "../flows/LineEndFlow.mjs";
 import { LinkFlow } from "../flows/LinkFlow.mjs";
 import { LostTextFlow } from "../flows/LostTextFlow.mjs";
-import { MeasureFlow } from "../flows/MeasureFlow.mjs";
 import { MoveFlow } from "../flows/MoveFlow.mjs";
 import { NotebooksFlow } from "../flows/NotebooksFlow.mjs";
-import { NotebooksSpeedFlow } from "../flows/NotebooksSpeedFlow.mjs";
 import { NoteWidthFlow } from "../flows/NoteWidthFlow.mjs";
-import { OpeningFlow } from "../flows/OpeningFlow.mjs";
 import { PasteFlow } from "../flows/PasteFlow.mjs";
 import { PhoneBarFlow } from "../flows/PhoneBarFlow.mjs";
 import { PickerFlow } from "../flows/PickerFlow.mjs";
-import { PictureFlow } from "../flows/PictureFlow.mjs";
 import { PinFlow } from "../flows/PinFlow.mjs";
 import { ProbeFlow } from "../flows/ProbeFlow.mjs";
-import { QuickFlow } from "../flows/QuickFlow.mjs";
-import { RareStatesFlow } from "../flows/RareStatesFlow.mjs";
 import { RelationsFlow } from "../flows/RelationsFlow.mjs";
 import { RelayFlow } from "../flows/RelayFlow.mjs";
 import { ScreensFlow } from "../flows/ScreensFlow.mjs";
@@ -57,15 +54,14 @@ export class Groups {
     static SIDE_BY_SIDE = {
         // The first start needs an app with no notebook.
         start: [StartFlow, SetupFlow],
-        // The flows that send messages to a window or to the icon by the clock. The quick tabs
-        // need neither, and are here for the time.
-        window: [QuickFlow, WindowFlow, DragWindowFlow, BackgroundFlow, StartsFlow],
+        // The flows that send messages to a window or to the icon by the clock.
+        window: [WindowFlow, DragWindowFlow, BackgroundFlow, StartsFlow],
         // Reads the clipboard from a frame.
         probe: [ProbeFlow],
         // Takes a notebook off the list and adds many, so it runs alone.
         notebooks: [NotebooksFlow],
         // Adds notebooks of its own to an app with none, so it runs alone.
-        move: [MoveFlow, BrokenLinkFlow],
+        move: [MoveFlow, BrokenLinkFlow, FoliumLinkFlow],
         // The flows after the sync flow use its clones.
         sync: [CloneFlow, AddressFlow, SyncFlow, DeletionFlow, ScreensFlow, TroubleFlow],
         // The sync server holds a second ring for a minute, so its flow is long. It makes its own
@@ -84,13 +80,14 @@ export class Groups {
         ],
         views: [
             ArtifactFlow,
-            PictureFlow,
             SelectEmbedFlow,
             GraphFlow,
             GraphMapFlow,
             PinFlow,
             FolderLookFlow,
             FolderMenuFlow,
+            CodeBlockFlow,
+            CodeFileFlow,
             CoverFlow,
             SetFlow,
             SelectionFlow,
@@ -104,17 +101,29 @@ export class Groups {
             LengthFlow,
             PhoneBarFlow,
             ExternalContentFlow,
-            RareStatesFlow,
             LostTextFlow,
         ],
     };
 
     // These judge how long something takes, so they run when no other flow runs.
-    // The speed of many notebooks takes off the sample notebooks, so it has its own Folium.
     static ALONE = {
-        timed: [SignOutFlow, MeasureFlow, OpeningFlow],
-        speed: [NotebooksSpeedFlow],
+        timed: [SignOutFlow],
     };
+
+    // Each group is a window of its own, and more of them at once take too much of the computer.
+    static WINDOWS = 3;
+
+    // Runs each name, and starts the next one only when a window is free.
+    static async sideBySide(names, run) {
+        const waiting = [...names.entries()];
+        const next = async () => {
+            while (waiting.length) {
+                const [at, name] = waiting.shift();
+                await run(name, at);
+            }
+        };
+        await Promise.all(Array.from({ length: Groups.WINDOWS }, next));
+    }
 
     static names(table) {
         return Object.keys(table);
@@ -126,13 +135,16 @@ export class Groups {
         return Flows.all().filter((flow) => kinds.includes(flow.constructor));
     }
 
-    // A flow that is in no group would never run.
+    // A flow that is in no group would never run. A heavy flow is in none: it runs only by name.
     static check() {
         const names = [...Groups.names(Groups.SIDE_BY_SIDE), ...Groups.names(Groups.ALONE)];
         const placed = names.flatMap((name) => Groups.of(name).map((flow) => flow.name));
-        const lost = Flows.all().filter((flow) => !placed.includes(flow.name));
-        if (lost.length || placed.length !== Flows.all().length) {
-            throw new Error(`each flow is in one group: ${lost.map((f) => f.name).join(", ")}`);
+        const usual = Flows.all().filter((flow) => !flow.asked);
+        const lost = usual.filter((flow) => !placed.includes(flow.name));
+        if (lost.length || placed.length !== usual.length) {
+            throw new Error(
+                `each usual flow is in one group: ${lost.map((f) => f.name).join(", ")}`,
+            );
         }
     }
 }

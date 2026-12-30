@@ -38,12 +38,14 @@ export class LibraryShelf {
     public readonly state: Readable<"loading" | "ready" | "failed">;
     // The notebooks in view whose files could not be read.
     public readonly failed: Readable<Repo[]>;
-    // The files of each notebook, without the filters.
+    // The files of each notebook, without the filters and without text files.
     public readonly counts: Readable<Record<string, number>>;
     // The folders of the one notebook in view. Empty with several.
     public readonly rows: Readable<LibraryRow[]>;
-    // Whether a notebook in view has any file.
+    // Whether a notebook in view has a file for the chosen filter to choose from.
     public readonly any: Readable<boolean>;
+    // Whether a notebook in view has a code file.
+    public readonly code: Readable<boolean>;
 
     constructor(
         repos: Readable<Repo[]>,
@@ -60,8 +62,16 @@ export class LibraryShelf {
             $inView.filter((repo) => repo.missing || this.held.get(repo.id)?.state === "failed"),
         );
         this.state = derived(parts, ($inView) => this.stateOf($inView));
-        this.any = derived(parts, ($inView) =>
-            $inView.some((repo) => (this.held.get(repo.id)?.items.length ?? 0) > 0),
+        this.any = derived(parts, ($inView) => {
+            const code = get(this.viewStore).kind === "Text";
+            return $inView.some((repo) =>
+                this.held.get(repo.id)?.items.some((item) => code || item.kind !== "Text"),
+            );
+        });
+        this.code = derived(parts, ($inView) =>
+            $inView.some((repo) =>
+                this.held.get(repo.id)?.items.some((item) => LibraryFolders.isCode(item)),
+            ),
         );
         this.rows = derived(parts, ($inView) =>
             $inView.length === 1 ? (this.held.get($inView[0].id)?.rows ?? []) : [],
@@ -70,7 +80,7 @@ export class LibraryShelf {
             Object.fromEntries(
                 [...this.held]
                     .filter(([, one]) => one.state === "ready")
-                    .map(([id, one]) => [id, one.items.length]),
+                    .map(([id, one]) => [id, LibraryFolders.of(one.items, "all").length]),
             ),
         );
     }
@@ -105,8 +115,13 @@ export class LibraryShelf {
         this.apply({ sort });
     }
 
+    // A chosen folder with no file of the new kind is left, so that the list is not empty.
     showKind(kind: LibraryView["kind"]): void {
-        this.apply({ kind });
+        const { folder } = get(this.viewStore);
+        const one = this.folderRepo ? this.held.get(this.folderRepo) : undefined;
+        const empty = one?.state === "ready" && !LibraryFolders.holds(one.items, folder, kind);
+        this.apply(folder && empty ? { kind, folder: "" } : { kind });
+        if (folder && empty) this.folderRepo = null;
     }
 
     // A folder is of one notebook: the one that is named, else the one in view.
@@ -170,8 +185,9 @@ export class LibraryShelf {
             name: K,
             value: Held[K],
         ) => {
-            // A new picture of a file changes no count, so it does not sort the list twice.
-            const same = name === "items" && (value as ArtifactItem[]).length === one.items.length;
+            // A new picture of a file changes no name, so it does not sort the list twice.
+            const same =
+                name === "items" && LibraryShelf.sameNames(one.items, value as ArtifactItem[]);
             one[name] = value;
             if (!same) this.publish();
         };
@@ -182,6 +198,13 @@ export class LibraryShelf {
             manager.state.subscribe((value) => keep("state", value)),
         ];
         void manager.load();
+    }
+
+    private static sameNames(before: ArtifactItem[], now: ArtifactItem[]): boolean {
+        return (
+            before.length === now.length &&
+            before.every((item, at) => item.path === now[at].path && item.kind === now[at].kind)
+        );
     }
 
     private drop(repoId: string): void {

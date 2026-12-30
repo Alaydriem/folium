@@ -67,6 +67,10 @@ export class LinkPicker {
                 this.#view = update.view;
                 if (!update.docChanged && !update.selectionSet) return;
                 if (this.atOnce()) this.#skip(update);
+                else if (
+                    update.transactions.some((made) => made.isUserEvent("select.pointer.menu"))
+                )
+                    this.#close();
                 else this.#look(update.state);
             }),
             Prec.highest(
@@ -122,6 +126,11 @@ export class LinkPicker {
 
     dismiss(): void {
         this.#dismissed = this.#state?.from ?? null;
+        this.#close();
+    }
+
+    // The next change brings the list back, unless the person closed it.
+    #close(): void {
         this.#questions.drop();
         this.#set(null);
     }
@@ -154,8 +163,7 @@ export class LinkPicker {
     // No list: the whole search opens, and only for the change that typed the `[[`. So a cursor
     // that moves behind an old one, or a letter after a closed search, opens nothing.
     #skip(update: ViewUpdate): void {
-        this.#questions.drop();
-        this.#set(null);
+        this.#close();
         if (!update.transactions.some((made) => made.isUserEvent("input.type"))) return;
         const found = LinkPicker.typed(update.state);
         if (!found) return;
@@ -181,10 +189,7 @@ export class LinkPicker {
 
     #look(state: EditorState): void {
         const found = LinkPicker.typed(state);
-        if (!found || found.from === this.#dismissed) {
-            this.#questions.drop();
-            return this.#set(null);
-        }
+        if (!found || found.from === this.#dismissed) return this.#close();
         this.#dismissed = null;
         // The list of another `[[` does not stay while this one is asked about.
         if (this.#state && this.#state.from !== found.from) this.#set(null);

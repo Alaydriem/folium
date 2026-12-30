@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 
 export class OpeningFlow {
     name = "measure opening a note with its panel";
+    asked = true;
 
     static NOTES = 4500;
     static COMMITS = 3000;

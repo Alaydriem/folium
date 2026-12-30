@@ -1,7 +1,9 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use common::structs::{NotebookPlace, RepoPath};
+
+use super::RootPlace;
 
 // Finds the folder of a new notebook from its name.
 pub(crate) struct PlaceFinder;
@@ -37,12 +39,27 @@ impl PlaceFinder {
         })
     }
 
-    // A folder of the parent with no file in it, with a number when the name is taken.
-    pub fn find(parent: &Path, name: &str) -> Result<NotebookPlace, anyhow::Error> {
+    // A folder of the parent with no file in it, with a number when the name is taken. A folder
+    // of a listed notebook is taken also when it is gone from the disk.
+    pub fn find(
+        parent: &Path,
+        name: &str,
+        listed: &[PathBuf],
+    ) -> Result<NotebookPlace, anyhow::Error> {
+        let listed: Vec<PathBuf> = listed.iter().map(|root| Self::compared(root)).collect();
+        // Also not a folder that holds a listed notebook, which an add refuses.
+        let taken = |path: &Path| {
+            let path = Self::compared(path);
+            listed.iter().any(|root| root.starts_with(&path))
+        };
         let folder = Self::folder_name(name)?;
         let mut chosen = folder.clone();
         let mut number = 1;
-        while !Self::is_free(&parent.join(&chosen)) {
+        loop {
+            let path = parent.join(&chosen);
+            if Self::is_free(&path) && !taken(&path) {
+                break;
+            }
             number += 1;
             chosen = format!("{folder} {number}");
         }
@@ -53,6 +70,16 @@ impl PlaceFinder {
             root: parent.join(&chosen).to_string_lossy().into_owned(),
             shown: format!("{above} / {chosen}"),
         })
+    }
+
+    // The form in which two spellings of one folder are equal.
+    fn compared(path: &Path) -> PathBuf {
+        let real = RootPlace::real(path);
+        if cfg!(any(windows, target_os = "macos")) {
+            real.to_string_lossy().to_lowercase().into()
+        } else {
+            real
+        }
     }
 
     // Nothing is there, or an empty folder.

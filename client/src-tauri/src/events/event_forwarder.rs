@@ -51,6 +51,7 @@ impl EventForwarder {
             AppEvent::SyncSetup(progress) => self.handle.emit("sync-setup", progress),
             AppEvent::PreviewTaken(taken) => self.handle.emit("preview-taken", taken),
             AppEvent::OpenSync => self.handle.emit("open-sync", ()),
+            AppEvent::OpenLink => self.handle.emit("open-link", ()),
             AppEvent::Resumed | AppEvent::Left { .. } => Ok(()),
         };
         if let Err(e) = sent {

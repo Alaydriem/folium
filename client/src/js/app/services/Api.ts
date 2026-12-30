@@ -18,11 +18,13 @@ import type {
     GraphLayoutChange,
     HiddenGroup,
     HistoryEntry,
+    LinkAnswer,
     LookData,
     MergeOutcome,
     MergeRequest,
     NoteDates,
     NoteLinks,
+    OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
     VersionPlace,
@@ -147,6 +149,11 @@ export class Api {
         return invoke("open_document", { repo_id: repoId, path });
     }
 
+    /** The first lines of a text file. `null` for a file that is not text. */
+    textHead(repoId: string, path: string): Promise<string | null> {
+        return invoke("text_head", { repo_id: repoId, path });
+    }
+
     saveDocument(repoId: string, request: SaveRequest): Promise<SaveOutcome> {
         return invoke("save_document", { repo_id: repoId, request });
     }
@@ -245,6 +252,11 @@ export class Api {
         return invoke("open_external", { repo_id: repoId, path });
     }
 
+    /** Asks the person for a program and gives it the file. */
+    openWith(repoId: string, path: string): Promise<OpenWithOutcome> {
+        return invoke("open_with", { repo_id: repoId, path });
+    }
+
     noteLinks(repoId: string, path: string): Promise<NoteLinks> {
         return invoke("note_links", { repo_id: repoId, path });
     }
@@ -317,6 +329,15 @@ export class Api {
 
     getSyncTrouble(repoId: string): Promise<SyncTrouble | null> {
         return invoke("get_sync_trouble", { repo_id: repoId });
+    }
+
+    /** The link from another app that waits for the page, one time for each link. */
+    takeOpenLink(): Promise<LinkAnswer | null> {
+        return invoke("take_open_link");
+    }
+
+    findLink(link: string): Promise<LinkAnswer> {
+        return invoke("find_link", { link });
     }
 
     /** The repo of the notice that the person tapped, one time for each tap. */

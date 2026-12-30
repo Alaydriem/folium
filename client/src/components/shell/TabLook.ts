@@ -16,8 +16,10 @@ export class TabLook {
 
     static label(target: TabTarget | null): string {
         if (!target) return "New tab";
-        // A folder keeps the ending that its name has.
-        if (target.kind === "set") return (target.path ?? "").split("/").pop() ?? "";
+        // A folder and a file of code keep the ending that their name has.
+        if (target.kind === "set" || target.kind === "code") {
+            return (target.path ?? "").split("/").pop() ?? "";
+        }
         return TabLook.SCREENS[target.kind]?.[0] ?? TabLook.name(target.path ?? "");
     }
 

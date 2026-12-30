@@ -23,8 +23,8 @@
     const reset = LayoutResets.shared.offered;
 
     const note = $derived(target.kind === "note");
-    // An artifact, a picture, a set and the History of a note have the bar of their screen.
-    const bare = $derived(["artifact", "image", "set", "versions"].includes(target.kind));
+    // Code, an artifact, a picture, a set and the History of a note have the bar of their screen.
+    const bare = $derived(["code", "artifact", "image", "set", "versions"].includes(target.kind));
     const read = $derived(
         note && $reading?.key === NoteGraphRequests.key(target.repoId, target.path ?? "")
             ? $reading

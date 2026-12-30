@@ -2,7 +2,6 @@ import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileActions } from "../../js/app/FileActions";
-import { AppStore } from "../../js/app/services/AppStore";
 import type { QuestionState } from "../../js/app/overlay/QuestionState";
 import type { TreeEntry } from "../../js/bindings";
 import { FakeApi } from "../fake_api";
@@ -35,14 +34,23 @@ describe("file actions", () => {
 
     beforeEach(async () => {
         await World.clear();
-        const store = await AppStore.load();
-        await store.delete("browser-warned");
         world = new World();
         actions = new FileActions(world.services);
         world.api.changeOnDisk(REPO, "Pots/Clay.md", "Red.\n");
         world.api.changeOnDisk(REPO, "Pots/Shed.md", "See [[Clay]].\n");
         await world.services.tree.load(REPO);
         document.querySelector(".folium-toast")?.remove();
+    });
+
+    it("tells of a pin that a hidden notebook does not show yet", async () => {
+        await actions.setPin(REPO, "Pots/Clay.md", true);
+        expect(toast()).toBeNull();
+
+        await world.services.shown.toggle(REPO);
+        await actions.setPin(REPO, "Pots/Clay.md", false);
+        expect(toast()).toBeNull();
+        await actions.setPin(REPO, "Pots/Shed.md", true);
+        expect(toast()).toHaveTextContent("Pinned. It shows when the notebook is shown.");
     });
 
     it("starts no rename, move or delete when a save fails", async () => {
@@ -124,6 +132,7 @@ describe("file actions", () => {
             notes: 0,
             links: 0,
             others: [],
+            locked: [],
             unread: [{ path: "Pots/Shed.md", reason: "not text" }],
         }));
         const rename = vi.spyOn(world.api, "renameEntry");
@@ -148,18 +157,6 @@ describe("file actions", () => {
         expect(await paths()).not.toContain("Pots/Clay.md");
         undo();
         await vi.waitFor(async () => expect(await paths()).toContain("Pots/Clay.md"));
-    });
-
-    it("warns before the first page opens in the browser, and not again", async () => {
-        const open = vi.spyOn(world.api, "openExternal");
-        const first = actions.openInBrowser(REPO, "page.html");
-        const asked = await question();
-        expect(asked.body).toBe("In your browser, this page can use the internet.");
-        expect(open).not.toHaveBeenCalled();
-        asked.answer(true, "");
-        await first;
-        await actions.openInBrowser(REPO, "page.html");
-        expect(open).toHaveBeenCalledTimes(2);
     });
 
     describe("a move", () => {
@@ -197,6 +194,82 @@ describe("file actions", () => {
             );
             expect(toast()!.querySelector("button")).toHaveTextContent("Undo");
             expect(uses()).toEqual(["Plants/Climbers"]);
+        });
+
+        it("changes nothing when a read-only note links to the file, and names it", async () => {
+            file("Beds/Bed 1.md", "[[Beds/Water plan]]\n");
+            const preview = world.api.renamePreview.bind(world.api);
+            vi.spyOn(world.api, "renamePreview").mockImplementation(async (repo, from, to) => ({
+                ...(await preview(repo, from, to)),
+                unread: [{ path: "Beds/Locked.md", reason: "not text" }],
+                locked: ["Beds/Bed 1.md"],
+            }));
+            const rename = vi.spyOn(world.api, "renameEntry");
+            const why = "Bed 1 is read-only and links to this file, so nothing was moved.";
+
+            expect(await actions.move(REPO, "Beds/Water plan.md", "Plants/Climbers")).toBe(false);
+            expect(said()).toBe(why);
+            toast()!.remove();
+            expect(await actions.renameTo(REPO, "Beds/Water plan.md", "Watering")).toBe(false);
+            expect(said()).toBe(
+                "Bed 1 is read-only and links to this file, so nothing was changed.",
+            );
+
+            expect(asked()).toBeNull();
+            expect(rename).not.toHaveBeenCalled();
+            expect(await paths()).toContain("Beds/Water plan.md");
+            expect(uses()).toEqual([]);
+        });
+
+        const locks = (...locked: string[]) => {
+            const preview = world.api.renamePreview.bind(world.api);
+            vi.spyOn(world.api, "renamePreview").mockImplementation(async (repo, from, to) => ({
+                ...(await preview(repo, from, to)),
+                locked,
+            }));
+        };
+
+        it.each([
+            ["Beds/Water plan.md", "Beds/Water plan.md", "Water plan"],
+            ["Beds", "Beds/Mint.md", "Mint"],
+        ])("says of a locked note that moves with %s that its own links change", async (...of) => {
+            const [from, locked, name] = of;
+            locks(locked);
+            const rename = vi.spyOn(world.api, "renameEntry");
+
+            expect(await actions.move(REPO, from, "Plants/Climbers")).toBe(false);
+
+            expect(said()).toBe(
+                `${name} is read-only and its own links would change, so nothing was moved.`,
+            );
+            expect(rename).not.toHaveBeenCalled();
+        });
+
+        it("names a locked note that stays before one that moves", async () => {
+            locks("Beds/Water plan.md", "Plants/Climbers/Peas.md");
+
+            await actions.move(REPO, "Beds/Water plan.md", null);
+
+            expect(said()).toBe("Peas is read-only and links to this file, so nothing was moved.");
+        });
+
+        it.each([
+            ["Beds/Bed 1.md", "Bed 1 is read-only and links to this file, so nothing was moved."],
+            [
+                "Plants/Climbers/Peas.md",
+                "Peas is read-only and its own links would change, so nothing was moved.",
+            ],
+        ])("moves none of several when %s is locked, and names it", async (locked, why) => {
+            file("Beds/Bed 1.md", "[[Beds/Water plan]]\n");
+            await world.services.tree.load(REPO);
+            locks(locked);
+            const rename = vi.spyOn(world.api, "renameEntry");
+            const both = [entry("Beds/Water plan.md"), entry("Plants/Climbers/Peas.md")];
+
+            expect(await actions.moveAll(REPO, both, null)).toBe(false);
+
+            expect(said()).toBe(why);
+            expect(rename).not.toHaveBeenCalled();
         });
 
         it("names one linking note, the top of the notebook, or no link at all", async () => {
@@ -457,5 +530,51 @@ describe("file actions", () => {
             expect(remove).not.toHaveBeenCalled();
             expect(uses()).toEqual([]);
         });
+    });
+
+    it("shows the files of a folder when the place of one that Folium cannot open is asked for", async () => {
+        // A notebook whose files are not read yet, as for a pin.
+        world = new World();
+        world.api.changeOnDisk(REPO, "Sacks/box.zip", "");
+        actions = new FileActions(world.services);
+
+        await actions.openFolder(REPO, "Sacks/box.zip");
+
+        expect(world.services.tree.others.shown(REPO, "Sacks")).toBe(true);
+        expect(get(world.services.tree.marked)).toEqual({ repoId: REPO, path: "Sacks/box.zip" });
+    });
+
+    it("does not show them for the place of a note", async () => {
+        world.api.changeOnDisk(REPO, "Pots/box.zip", "");
+
+        await actions.openFolder(REPO, "Pots/Clay.md");
+
+        expect(world.services.tree.others.shown(REPO, "Pots")).toBe(false);
+    });
+
+    const folder = (path: string): TreeEntry => ({ ...entry(path), kind: "Folder" });
+    const titleFor = async (path: string) => {
+        const done = actions.delete(REPO, folder(path));
+        const asked = await question();
+        asked.answer(false, "");
+        await done;
+        return asked.title;
+    };
+
+    it("says how many files of a folder are not shown before it deletes the folder", async () => {
+        world.api.changeOnDisk(REPO, "Sacks/box.zip", "");
+        expect(await titleFor("Sacks")).toBe("Delete Sacks (1 file not shown)?");
+
+        world.api.changeOnDisk(REPO, "Sacks/Old/core.dat", "");
+        expect(await titleFor("Sacks")).toBe("Delete Sacks (2 files not shown)?");
+    });
+
+    it("keeps the question of a folder whose files all show", async () => {
+        expect(await titleFor("Pots")).toBe("Delete Pots?");
+
+        world.api.changeOnDisk(REPO, "Sacks/box.zip", "");
+        await world.services.tree.load(REPO);
+        world.services.tree.others.toggle(REPO, "Sacks");
+        expect(await titleFor("Sacks")).toBe("Delete Sacks?");
     });
 });

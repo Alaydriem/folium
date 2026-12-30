@@ -1,8 +1,10 @@
 import { EditorState, Prec, StateEffect } from "@codemirror/state";
 import { render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
+import { tick } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import FormatBar from "../../components/editor/FormatBar.svelte";
 import FormatTools from "../../components/look/panels/FormatTools.svelte";
 import { FormatBarPlace } from "../../js/app/editor/FormatBarPlace";
 import { FormatBarState } from "../../js/app/editor/FormatBarState";
@@ -143,6 +145,60 @@ describe("when the bar shows", () => {
         expect(shown()).toBe(true);
         disk({ from: 0, to: 13 });
         expect(shown()).toBe(false);
+    });
+});
+
+describe("the floating bar and a block of code", () => {
+    const TEXT = "Before\n\n```js\nwater();\n```\n\nAfter";
+
+    async function choose(from: number, to: number, text = TEXT) {
+        let format: FormatBarState | null = null;
+        const note = await OpenNote.with(text, { format: (update) => format?.update(update) });
+        format = new FormatBarState(note.editor.view, note.editor.menu!);
+        note.editor.view.contentDOM.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        const { container } = render(FormatBar, { format, body: document.body });
+        note.select(from, to);
+        await tick();
+        return { note, format, bar: () => container.querySelector(".format-bar") };
+    }
+
+    const code = TEXT.indexOf("water");
+    const block = TEXT.indexOf("```");
+
+    it.each([
+        ["code", code, code + 5],
+        ["the block with its marks", block, TEXT.lastIndexOf("```") + 3],
+    ])("stays away from %s, while the bar of a phone has its tools", async (_, from, to) => {
+        const { format, bar } = await choose(from, to);
+        expect(bar()).toBeNull();
+        expect(get(format.view).shown).toBe(true);
+    });
+
+    it.each([
+        ["text", 0, 6],
+        ["text and code", 0, code + 5],
+        ["code and text", code, TEXT.length],
+    ])("shows for %s", async (_, from, to) => {
+        const { bar } = await choose(from, to);
+        expect(bar()).not.toBeNull();
+    });
+
+    it.each([
+        ["an indented", "x\n\n  ```\n  water\n  ```\n\ny"],
+        ["a listed", "x\n\n- ```\n  water\n  ```\n\ny"],
+        ["a quoted", "x\n\n> ```\n> water\n> ```\n\ny"],
+    ])("stays away from %s block chosen from the start of its line", async (_, text) => {
+        const from = text.indexOf("\n\n") + 2;
+        const { bar, format } = await choose(from, text.lastIndexOf("```") + 3, text);
+        expect(get(format.view).shown).toBe(true);
+        expect(bar()).toBeNull();
+    });
+
+    it("leaves Escape to others while it stays away", async () => {
+        const { note } = await choose(code, code + 5);
+        note.key("Escape");
+        // The editor got the key, and so left only the cursor.
+        expect(note.editor.view.state.selection.main.empty).toBe(true);
     });
 });
 

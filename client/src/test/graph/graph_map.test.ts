@@ -327,7 +327,10 @@ describe("graph map", () => {
             exact: true,
         });
     });
+});
 
+// It measures time, so a normal run leaves it out.
+describe.skipIf(!process.env.FOLIUM_SPEED)("graph map speed", () => {
     it("shows a folder with thousands of notes and a repo with no folders", async () => {
         const world = new GraphWorld();
         world.data = { nodes: [], edges: [] };

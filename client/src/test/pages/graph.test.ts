@@ -950,6 +950,8 @@ describe("graph page with several notebooks", () => {
     });
 
     it("opens the menu of a folder color that lets a finger through to the picture", async () => {
+        // The picture has no size here, so that all notes would be under the finger.
+        const hit = vi.spyOn(AtlasView.prototype, "hit").mockReturnValue(null);
         // A row of colors that is narrower than the circle of its notebook, so it shows.
         const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(10);
         const { world } = await open(["Workshop"], undefined, true, true);
@@ -969,6 +971,7 @@ describe("graph page with several notebooks", () => {
             "Leave out of the graph",
         ]);
         width.mockRestore();
+        hit.mockRestore();
     });
 
     it("draws no row of folder colors that is wider than its notebook circle", async () => {

@@ -10,7 +10,9 @@ describe("the cut of a big folder", () => {
     const lines = (paths: string[], open: string[]): TreeLine[] =>
         TreeManager.lines(PlantedEntries.of(paths), open);
     const shown = (rows: FolderRow[]) =>
-        rows.map((row) => ("line" in row ? row.line.entry.path : `more ${row.more}`));
+        rows.map((row) =>
+            "more" in row ? `more ${row.more}` : "line" in row ? row.line.entry.path : "",
+        );
 
     it("shows all of 20 files", () => {
         const rows = FolderCut.rows(lines(PlantedEntries.beds("Beds", 20), ["Beds"]), none, null);

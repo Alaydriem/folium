@@ -1,11 +1,11 @@
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
-    import { derived, writable } from "svelte/store";
+    import { derived, get, writable } from "svelte/store";
     import { FileActions } from "../../js/app/FileActions";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
     import { SearchManager } from "../../js/app/SearchManager";
     import { ViewChoice } from "../../js/app/ViewChoice";
-    import type { SearchHit as Hit } from "../../js/bindings";
+    import type { SearchHit as Hit, TreeEntry } from "../../js/bindings";
     import { EntryLook } from "../look/parts/EntryLook";
     import { HitText } from "../search/HitText";
     import SearchResult from "../look/groups/SearchResult.svelte";
@@ -23,6 +23,7 @@
     import { PlainHit } from "../search/PlainHit";
     import { SearchJumps } from "../search/SearchJumps";
     import type { SearchKind } from "../search/SearchKind";
+    import type { RepoTree } from "../shell/RepoTree";
     import { SearchSeeds } from "../search/SearchSeeds";
     import { ShellContext } from "../shell/ShellContext";
     import { TargetKinds } from "../shell/TargetKinds";
@@ -102,6 +103,7 @@
         return `${names.length} hidden notebooks were not searched.`;
     });
     const { looks } = services.looks;
+    const { trees } = services.tree;
     const command = services.platform.mac ? "Cmd" : "Ctrl";
     const found = $derived(
         `${$search.matches} ${$search.matches === 1 ? "match" : "matches"} in ` +
@@ -130,12 +132,20 @@
         return HitText.parts(plain.excerpt, plain.ranges);
     }
 
-    function glyph(hit: Hit): GlyphName {
-        if (hit.kind === "Note") return "note";
-        return hit.kind === "Image" ? "image" : "artifact";
+    // The search tells a kind by the name. The file list, once read, knows what the file holds.
+    function entryOf(hit: Hit, read: Record<string, RepoTree>): TreeEntry {
+        const listed = read[hit.repo_id]?.entries.find((one) => one.path === hit.path);
+        return listed ?? HitEntry.of(hit);
     }
 
-    const kindNames: Partial<Record<Hit["kind"], string>> = {
+    function glyph(hit: Hit): GlyphName {
+        const { kind, name } = entryOf(hit, $trees);
+        if (kind === "Note") return "note";
+        if (kind === "Text") return EntryLook.sign(name);
+        return kind === "Image" ? "image" : "artifact";
+    }
+
+    const kindNames: Partial<Record<TreeEntry["kind"], string>> = {
         Artifact: "Page",
         Image: "Picture",
         Pdf: "PDF",
@@ -144,7 +154,13 @@
     // With the sign of the notebook as the icon, the kind of a file stands beside its name.
     function kindMark(hit: Hit) {
         if (hit.kind === "Note" || !several) return undefined;
-        return { glyph: glyph(hit), label: kindNames[hit.kind] ?? "File", color: color(hit) };
+        return { glyph: glyph(hit), label: kindName(hit), color: color(hit) };
+    }
+
+    function kindName(hit: Hit): string {
+        const { kind, name } = entryOf(hit, $trees);
+        if (kind === "Text") return EntryLook.sign(name) === "list" ? "Text" : "Code";
+        return kindNames[kind] ?? "File";
     }
 
     // The color of the folder of the file, else the color of its kind.
@@ -155,7 +171,7 @@
     }
 
     async function open(hit: Hit, newTab: boolean): Promise<void> {
-        const kind = TargetKinds.of(hit.kind);
+        const kind = TargetKinds.of(entryOf(hit, get(trees)).kind);
         onclose();
         if (!kind) {
             try {
@@ -175,11 +191,12 @@
         event.preventDefault();
         const at = { clientX: event.clientX, clientY: event.clientY };
         onclose();
+        const entry = entryOf(hit, get(trees));
         void services.tree.load(hit.repo_id);
         services.overlays.contextMenu.open(
             new MouseEvent("contextmenu", at),
-            EntryLook.label(HitEntry.of(hit).name),
-            new MenuBuilder(services).entry(hit.repo_id, HitEntry.of(hit)),
+            EntryLook.label(entry.name),
+            new MenuBuilder(services).entry(hit.repo_id, entry),
         );
     }
 

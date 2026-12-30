@@ -68,6 +68,21 @@ async fn one_word_edit_changes_only_that_word() {
 }
 
 #[tokio::test]
+async fn one_letter_in_code_leaves_every_other_byte() {
+    let fixture = Fixture::new();
+    fixture.write("Tools/water.py", b"DRY_DAYS = 3\r\nprint(DRY_DAYS)");
+    let text = fixture.text("Tools/water.py").await;
+
+    let edit = Fixture::replace(&text, "3", "4");
+    fixture.save("Tools/water.py", vec![edit]).await.unwrap();
+
+    assert_eq!(
+        fixture.read("Tools/water.py"),
+        b"DRY_DAYS = 4\r\nprint(DRY_DAYS)"
+    );
+}
+
+#[tokio::test]
 async fn new_line_uses_the_line_end_of_the_line_before() {
     let fixture = Fixture::new();
     for case in TextCase::all() {

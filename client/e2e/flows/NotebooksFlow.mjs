@@ -254,14 +254,14 @@ export class NotebooksFlow {
             await s.page.waitForTimeout(300);
         }
         await home.getByText("3 of 4 shown").waitFor();
-        // The pins are above the notebooks, and the hidden one says so under its name.
+        // The pins are above the notebooks, and the eye alone says that one is hidden.
         await home.getByRole("group", { name: "Pinned" }).getByText("Cut list").waitFor();
-        await home.getByText("Hidden", { exact: true }).waitFor();
+        await home.getByRole("button", { name: "Show Stories", exact: true }).waitFor();
+        s.check((await home.getByText("Hidden", { exact: true }).count()) === 0, "a line Hidden");
         await s.page.waitForTimeout(1000);
         await s.shot("home");
-        // A hidden notebook does not open, so its row counts as disabled. Its menu still opens.
         const stories = home.locator("[data-notebook]", { hasText: "Stories" });
-        await stories.click({ button: "right", force: true });
+        await stories.click({ button: "right" });
         await s.page.getByRole("menuitem", { name: "Show only this one" }).waitFor();
         await s.page.waitForTimeout(500);
         await s.shot("sheet");

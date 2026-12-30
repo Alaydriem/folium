@@ -61,6 +61,14 @@ describe("move to a new note", () => {
         expect(said).toEqual(["The note changed, so nothing was moved."]);
     });
 
+    it("says so, and keeps the text, when the new note cannot be made", async () => {
+        const note = await open(TEXT, "Mint bed");
+        vi.spyOn(note.api, "createNote").mockRejectedValue("the disk is full");
+        await note.editor.menu!.moveOut(note.editor.view);
+        expect(note.text()).toBe(TEXT);
+        expect(said).toEqual(["The note was not made. Try again."]);
+    });
+
     it("leaves the text in both notes when a sync comes while the new note is saved", async () => {
         const note = await open(TEXT, "Mint bed");
         const save = note.api.saveDocument.bind(note.api);

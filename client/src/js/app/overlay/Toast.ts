@@ -20,6 +20,15 @@ export class Toast {
     }
 
     show(message: string, action?: ToastAction): void {
+        this.#say(message, action ? Toast.ACTION_DURATION : Toast.DURATION, action);
+    }
+
+    // A message with no button that is too long to read in the usual time.
+    tell(message: string): void {
+        this.#say(message, Toast.ACTION_DURATION);
+    }
+
+    #say(message: string, stay: number, action?: ToastAction): void {
         const host = this.#host();
         if (this.#element?.parentElement !== host) {
             this.#element?.remove();
@@ -33,7 +42,6 @@ export class Toast {
         if (action) this.#element.appendChild(this.#button(action));
         requestAnimationFrame(() => this.#element?.classList.add("is-on"));
         if (this.#timer) clearTimeout(this.#timer);
-        const stay = action ? Toast.ACTION_DURATION : Toast.DURATION;
         this.#timer = setTimeout(() => this.#hide(), stay);
     }
 

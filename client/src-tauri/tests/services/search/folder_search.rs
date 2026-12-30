@@ -238,13 +238,16 @@ async fn folders_come_only_when_asked_for_and_no_limit_cuts_them() {
 }
 
 #[tokio::test]
-async fn a_folder_counts_the_notes_and_artifacts_at_any_depth() {
+async fn a_folder_counts_notes_artifacts_and_text_files_at_any_depth() {
     let garden = Garden {
         fixture: LinksFixture::new(&[
             ("Shed/Tools.md", ""),
             ("Shed/Map.html", ""),
             ("Shed/gate.png", ""),
             ("Shed/Plans/Roof.html", ""),
+            ("Shed/Plans/beds.json", "{}"),
+            ("Shed/box.zip", ""),
+            ("water.py", ""),
         ]),
     };
 
@@ -255,5 +258,5 @@ async fn a_folder_counts_the_notes_and_artifacts_at_any_depth() {
         .iter()
         .map(|folder| (folder.path.as_str(), folder.files))
         .collect();
-    assert_eq!(files, [("", 0), ("Shed", 3), ("Shed/Plans", 1)]);
+    assert_eq!(files, [("", 1), ("Shed", 4), ("Shed/Plans", 2)]);
 }

@@ -21,6 +21,7 @@ export class Confirm {
                 cancel: request.cancel ?? "Cancel",
                 danger: request.danger === true,
                 value: "",
+                stays: request.stays,
                 sheet: this.#store.narrow,
                 answer: (yes) => {
                     this.#store.closeQuestion(id);

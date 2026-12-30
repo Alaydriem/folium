@@ -62,8 +62,10 @@ export class HtmlToMarkdown {
             case "a": {
                 const address = node.getAttribute("href") ?? "";
                 const label = inner().trim();
-                if (!/^(https?|mailto):/i.test(address)) return label;
-                return `[${label || address}](${address})`;
+                if (!/^(https?|mailto|folium):/i.test(address)) return label;
+                // A space ends an address, unless it stands between angle brackets.
+                const to = /\s/.test(address) ? `<${address}>` : address;
+                return `[${label || address}](${to})`;
             }
             case "img": {
                 const address = node.getAttribute("src") ?? "";

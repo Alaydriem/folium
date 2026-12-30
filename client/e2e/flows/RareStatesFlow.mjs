@@ -4,6 +4,8 @@ import fs from "node:fs";
 
 export class RareStatesFlow {
     name = "rare states";
+    // It is heavy, so it runs only when it is named.
+    asked = true;
 
     // A page of the test repo always opens, so the answer of the app is replaced for the picture.
     // A route of the browser does not see the requests to the app, so the page gets its own fetch.

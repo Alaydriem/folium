@@ -245,6 +245,17 @@
                 ];
             }
 
+            // Links of Folium. Each names a notebook that is nowhere, so that a link that does get
+            // out shows nothing but that. A press and a new address take this page away, so they
+            // have pages of their own.
+            folium() {
+                const link = (way) => `folium://notebook/probe-${way}/f/note.md`;
+                return [
+                    ["folium-popup", () => (window.open(link("popup")) ? "opened" : "refused")],
+                    ["folium-frame", () => this.load("iframe", { src: link("frame") })],
+                ];
+            }
+
             // The opener plugin's click script takes such a click and calls open_url, and it
             // cancels the click when it does. The app turns that script off. Last, because a
             // command sent from here would hide the key from the rows before.
@@ -501,6 +512,9 @@
                     ...this.local(),
                     ...this.network(),
                     ...(this.framed && window.__TAURI_INTERNALS__ ? this.commands() : []),
+                    // Only in the app: a plain browser would give these to the Folium of this
+                    // computer.
+                    ...(this.framed && window.__TAURI_INTERNALS__ ? this.folium() : []),
                     ["target-blank", () => this.targetBlank()],
                 ];
                 for (const [name, action] of attacks) await this.note(name, action);

@@ -30,6 +30,19 @@ impl RenamePlan {
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
             })
         };
+        // The path that a planned note has now.
+        let now = |path: &str| {
+            let steps = std::iter::once((&self.from, &self.to))
+                .chain(self.attachments.iter().map(|step| (&step.from, &step.to)));
+            for (from, to) in steps {
+                if let Some(rest) = path.strip_prefix(to.as_str())
+                    && (rest.is_empty() || rest.starts_with('/'))
+                {
+                    return format!("{from}{rest}");
+                }
+            }
+            path.to_string()
+        };
         RenamePreview {
             from: self.from.to_string(),
             to: self.to.to_string(),
@@ -40,6 +53,12 @@ impl RenamePlan {
                 .iter()
                 .map(|note| note.path.to_string())
                 .filter(|path| !moves(path))
+                .collect(),
+            locked: self
+                .notes
+                .iter()
+                .filter(|note| note.read_only.is_some())
+                .map(|note| now(note.path.as_str()))
                 .collect(),
             unread: self.unread.clone(),
         }

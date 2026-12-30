@@ -14,7 +14,9 @@ use common::structs::{
 use tauri_plugin_curia::curia;
 use tokio_util::sync::CancellationToken;
 
-use super::{DocumentStore, EntryStore, OpenRepo, PathGuard, RepoWatchers, TreeBuilder};
+use super::{
+    DocumentStore, EntryStore, OpenRepo, PathGuard, ProgramName, RepoWatchers, TreeBuilder,
+};
 use crate::events::EventBus;
 use crate::services::links::RepoIndex;
 use crate::services::look::LookFile;
@@ -83,6 +85,18 @@ impl FileService {
     pub async fn open(&self, repo_id: &str, path: RepoPath) -> Result<Document, anyhow::Error> {
         self.run(repo_id, move |repo| DocumentStore::new(repo).open(&path))
             .await
+    }
+
+    // As `open`, with no limit of size. Not for the page.
+    pub(crate) async fn open_whole(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+    ) -> Result<Document, anyhow::Error> {
+        self.run(repo_id, move |repo| {
+            DocumentStore::new(repo).open_whole(&path)
+        })
+        .await
     }
 
     pub async fn save(
@@ -303,6 +317,30 @@ impl FileService {
                 anyhow::bail!("Folium opens only pages, pictures and PDF files in another app");
             }
             Ok(file)
+        })
+        .await
+    }
+
+    // The path to give to a program that the person picks. None for a program or a shortcut,
+    // which is never given to one.
+    pub async fn chosen_path(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+    ) -> Result<Option<PathBuf>, anyhow::Error> {
+        self.run(repo_id, move |repo| {
+            // The name of the file itself, so a link with another name hides nothing.
+            let file = repo.guard.target(&path)?;
+            let program = file
+                .file_name()
+                .is_none_or(|name| ProgramName::is_one(&name.to_string_lossy()));
+            if program {
+                return Ok(None);
+            }
+            if !file.is_file() {
+                anyhow::bail!("Folium gives no folder to another app");
+            }
+            Ok(Some(file))
         })
         .await
     }

@@ -465,6 +465,27 @@ async fn each_answer_to_a_conflict_keeps_the_other_text_in_the_trash() {
     assert_eq!(app.trashed().await, trashed);
 }
 
+// The page does not open a text file over 5 MB. The answer of the person joins it all the same.
+#[tokio::test]
+async fn keep_both_joins_a_text_file_over_the_limit_of_the_page() {
+    let sandbox = Sandbox::new(false);
+    let head = format!("{}\n", "a".repeat(5 * 1024 * 1024));
+    let start = format!("{head}b\n");
+    let mut world = World::new(&sandbox, &[("plan.py", start.as_bytes())]);
+    let app = world.app();
+    world.phone.write("plan.py", format!("{head}phone\n"));
+    world.pc.write("plan.py", format!("{head}pc\n"));
+    world.phone.sync();
+    assert!(matches!(app.sync().await, SyncState::NeedsYou { .. }));
+    drop(app);
+    let app = EngineApp::open(&world.data);
+
+    let state = app.resolve("plan.py", ConflictAnswer::Both).await;
+
+    assert!(!matches!(state, SyncState::NeedsYou { .. }), "{state:?}");
+    assert!(world.pc.text("plan.py") == format!("{head}pc\nphone\n"));
+}
+
 #[tokio::test]
 async fn a_missing_author_is_asked_for() {
     let sandbox = Sandbox::new(false);

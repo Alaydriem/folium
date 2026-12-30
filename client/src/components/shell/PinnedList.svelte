@@ -102,7 +102,7 @@
                 label={EntryLook.label(entry.name)}
                 selected={target?.repoId === repoId && target.path === entry.path}
                 menuOpen={key === menuKey}
-                mark={RowMark.pinned(entry.kind, $looks[repoId]!.folderOf(entry.path))}
+                mark={RowMark.pinned(entry.kind, $looks[repoId]!.folderOf(entry.path), entry.name)}
                 menu={menu(key, repoId, entry)}
                 onpointerenter={() => reach(repoId)}
                 onfocus={() => reach(repoId)}

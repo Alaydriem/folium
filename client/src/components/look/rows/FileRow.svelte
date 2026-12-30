@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { Snippet } from "svelte";
     import Glyph from "../parts/Glyph.svelte";
+    import type { GlyphName } from "../parts/GlyphName";
     import type { HTMLButtonAttributes } from "svelte/elements";
 
     interface Props extends HTMLButtonAttributes {
@@ -48,6 +49,14 @@
 
     // The levels that a narrow list steps in. The styles below hold the same number.
     const LEVELS = 5;
+
+    // A deeper row has a corner in its arrow, which says that it is still inside another one.
+    let sign = $derived.by((): GlyphName | null => {
+        const deep = depth > LEVELS;
+        if (!folder) return deep ? "inside" : null;
+        if (open) return deep ? "insideDown" : "down";
+        return deep ? "insideRight" : "right";
+    });
 </script>
 
 <button
@@ -64,12 +73,9 @@
     aria-current={plain && selected ? "page" : undefined}
     aria-expanded={folder ? open : undefined}
 >
-    {#if arrows && depth > LEVELS}
-        <span class="deeper"><Glyph name="inside" color="var(--color-quiet)" /></span>
-    {/if}
     {#if arrows}
-        <span class="arrow">
-            {#if folder}<Glyph name={open ? "down" : "right"} color="var(--color-quiet)" />{/if}
+        <span class={["arrow", { deeper: depth > LEVELS }]} data-sign={sign}>
+            {#if sign}<Glyph name={sign} color="var(--color-quiet)" />{/if}
         </span>
     {/if}
     {@render icon?.()}
@@ -101,9 +107,14 @@
         width: var(--size-12);
     }
 
-    /* Only a narrow list stops its steps in. */
+    /* The corner takes free room at the left, so that all icons and names stay in line. */
     .deeper {
-        display: none;
+        --glyph-size: var(--size-16);
+        justify-content: flex-end;
+    }
+
+    .deeper[data-sign="inside"] {
+        opacity: var(--opacity-far);
     }
 
     .label {
@@ -134,6 +145,11 @@
 
     .danger {
         color: var(--color-clay);
+    }
+
+    /* A file that Folium cannot open. */
+    .file-row:global(.quiet:not(.selected)) {
+        color: var(--color-quiet);
     }
 
     /* The row for the files that a big folder does not show. */
@@ -196,16 +212,6 @@
         /* The arrow steps each level in by itself. No deeper than five levels. */
         .file-row.arrows {
             --indent: calc(min(var(--depth), 5) * var(--size-18));
-            position: relative;
-        }
-
-        /* In the free room before the arrow of the folder, so that no name gets shorter. */
-        .deeper {
-            --glyph-size: var(--size-12);
-            position: absolute;
-            left: var(--indent);
-            display: flex;
-            opacity: var(--opacity-far);
         }
 
         .label {
@@ -230,6 +236,10 @@
 
         .file-row.danger {
             color: var(--color-clay);
+        }
+
+        .file-row:global(.quiet:not(.selected)) {
+            color: var(--color-quiet);
         }
     }
 </style>

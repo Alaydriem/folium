@@ -1,8 +1,10 @@
 import type { EditorView } from "@codemirror/view";
 import { mount, unmount } from "svelte";
 import EmbedCard from "../../../components/editor/EmbedCard.svelte";
+import { PageChange } from "../../../components/library/PageChange";
 import type { EditorHost } from "./EditorHost";
 import type { EmbedFrame } from "./EmbedFrame";
+import type { EmbedCardTools } from "./EmbedCardTools";
 import type { MediaSource } from "./MediaSource";
 
 /**
@@ -27,6 +29,8 @@ export class EmbedFrames {
         // Which of the pages with this file has its room there.
         private readonly ordinal: (view: EditorView, target: string, at: number) => number,
         private readonly made: (view: EditorView) => void,
+        // What the card of a page offers, or null in a note that is only read.
+        private readonly tools: (view: EditorView, card: HTMLElement) => EmbedCardTools | null,
     ) {}
 
     /** The live pages, with the place of each among those of its file. */
@@ -52,6 +56,13 @@ export class EmbedFrames {
         for (const [key, frame] of [...this.#frames]) {
             if (gone(frame.target)) this.#close(key);
         }
+    }
+
+    /** Makes new the pages that a change of these files is seen in. The others stay live. */
+    changed(view: EditorView, paths: string[]): void {
+        const old = [...this.#frames].filter(([, frame]) => PageChange.affects(frame.path, paths));
+        for (const [key] of old) this.#close(key);
+        if (old.length > 0) this.place(view);
     }
 
     height(target: string): number {
@@ -81,7 +92,11 @@ export class EmbedFrames {
                     shown.add(key);
                     const frame = this.#frames.get(key);
                     if (!frame) {
-                        void this.#make(view, target, ordinal);
+                        // A page that loads in a hidden note has no size to draw by. It is made
+                        // when the note shows.
+                        if (!this.layer.closest("[hidden]")) {
+                            void this.#make(view, target, ordinal);
+                        }
                         continue;
                     }
                     frame.seen = ++this.#count;
@@ -123,10 +138,12 @@ export class EmbedFrames {
                     height: this.height(target),
                     onexpand: () => this.host.openFile(path, true),
                     onheight: (height: number) => this.#resize(view, target, height),
+                    ...this.tools(view, element),
                 },
             });
             this.#frames.set(key, {
                 target,
+                path,
                 ordinal,
                 element,
                 close: () => {

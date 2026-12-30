@@ -135,8 +135,9 @@
         pointer-events: auto;
     }
 
-    /* On a phone the colors lie over the notes. They show only when they have room. A finger goes through to the picture, which opens the
-       menu of a color when the tap hits nothing of its own. */
+    /* On a phone the colors lie over the notes. They show only when they have room. A finger
+       goes through to the picture, which opens the menu of a color when the tap hits nothing
+       of its own. */
     @container folium (max-width: 559.98px) {
         .folder {
             pointer-events: none;

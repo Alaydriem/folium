@@ -58,6 +58,18 @@
     ]
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["folium"]
+      },
+      "mobile": [
+        {
+          "scheme": ["folium"],
+          "host": "notebook",
+          "appLink": false
+        }
+      ]
+    },
     "updater": {
       "pubkey": "",
       "endpoints": [],

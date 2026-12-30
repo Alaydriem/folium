@@ -4,6 +4,7 @@ import { get } from "svelte/store";
 import AppShell from "../../components/shell/AppShell.svelte";
 import { TabState } from "../../components/shell/TabState";
 import { AppStore } from "../../js/app/services/AppStore";
+import { FileActions } from "../../js/app/FileActions";
 import { FakeApi } from "../fake_api";
 import { World } from "./world";
 
@@ -92,19 +93,69 @@ describe("the notebooks of the sidebar", () => {
         expect(await saved("open_repos")).toEqual([GARDEN, shed]);
     });
 
-    it("hides, dims and closes with the eye, and keeps the open tab", async () => {
+    it("stays open with the eye, and keeps the open tab", async () => {
         await show();
         await openShed();
         await fireEvent.click(block("Shed").getByRole("treeitem", { name: "Plan" }));
         await waitFor(() => expect(target()?.repoId).toBe(shed));
 
         await fireEvent.click(side().getByRole("button", { name: "Hide Shed" }));
+        await side().findByRole("button", { name: "Show Shed" });
+
+        expect(row("Shed")).toHaveAttribute("aria-expanded", "true");
+        expect(row("Shed")).not.toHaveAttribute("aria-disabled");
+        expect(block("Shed").getByRole("treeitem", { name: "Plan" })).toBeInTheDocument();
+        expect(target()?.repoId).toBe(shed);
+    });
+
+    it("opens a hidden notebook and its files, and leaves it hidden", async () => {
+        await world.services.shown.toggle(shed);
+        const read = vi.spyOn(world.api, "listTree");
+        await show();
+        expect(row("Shed")).toHaveAttribute("aria-expanded", "false");
+        expect(read.mock.calls.map(([id]) => id)).not.toContain(shed);
+
+        await fireEvent.click(await openShed());
+
+        await waitFor(() => expect(target()).toMatchObject({ repoId: shed, path: "Plan.md" }));
+        expect(world.services.shown.isShown(shed)).toBe(false);
+        await waitFor(() => expect(get(world.services.looks.looks)[shed]).toBeDefined());
+    });
+
+    it("keeps a closed notebook closed with the eye", async () => {
+        await show();
+
+        await fireEvent.click(side().getByRole("button", { name: "Hide Shed" }));
+        await side().findByRole("button", { name: "Show Shed" });
 
         expect(row("Shed")).toHaveAttribute("aria-expanded", "false");
-        expect(row("Shed")).toHaveAttribute("aria-disabled", "true");
-        expect(block("Shed").queryByRole("tree")).toBeNull();
-        expect(target()?.repoId).toBe(shed);
-        expect(side().getByRole("button", { name: "Show Shed" })).toBeInTheDocument();
+    });
+
+    it("shows a file of a hidden notebook in the sidebar, and leaves it hidden", async () => {
+        await show();
+        await openShed();
+        await fireEvent.click(block("Shed").getByRole("treeitem", { name: "Plan" }));
+        await waitFor(() => expect(target()?.repoId).toBe(shed));
+        await fireEvent.click(row("Shed"));
+        await world.services.shown.toggle(shed);
+
+        await new FileActions(world.services).showInSidebar(
+            get(world.services.tabs.state).activeId!,
+        );
+
+        await waitFor(() => expect(row("Shed")).toHaveAttribute("aria-expanded", "true"));
+        expect(world.services.shown.isShown(shed)).toBe(false);
+    });
+
+    it("takes a dropped file in a hidden notebook", async () => {
+        await world.services.shown.toggle(shed);
+        await show();
+        const file = new File(["x"], "leaf.png", { type: "image/png" });
+        const data = { types: ["Files"], files: [file], items: [], getData: () => "" };
+
+        await fireEvent.drop(row("Shed"), { dataTransfer: data });
+
+        await waitFor(async () => expect(await paths(shed)).toContain("leaf.png"));
     });
 
     it("selects the same path only in its own notebook", async () => {
@@ -346,6 +397,40 @@ describe("the notebooks of the sidebar", () => {
         await waitFor(() => expect(create).toHaveBeenCalledWith(shed, null, "Nail"));
     });
 
+    it.each([
+        ["open", true],
+        ["closed", false],
+    ])("makes a new note in the right place for a hidden and %s notebook", async (_, open) => {
+        await world.services.shown.toggle(shed);
+        await show();
+        await world.services.repos.select(shed);
+        await world.services.opened.toggle(shed, open);
+        const create = vi.spyOn(world.api, "createNote");
+
+        await plus("New note");
+        await answer("New note", "Nail");
+
+        await waitFor(() =>
+            expect(create).toHaveBeenCalledWith(open ? shed : GARDEN, null, "Nail"),
+        );
+    });
+
+    it("makes a new note in an open notebook when all are hidden", async () => {
+        await world.services.shown.toggle(shed);
+        await world.services.shown.toggle(GARDEN);
+        // No notebook shows its files, so there is no tree to wait for.
+        render(AppShell, { props: { services: world.services } });
+        await side().findByText("All notebooks are hidden.");
+        await world.services.opened.toggle(GARDEN, false);
+        await world.services.opened.toggle(shed, true);
+        const create = vi.spyOn(world.api, "createNote");
+
+        await plus("New note");
+        await answer("New note", "Nail");
+
+        await waitFor(() => expect(create).toHaveBeenCalledWith(shed, null, "Nail"));
+    });
+
     it("offers a gone notebook no new note, folder or file, and the plus skips it", async () => {
         const all = await world.api.listRepos();
         vi.spyOn(world.api, "listRepos").mockResolvedValue(
@@ -525,7 +610,9 @@ describe("the notebooks of the sidebar", () => {
         await fireEvent.click(side().getByRole("button", { name: "Hide Sample notes" }));
         await fireEvent.click(side().getByRole("button", { name: "Hide Shed" }));
 
-        expect(side().getByText("All notebooks are hidden.")).toBeInTheDocument();
+        const words = side().getByText("All notebooks are hidden.");
+        // Below the rows, so that none of them moves.
+        expect(row("Shed").compareDocumentPosition(words)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         expect(row("Shed")).toBeInTheDocument();
         await fireEvent.click(side().getByRole("button", { name: "Show all" }));
 

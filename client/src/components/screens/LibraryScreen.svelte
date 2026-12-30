@@ -69,7 +69,7 @@
     const inView = choice.chosen;
     const shelf = new LibraryShelf(pool, inView, (id) => new LibraryManager(services.api, id));
     untrack(() => path && shelf.showFolder(path, repo));
-    const { shown, view, state: listState, rows, failed, counts, any } = shelf;
+    const { shown, view, state: listState, rows, failed, counts, any, code } = shelf;
     onDestroy(
         choice.chosen.subscribe((list) => {
             // An empty list is one that is not read yet.
@@ -110,8 +110,16 @@
         { id: "all", label: "All" },
         { id: "Artifact", label: "Pages" },
         { id: "Image", label: "Pictures" },
+        { id: "Text", label: "Code" },
         { id: "Pdf", label: "Documents" },
     ];
+    const offered = $derived(kinds.filter((kind) => kind.id !== "Text" || $code));
+    // With the last code file gone, its filter goes too.
+    $effect(() => {
+        if ($listState === "ready" && $view.kind === "Text" && !$code) {
+            untrack(() => shelf.showKind("all"));
+        }
+    });
     const sortLabel = $derived(sorts.find((entry) => entry.id === $view.sort)!.label);
     const folderLabel = $derived($view.folder ? LibraryFolders.place($view.folder) : "All folders");
     // A screen reader hears the whole place, also where the button has a part of it.
@@ -331,7 +339,7 @@
         if (!busy) action();
     }
 
-    // The menu of a card has the line that picks it or drops it, after the one for the link.
+    // The menu of a card has the line that picks it or drops it, after those for the links.
     // On a picked card with others picked, "Move to..." and "Delete" are for all of them.
     function cardLines(entries: MenuEntry[], key: string): MenuEntry[] {
         const dropping = $picked.has(key);
@@ -350,7 +358,12 @@
             const hint = blocked ? "One notebook only" : one.hint;
             return { ...one, hint, disabled: blocked !== "", pick: movePicked };
         });
-        const link = lines.findIndex((one) => Menu.isItem(one) && one.label === "Copy link");
+        let link = lines.findIndex((one) => Menu.isItem(one) && one.label === "Copy link");
+        // The two lines for links stay together.
+        const next = lines[link + 1];
+        if (link >= 0 && next && Menu.isItem(next) && next.label === "Copy link for other apps") {
+            link += 1;
+        }
         const all =
             link < 0
                 ? [select, MENU_DIVIDER, ...lines]
@@ -570,7 +583,7 @@
     {/if}
     <div class="chips">
         <div class="line">
-            {#each kinds as kind (kind.id)}
+            {#each offered as kind (kind.id)}
                 <Chip
                     label={kind.label}
                     selected={$view.kind === kind.id}
@@ -843,9 +856,11 @@
             display: none;
         }
 
+        /* The least width of a field grows with its text, and would push it off the screen. */
         .filter {
             flex: 1;
             width: auto;
+            min-width: 0;
         }
 
         /* The kinds are one line and the menus another; each scrolls sideways. */
@@ -866,7 +881,8 @@
         }
 
         .picking .scroll {
-            padding-bottom: calc(2 * var(--size-52));
+            /* With large text the bar is higher. */
+            padding-bottom: max(calc(2 * var(--size-52)), 6.5em);
         }
 
         /* The room around the buttons is for their focus ring, which the line would clip. It

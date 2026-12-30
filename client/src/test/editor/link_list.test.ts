@@ -6,6 +6,7 @@ import PickerList from "../../components/editor/PickerList.svelte";
 import OverlayHost from "../../components/overlay/OverlayHost.svelte";
 import { PhoneShell } from "../../components/phone/PhoneShell";
 import type { PickerState } from "../../js/app/editor/PickerState";
+import type { Overlays } from "../../js/app/overlay/Overlays";
 import type { SearchRequest, SearchResponse } from "../../js/bindings";
 import { FakeApi } from "../fake_api";
 import BarHarness from "../phone/BarHarness.svelte";
@@ -217,6 +218,52 @@ describe("the list at the cursor", () => {
         note.type("#top");
         expect((await listed(state, "Thyme|the herb#top")).hits).toEqual([]);
         expect(search).not.toHaveBeenCalled();
+    });
+});
+
+describe("the list and the right-click menu", () => {
+    afterEach(async () => {
+        vi.restoreAllMocks();
+        await OpenNote.closeAll();
+    });
+
+    // A right click at the end of the text, where the list is open.
+    async function rightClick(api: FakeApi, typed: string) {
+        let state: PickerState | null = null;
+        const picker = (next: PickerState | null) => (state = next);
+        const menu = vi.fn(() => 1);
+        const overlays = { contextMenu: { open: menu } } as unknown as Overlays;
+        const note = await OpenNote.with("go ", { picker, overlays }, api);
+        note.select(3);
+        note.type(typed);
+        vi.spyOn(EditorView.prototype, "posAtCoords").mockReturnValue(note.text().length);
+        const click = () => fireEvent.contextMenu(note.editor.view.contentDOM);
+        return { note, menu, click, state: () => state };
+    }
+
+    it("opens the menu and no list, and the next letter opens the list again", async () => {
+        const { note, menu, click, state } = await rightClick(garden(), "[[thy");
+        await listed(state, "thy");
+
+        await click();
+        await new Promise((done) => setTimeout(done));
+
+        expect(menu).toHaveBeenCalledOnce();
+        expect(state()).toBeNull();
+
+        note.type("m");
+        await listed(state, "thym");
+    });
+
+    it("stays away when the answer arrives after the menu opened", async () => {
+        const api = garden();
+        const slow = held(api);
+        const { click, state } = await rightClick(api, "[[thy");
+
+        await click();
+        await slow.answer();
+
+        expect(state()).toBeNull();
     });
 });
 

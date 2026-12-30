@@ -20,6 +20,9 @@ class MainActivity : TauriActivity() {
     private const val VOID_BACKGROUND = 0xFF1F2322.toInt()
 
     private const val INSET_FRACTION = 0.65f
+
+    // Whether this process has had an activity before.
+    private var activityMade = false
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,9 +38,17 @@ class MainActivity : TauriActivity() {
         }
       },
     )
+    // The link package reads the intent of each new activity. After a start from the recent apps,
+    // and in an activity that Android made again, the link there was opened already.
+    val history = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (history || savedInstanceState != null) intent.data = null
     // Before Tauri starts, as in a process that began with no window.
     SyncBridge.prepare(this)
     super.onCreate(savedInstanceState)
+    // The link package reads the intent only as it loads, one time in a process. A later activity
+    // must hand its link over. An old link is gone from the intent by now.
+    if (activityMade && intent.data != null) getPluginManager().onNewIntent(intent)
+    activityMade = true
     // An activity that Android made again has the old intent.
     SyncBridge.opened(this, if (savedInstanceState == null) intent else Intent())
     window.setBackgroundDrawable(ColorDrawable(VOID_BACKGROUND))
@@ -45,6 +56,9 @@ class MainActivity : TauriActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    // In an activity that Android made again, a new link can come before the link package is
+    // there. The package then reads it from here.
+    if (intent.data != null) setIntent(intent)
     SyncBridge.opened(this, intent)
   }
 

@@ -121,6 +121,52 @@ async fn rename_when_a_note_cannot_be_written_changes_nothing() {
     assert!(!fixture.base.on_disk("New.md").exists());
 }
 
+#[tokio::test]
+async fn the_preview_names_the_read_only_notes_that_link_to_the_file() {
+    let fixture = LinksFixture::new(&[
+        ("A.md", "[[Old]]"),
+        ("Beds/B.md", "[[Old]]"),
+        ("Beds/Old.md", ""),
+        ("Old.md", ""),
+        ("Beds/C.md", "[o](../Old.md)"),
+    ]);
+    let files = ["Beds/B.md", "Beds/C.md"].map(|path| fixture.base.on_disk(path));
+    let mut permissions = fs::metadata(&files[0]).unwrap().permissions();
+    permissions.set_readonly(true);
+    for file in &files {
+        fs::set_permissions(file, permissions.clone()).unwrap();
+    }
+
+    let file = fixture
+        .links
+        .rename_preview(
+            Fixture::REPO,
+            Fixture::path("Old.md"),
+            Fixture::path("New.md"),
+        )
+        .await
+        .unwrap();
+    // A note that moves with its folder is named where it is now.
+    let folder = fixture
+        .links
+        .rename_preview(
+            Fixture::REPO,
+            Fixture::path("Beds"),
+            Fixture::path("Far/Beds"),
+        )
+        .await
+        .unwrap();
+
+    // So the temporary folder can be removed.
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    for file in &files {
+        fs::set_permissions(file, permissions.clone()).unwrap();
+    }
+    assert_eq!(file.locked, ["Beds/B.md", "Beds/C.md"]);
+    assert_eq!(folder.locked, ["Beds/C.md"]);
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn a_write_that_fails_halfway_puts_every_note_back() {

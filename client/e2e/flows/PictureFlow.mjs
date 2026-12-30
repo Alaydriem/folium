@@ -7,6 +7,8 @@ import { LargePictures } from "../lib/LargePictures.mjs";
 // file that is no picture shows the drawing of its kind.
 export class PictureFlow {
     name = "large pictures";
+    // It is heavy, so it runs only when it is named.
+    asked = true;
 
     static QUIET = 4000;
 

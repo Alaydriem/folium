@@ -4,6 +4,7 @@ import type { Snippet } from "svelte";
 import { FileImporter } from "../../js/app/files/FileImporter";
 import { FolderUses } from "../../js/app/files/FolderUses";
 import { GraphFolders } from "../../js/app/graph/GraphFolders";
+import type { LinkArrival } from "../../js/app/links/LinkArrival";
 import { LookManager } from "../../js/app/LookManager";
 import { LostText } from "../../js/app/LostText";
 import type { OpenRepos } from "../../js/app/OpenRepos";
@@ -43,6 +44,8 @@ export class ShellServices {
     readonly drag: WindowDrag | null;
     // Counts the requests to open search.
     readonly searches: Writable<number> = writable(0);
+    // What follows a folium link. The window sets it, because its question is drawn there.
+    readonly arrivals: Writable<Pick<LinkArrival, "follow"> | null> = writable(null);
     // The folder whose picker was asked for.
     readonly pickers: Writable<PickerRequest | null> = writable(null);
     // The page that the settings show.

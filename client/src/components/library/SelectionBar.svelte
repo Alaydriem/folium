@@ -43,29 +43,31 @@
         {#if sets > 0}<span class="sets">{setWords}</span>{/if}
         {#if blocked}<span class="sets" id="move-blocked">{blocked}</span>{/if}
     </div>
-    <button type="button" class="all" onclick={onall}>
-        <span class="icon"><Glyph name="task" color="currentColor" /></span>
-        <span>Select all</span>
-    </button>
-    <button
-        type="button"
-        class="move"
-        aria-haspopup="dialog"
-        aria-describedby={blocked ? "move-blocked" : undefined}
-        disabled={count === 0 || blocked !== ""}
-        onclick={onmove}
-    >
-        <Glyph name="folder" color="currentColor" />
-        <span>Move</span>
-    </button>
-    <button type="button" class="delete" disabled={count === 0} onclick={ondelete}>
-        <Glyph name="trash" color="currentColor" />
-        <span>Delete</span>
-    </button>
-    <button type="button" class="close" aria-label="Close" onclick={onclose}>
-        <Glyph name="close" color="currentColor" />
-        <span class="word">Close</span>
-    </button>
+    <div class="acts">
+        <button type="button" class="all" onclick={onall}>
+            <span class="icon"><Glyph name="task" color="currentColor" /></span>
+            <span>Select all</span>
+        </button>
+        <button
+            type="button"
+            class="move"
+            aria-haspopup="dialog"
+            aria-describedby={blocked ? "move-blocked" : undefined}
+            disabled={count === 0 || blocked !== ""}
+            onclick={onmove}
+        >
+            <Glyph name="folder" color="currentColor" />
+            <span>Move</span>
+        </button>
+        <button type="button" class="delete" disabled={count === 0} onclick={ondelete}>
+            <Glyph name="trash" color="currentColor" />
+            <span>Delete</span>
+        </button>
+        <button type="button" class="close" aria-label="Close" onclick={onclose}>
+            <Glyph name="close" color="currentColor" />
+            <span class="word">Close</span>
+        </button>
+    </div>
 </div>
 
 <style>
@@ -104,6 +106,11 @@
         overflow: hidden;
         color: var(--color-soft);
         text-overflow: ellipsis;
+    }
+
+    /* Only a phone makes a box of the buttons. */
+    .acts {
+        display: contents;
     }
 
     button {
@@ -177,17 +184,28 @@
             bottom: max(var(--size-24), var(--inset-bottom));
             left: var(--size-18);
             z-index: var(--layer-handle);
+            flex-wrap: wrap;
             gap: 0;
             height: auto;
             margin: 0;
-            padding: var(--size-8) var(--size-8) var(--size-8) var(--size-18);
+            padding: var(--size-8);
             border-radius: var(--radius-dock);
             box-shadow: var(--shadow-dock);
         }
 
+        /* The least width of the count grows with the text. Where it and the buttons do not
+           fit in one line, the buttons go under it. */
         .counts {
+            flex: 1 0 5em;
             flex-direction: column;
             gap: 0;
+            padding-left: var(--size-10);
+        }
+
+        .acts {
+            display: flex;
+            max-width: 100%;
+            margin-left: auto;
         }
 
         .sets {
@@ -195,13 +213,23 @@
         }
 
         button {
+            flex: 0 1 auto;
             flex-direction: column;
             gap: var(--size-2);
-            height: var(--size-48);
+            min-width: 0;
+            height: auto;
+            min-height: var(--size-48);
             padding: 0 var(--size-8);
             font-size: var(--type-12);
             line-height: var(--leading-18);
             font-weight: 400;
+        }
+
+        button > span:last-child {
+            max-width: 100%;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
         }
 
         .move,

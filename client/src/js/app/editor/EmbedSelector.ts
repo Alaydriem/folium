@@ -1,24 +1,32 @@
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import { Prec, type Extension } from "@codemirror/state";
+import { Prec, type Extension, type Line } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { mount, unmount } from "svelte";
-import RemoveButton from "../../../components/editor/RemoveButton.svelte";
+import EmbedTools from "../../../components/editor/EmbedTools.svelte";
 import { LongPress } from "../overlay/LongPress";
+import { BlockDrag } from "./BlockDrag";
+import { BlockMove } from "./BlockMove";
 import { EmbedArrow } from "./EmbedArrow";
-import { EmbedBlocks } from "./EmbedBlocks";
 import type { EditorMenu } from "./EditorMenu";
+import type { EmbedBlocks } from "./EmbedBlocks";
+import type { EmbedCardTools } from "./EmbedCardTools";
 import type { EmbedFrames } from "./EmbedFrames";
 import { EmbedSelection } from "./EmbedSelection";
 
-/** Selects a picture or a page of a note with a click, and removes it from the note. */
+/** Selects a picture or a page of a note with a click, moves it, and removes it. */
 export class EmbedSelector {
     // What a drag of a selected picture carries. No file and no text of another program has it.
     static readonly DRAG = "application/x-folium-embed";
 
+    // The controls would cover a picture that is less wide, so they stand beside it.
+    private static readonly SMALL = 200;
+
     // The pictures and cards that already listen.
     #wired = new WeakSet<HTMLElement>();
-    #button: { host: HTMLElement; component: Record<string, unknown> } | null = null;
+    // The picture under the mouse.
+    #over: HTMLElement | null = null;
+    #tools: { box: HTMLElement; component: Record<string, unknown> } | null = null;
 
     constructor(
         private readonly blocks: EmbedBlocks,
@@ -69,9 +77,9 @@ export class EmbedSelector {
             this.#wireCard(view, card.element);
             const on = page?.embed.target === card.target && ordinal === card.ordinal;
             card.element.classList.toggle("cm-selected", on);
-            if (on) host = card.element;
         }
-        this.#offer(view, view.state.readOnly ? null : host);
+        const over = this.#over?.isConnected ? this.#over : null;
+        this.#offer(view, view.state.readOnly ? null : (over ?? host));
     }
 
     /** Takes the selected one out of the note, with its line when it stands alone. */
@@ -112,7 +120,7 @@ export class EmbedSelector {
         return true;
     }
 
-    // Moves the selected picture: a line of its own stays one, and a mark stays in running text.
+    // Moves the selected picture in running text. One on its own line has `BlockDrag`.
     #drop(view: EditorView, event: DragEvent): boolean {
         if (!EmbedSelector.#carries(event)) return false;
         // The page around the text would take the drop for a file.
@@ -121,37 +129,17 @@ export class EmbedSelector {
         const selected = EmbedSelection.at(state);
         if (!selected || state.readOnly) return true;
         const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
-        const text = state.sliceDoc(selected.from, selected.to);
-        let { from, to } = selected;
-        let place = at;
-        let insert = text;
-        let start = 0;
-        if (selected.block) {
-            const line = state.doc.lineAt(from);
-            const target = state.doc.lineAt(at);
-            if (target.number === line.number || EmbedBlocks.inCode(state, target.from)) {
-                return true;
-            }
-            const down = target.number > line.number;
-            place = down ? target.to : target.from;
-            insert = down ? `\n${text}` : `${text}\n`;
-            start = down ? 1 : 0;
-            if (line.number < state.doc.lines) {
-                [from, to] = [line.from, line.to + 1];
-            } else {
-                [from, to] = [line.from - 1, line.to];
-            }
-        } else if (at >= from && at <= to) {
-            return true;
-        }
+        const { from, to } = selected;
+        if (selected.block || (at >= from && at <= to)) return true;
+        const insert = state.sliceDoc(from, to);
         const changes = state.changes([
             { from, to },
-            { from: place, insert },
+            { from: at, insert },
         ]);
-        const head = changes.mapPos(place, -1) + start;
+        const head = changes.mapPos(at, -1);
         view.dispatch({
             changes,
-            selection: { anchor: head, head: head + text.length },
+            selection: { anchor: head, head: head + insert.length },
             annotations: isolateHistory.of("full"),
             userEvent: "rearrange.embed",
             scrollIntoView: true,
@@ -188,6 +176,18 @@ export class EmbedSelector {
         return Math.abs(here.top - edge.top) <= (here.bottom - here.top) / 2;
     }
 
+    /** What the head of the card of a page offers, or null in a note that is only read. */
+    cardTools(view: EditorView, element: HTMLElement): EmbedCardTools | null {
+        if (view.state.readOnly) return null;
+        return {
+            grip: (handle) => BlockDrag.handle(handle, view, () => this.#cardMove(view, element)),
+            onremove: () => {
+                this.#selectCard(view, element);
+                this.remove(view);
+            },
+        };
+    }
+
     destroy(): void {
         this.#withdraw();
     }
@@ -221,12 +221,24 @@ export class EmbedSelector {
     }
 
     #selectCard(view: EditorView, element: HTMLElement): void {
+        const line = this.#cardLine(view, element);
+        if (line) this.#select(view, line.from, line.to);
+    }
+
+    #cardLine(view: EditorView, element: HTMLElement): Line | null {
         const card = this.frames.cards().find((found) => found.element === element);
-        if (!card) return;
-        const at = this.blocks.pages(view.state, card.target)[card.ordinal];
-        if (at === undefined) return;
-        const line = view.state.doc.lineAt(at);
-        this.#select(view, line.from, line.to);
+        const at = card && this.blocks.pages(view.state, card.target)[card.ordinal];
+        return at === undefined ? null : view.state.doc.lineAt(at);
+    }
+
+    #cardMove(view: EditorView, element: HTMLElement): BlockMove | null {
+        const line = this.#cardLine(view, element);
+        return line && BlockMove.embed(view.state, line.number);
+    }
+
+    #pictureMove(view: EditorView, box: HTMLElement): BlockMove | null {
+        const line = view.state.doc.lineAt(view.posAtDOM(box));
+        return BlockMove.embed(view.state, line.number);
     }
 
     #wirePicture(view: EditorView, box: HTMLElement): void {
@@ -239,11 +251,16 @@ export class EmbedSelector {
             this.#selectPicture(view, box);
         });
         // A finger that stays on a picture asks for its menu, so only a mouse or a pen drags.
+        const block = box.closest(".cm-embed") !== null;
         box.addEventListener("pointerdown", (event) => {
-            box.draggable =
-                event.pointerType !== "touch" &&
-                box.classList.contains("cm-selected") &&
-                !view.state.readOnly;
+            const mouse = event.pointerType !== "touch";
+            if (block) {
+                if (!mouse || event.button !== 0 || EmbedSelector.#onControl(event)) return;
+                const move = this.#pictureMove(view, box);
+                if (move) BlockDrag.start(view, move, event);
+                return;
+            }
+            box.draggable = mouse && box.classList.contains("cm-selected") && !view.state.readOnly;
         });
         box.addEventListener("dragstart", (event) => {
             const selected = EmbedSelection.at(view.state);
@@ -254,6 +271,13 @@ export class EmbedSelector {
                 view.state.sliceDoc(selected.from, selected.to),
             );
         });
+        const hover = (over: HTMLElement | null) => (event: PointerEvent) => {
+            if (event.pointerType === "touch") return;
+            this.#over = over;
+            this.show(view);
+        };
+        box.addEventListener("pointerenter", hover(box));
+        box.addEventListener("pointerleave", hover(null));
         this.#wireMenu(view, box, () => this.#selectPicture(view, box));
     }
 
@@ -289,20 +313,29 @@ export class EmbedSelector {
         return !!(event.target as Element).closest("button:not(.cover)");
     }
 
-    #offer(view: EditorView, host: HTMLElement | null): void {
-        const button = this.#button;
-        if (button && button.host === host && host.querySelector(":scope > .cm-remove")) return;
+    #offer(view: EditorView, box: HTMLElement | null): void {
+        const tools = this.#tools;
+        if (tools && tools.box === box && box.querySelector(":scope > .cm-embed-tools")) return;
         this.#withdraw();
-        if (!host) return;
-        const component = mount(RemoveButton, {
-            target: host,
-            props: { onremove: () => void this.remove(view) },
+        if (!box) return;
+        const grip = (element: HTMLElement) =>
+            BlockDrag.handle(element, view, () => this.#pictureMove(view, box));
+        const component = mount(EmbedTools, {
+            target: box,
+            props: {
+                grip: box.closest(".cm-embed") ? grip : undefined,
+                beside: box.clientWidth < EmbedSelector.SMALL,
+                onremove: () => {
+                    this.#selectPicture(view, box);
+                    this.remove(view);
+                },
+            },
         });
-        this.#button = { host, component };
+        this.#tools = { box, component };
     }
 
     #withdraw(): void {
-        if (this.#button) void unmount(this.#button.component);
-        this.#button = null;
+        if (this.#tools) void unmount(this.#tools.component);
+        this.#tools = null;
     }
 }

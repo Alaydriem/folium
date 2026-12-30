@@ -14,6 +14,8 @@ switch ($Do) {
     }
     # Minimized as by the desktop key, which tells the window nothing but its new size.
     "minimize" { $null = [Own]::ShowWindow($window, 6) }
+    # To another place, without the focus.
+    "move" { $null = [Own]::SetWindowPos($window, $none, 140, 90, 1240, 760, 0x14) }
     # WM_SYSCOMMAND with SC_MINIMIZE: a click on the button in the taskbar.
     "taskbar" { $null = [Own]::PostMessage($window, 0x112, [IntPtr]0xF020, $none) }
     "look" {

@@ -6,11 +6,15 @@ pub mod host_type;
 pub(crate) mod ios;
 pub mod ios_task_id;
 pub mod job_runs;
+pub mod link_door;
+pub mod link_request;
 pub mod memory_host;
 pub mod open_request;
 
 pub use host_type::SyncHostType;
 pub use ios_task_id::IosTaskId;
 pub use job_runs::JobRuns;
+pub use link_door::LinkDoor;
+pub use link_request::LinkRequest;
 pub use memory_host::MemoryHost;
 pub use open_request::OpenRequest;

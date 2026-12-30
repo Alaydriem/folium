@@ -73,4 +73,9 @@ export class ApiEvents {
     onOpenSync(handler: () => void): Promise<UnlistenFn> {
         return listen("open-sync", () => handler());
     }
+
+    /** A link from another app waits for the page. */
+    onOpenLink(handler: () => void): Promise<UnlistenFn> {
+        return listen("open-link", () => handler());
+    }
 }

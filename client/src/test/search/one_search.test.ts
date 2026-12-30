@@ -10,6 +10,11 @@ const ALLOWED: { file: string; holds: string }[] = [
     { file: "js/app/search/TypedMarks.ts", holds: 'unit.normalize("NFD")' },
     // The names of operating systems, not words that a person typed.
     { file: "js/app/utils/PlatformDetector.ts", holds: 'typeStr.includes("' },
+    { file: "js/app/utils/PlatformDetector.ts", holds: '["windows", "macos"].includes(' },
+    // The ending of a kind of code, such as "py", in the list of its language.
+    { file: "js/app/editor/NoteMarkdown.ts", holds: "language.extensions.includes(ending)" },
+    // The ending of a file, such as "py", in the list of endings that hold text.
+    { file: "js/app/files/TextEndings.ts", holds: "TextEndings.ENDINGS.includes(" },
 ];
 
 // The sources of the page. Another folder can be given, to see the guard fail on a broken copy.

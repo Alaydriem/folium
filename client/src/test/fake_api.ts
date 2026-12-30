@@ -21,11 +21,13 @@ import type {
     HiddenGroup,
     HistoryEntry,
     Link,
+    LinkAnswer,
     LookData,
     MergeOutcome,
     MergeRequest,
     NoteDates,
     NoteLinks,
+    OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
     VersionPlace,
@@ -51,6 +53,7 @@ import type {
     WaitingRepo,
 } from "../js/bindings";
 import type { Api } from "../js/app/services/Api";
+import { TextEndings } from "../js/app/files/TextEndings";
 import { FakeApiEvents } from "./fake_api_events";
 import type { FakeFile } from "./fake_file";
 import { FakeLinks } from "./fake_links";
@@ -64,6 +67,9 @@ export class FakeApi implements Api {
     private readonly repos = new Map<string, FakeRepo>();
     private readonly storage = new Map<string, string>();
     noticesAsked = 0;
+    // The answer to the link that waits for the page, and how often the page asked for it.
+    openLink: LinkAnswer | null = null;
+    linkTakes = 0;
     private tapped: string | null = null;
     private readonly troubles = new Map<string, SyncTrouble>();
     private settings: AppSettings = {
@@ -227,6 +233,17 @@ export class FakeApi implements Api {
 
     async askNotices(): Promise<void> {
         this.noticesAsked += 1;
+    }
+
+    async takeOpenLink(): Promise<LinkAnswer | null> {
+        this.linkTakes += 1;
+        const link = this.openLink;
+        this.openLink = null;
+        return link;
+    }
+
+    async findLink(): Promise<LinkAnswer> {
+        return this.openLink ?? { kind: "Unreadable" };
     }
 
     async listRepos(): Promise<Repo[]> {
@@ -559,7 +576,7 @@ export class FakeApi implements Api {
                 !this.isWithin(link.from_path, from) && this.rewritten(link, from, to) !== link.raw,
         );
         const others = [...new Set(changed.map((link) => link.from_path))];
-        return { from, to, notes, links: links.length, others, unread: [] };
+        return { from, to, notes, links: links.length, others, locked: [], unread: [] };
     }
 
     /** The link as it reads after the move: a path follows, and a name alone only a new name. */
@@ -642,6 +659,10 @@ export class FakeApi implements Api {
     async revealEntry(): Promise<void> {}
 
     async openExternal(): Promise<void> {}
+
+    async openWith(): Promise<OpenWithOutcome> {
+        return { kind: "Opened" };
+    }
 
     async noteLinks(repoId: string, path: string): Promise<NoteLinks> {
         const all = this.links(repoId);
@@ -1083,6 +1104,12 @@ export class FakeApi implements Api {
         return { url, external: this.settings.external_content, restart: false };
     }
 
+    async textHead(repoId: string, path: string): Promise<string | null> {
+        const { text } = this.existing(repoId, path);
+        if (text.includes("\0")) return null;
+        return text.split(/\r?\n/).slice(0, 30).join("\n");
+    }
+
     /** The fake takes no pictures. */
     async artifactPreview(): Promise<string | null> {
         return null;
@@ -1277,7 +1304,8 @@ export class FakeApi implements Api {
         if (path.endsWith(".md")) return "Note";
         if (path.endsWith(".html")) return "Artifact";
         if (/\.(png|jpe?g|gif|webp|svg)$/i.test(path)) return "Image";
-        return path.endsWith(".pdf") ? "Pdf" : "Other";
+        if (path.endsWith(".pdf")) return "Pdf";
+        return TextEndings.holds(path) ? "Text" : "Other";
     }
 
     private row(path: string, kind: EntryKind, modified: number, notes: number): TreeEntry {

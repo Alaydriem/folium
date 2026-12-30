@@ -42,7 +42,9 @@ export class LinkAt {
                 if (address) {
                     const whole = node.name === "URL" && node.parent.name === "Link";
                     const outer = whole ? node.parent : node;
-                    const target = state.sliceDoc(address.from, address.to);
+                    // An address with spaces stands between angle brackets, which are no part of it.
+                    const written = state.sliceDoc(address.from, address.to);
+                    const target = written.replace(/^<(folium:.*)>$/i, "$1");
                     const web = /^([a-z][a-z0-9+.-]+:|www\.)/i.test(target);
                     const text = state.sliceDoc(outer.from, outer.to);
                     const label = /^\[([^\]]*)\]/.exec(text)?.[1] ?? target;

@@ -1,6 +1,7 @@
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { writable, type Readable, type Writable } from "svelte/store";
+import { CodeBlock } from "./CodeBlock";
 import type { EditorMenu } from "./EditorMenu";
 import { EmbedSelection } from "./EmbedSelection";
 import type { FormatBarView } from "./FormatBarView";
@@ -34,7 +35,7 @@ export class FormatBarState {
         readonly menu: EditorMenu,
     ) {
         this.#focused = editor.hasFocus;
-        this.#now = { state: editor.state, shown: false, touch: false };
+        this.#now = { state: editor.state, shown: false, code: false, touch: false };
         this.store = writable(this.#now);
         this.view = { subscribe: this.store.subscribe };
         this.#listen(editor.dom, "focusin", () => this.#focus(true));
@@ -99,7 +100,8 @@ export class FormatBarState {
 
     #key(event: KeyboardEvent): void {
         if (event.key.startsWith("Arrow")) this.#touch = false;
-        if (!this.#now.shown) return;
+        // The keys are those of a bar that can be seen.
+        if (!this.#now.shown || this.#now.code) return;
         if (event.key === "Escape") {
             this.#dismissed = true;
             this.#tell();
@@ -123,7 +125,8 @@ export class FormatBarState {
         this.#stop();
         // Nothing is told while a person only types.
         if (!shown && !this.#now.shown) return;
-        this.#now = { state, shown, touch: this.#touch };
+        const code = shown && FormatBarState.#inCode(state);
+        this.#now = { state, shown, code, touch: this.#touch };
         this.store.set(this.#now);
     }
 
@@ -151,6 +154,13 @@ export class FormatBarState {
         if (main.empty || ranges.length > 1 || state.readOnly) return false;
         if (EmbedSelection.at(state)) return false;
         return /\S/.test(state.sliceDoc(main.from, main.to));
+    }
+
+    static #inCode(state: EditorState): boolean {
+        const { from, to } = state.selection.main;
+        // Found from the end: a selection from a line start begins before an indented fence.
+        const block = CodeBlock.at(state, to);
+        return block !== null && from >= state.doc.lineAt(block.from).from && to <= block.to;
     }
 
     #listen(on: EventTarget, name: string, run: (event: Event) => void, capture = false): void {

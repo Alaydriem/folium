@@ -204,7 +204,8 @@ describe("picking in the library", () => {
 
         await fireEvent.contextMenu(await card("Clay pots"));
         const all = labels(made);
-        expect(all.indexOf("Select")).toBe(all.indexOf("Copy link") + 1);
+        expect(all.indexOf("Copy link for other apps")).toBe(all.indexOf("Copy link") + 1);
+        expect(all.indexOf("Select")).toBe(all.indexOf("Copy link for other apps") + 1);
         expect(all.indexOf("Open its folder")).toBe(all.indexOf("Move to...") + 1);
         choose(made, "Select");
 

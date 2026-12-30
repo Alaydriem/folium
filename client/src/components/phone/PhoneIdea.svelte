@@ -13,6 +13,7 @@
     import RepoSign from "../look/parts/RepoSign.svelte";
     import { RepoDye } from "../repos/RepoDye";
     import { RepoMark } from "../shell/RepoMark";
+    import { NotebookChoice } from "../shell/NotebookChoice";
     import { ShellContext } from "../shell/ShellContext";
     import { PhoneContext } from "./PhoneContext";
     import { PhoneIdeaDraft } from "./PhoneIdeaDraft";
@@ -27,14 +28,17 @@
     const { repos, current } = services.repos;
     const phone = PhoneContext.find();
 
-    // The notebook used last, or else one whose folder is there.
+    // An idea has to go somewhere, also when no notebook is shown or open.
     function first(): string {
-        const there = get(repos).filter((repo) => !repo.missing);
-        const shown = get(services.shown.shown).filter((repo) => !repo.missing);
+        const all = get(repos);
         const last = get(current);
-        return (
-            there.find((repo) => repo.id === last)?.id ?? shown[0]?.id ?? there[0]?.id ?? last ?? ""
+        const picked = NotebookChoice.of(
+            all,
+            last,
+            get(services.shown.shown),
+            get(services.opened.open),
         );
+        return picked ?? all.find((repo) => !repo.missing)?.id ?? last ?? "";
     }
 
     let chosen = $state(first());
@@ -246,7 +250,13 @@
     onDestroy(() => {
         stop();
         unguard?.();
-        void ready.then(() => made?.close()).catch(() => {});
+        // A link can take the page away with no question, so a text that is not saved is offered.
+        void ready
+            .then(() => made?.close())
+            .catch(() => {
+                if (!text.trim()) return;
+                return services.lost.offer(chosen, made?.path ?? "", "The idea", text);
+            });
     });
 </script>
 

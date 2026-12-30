@@ -1,7 +1,9 @@
 <script lang="ts">
+    import { CodeKeysState } from "../../js/app/code/CodeKeysState";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { FormatBarState } from "../../js/app/editor/FormatBarState";
+    import CodeKeys from "../look/panels/CodeKeys.svelte";
     import EditBar from "../look/panels/EditBar.svelte";
     import FormatTools from "../look/panels/FormatTools.svelte";
     import PhoneDock from "../look/panels/PhoneDock.svelte";
@@ -15,7 +17,7 @@
     interface Props {
         // Nothing when the files show.
         target: TabTarget | null;
-        // The text of a note has the focus, so the keyboard is up.
+        // The text of a note or of code has the focus, so the keyboard is up.
         editing: boolean;
         // The keyboard lies over the lower part of the window.
         raised?: boolean;
@@ -26,6 +28,8 @@
     const shell = phone.state;
     const graphs = NoteGraphRequests.shared.open;
     const { current } = FormatBarState;
+    const { current: keys } = CodeKeysState;
+    const canUndo = $derived($keys?.canUndo);
     const dragView = TreeDrag.shared.view;
     const format = $derived($current?.view);
     // The graph of a note lies over its text, so there is no text to tap.
@@ -87,6 +91,12 @@
         </div>
     {:else if !covered}
         <PhoneFoot repoId={target.repoId} path={target.path ?? ""} />
+    {/if}
+{:else if target?.kind === "code"}
+    {#if editing && $keys}
+        <div class={["edit", { raised }]} data-bar="edit">
+            <CodeKeys canUndo={$canUndo} onkey={(key) => $keys.press(key)} />
+        </div>
     {/if}
 {:else if !target || target.kind === "library" || target.kind === "graph"}
     <div class="dock" data-bar="dock">

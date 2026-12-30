@@ -1,4 +1,6 @@
-use folium_lib::host::{IosTaskId, JobRuns};
+use common::structs::AppEvent;
+use folium_lib::events::EventBus;
+use folium_lib::host::{IosTaskId, JobRuns, LinkRequest};
 
 // iOS code is not built here, so these rules are read in the files.
 const PLIST: &str = include_str!("../Info.ios.plist");
@@ -71,4 +73,63 @@ fn an_ended_job_leaves_no_stop_behind() {
     runs.end("job");
 
     assert!(!runs.begin("job").is_stopped());
+}
+
+// The waiting link is one for the whole program. Each test runs in a process of its own.
+mod link_request {
+    use super::{AppEvent, EventBus, LinkRequest};
+
+    const WATER: &str = "folium://notebook/Garden/f/Water%20plan.md";
+    const BEDS: &str = "folium://notebook/Garden/f/Beds/Tomatoes.md";
+
+    #[test]
+    fn a_link_is_taken_one_time() {
+        LinkRequest::put(WATER.to_string());
+
+        assert_eq!(LinkRequest::take().as_deref(), Some(WATER));
+        assert_eq!(LinkRequest::take(), None);
+    }
+
+    #[test]
+    fn of_two_links_the_last_one_counts() {
+        LinkRequest::put(WATER.to_string());
+        LinkRequest::put(BEDS.to_string());
+
+        assert_eq!(LinkRequest::take().as_deref(), Some(BEDS));
+        assert_eq!(LinkRequest::take(), None);
+    }
+
+    #[test]
+    fn a_link_that_comes_while_the_page_listens_tells_it() {
+        let events = EventBus::new();
+        let mut heard = events.subscribe();
+        LinkRequest::listen(events);
+
+        LinkRequest::put(WATER.to_string());
+
+        assert_eq!(heard.try_recv().ok(), Some(AppEvent::OpenLink));
+    }
+
+    // The page says that it cannot read it.
+    #[test]
+    fn a_text_that_is_no_link_is_kept_too() {
+        LinkRequest::put("folium://elsewhere".to_string());
+
+        assert_eq!(LinkRequest::take().as_deref(), Some("folium://elsewhere"));
+    }
+
+    #[test]
+    fn a_text_over_8_kb_is_dropped() {
+        let events = EventBus::new();
+        let mut heard = events.subscribe();
+        LinkRequest::listen(events);
+        let full = "a".repeat(8 * 1024);
+        LinkRequest::put(full.clone());
+        let _ = heard.try_recv();
+
+        LinkRequest::put("a".repeat(8 * 1024 + 1));
+
+        assert!(heard.try_recv().is_err());
+        assert_eq!(LinkRequest::take(), Some(full));
+    }
 }

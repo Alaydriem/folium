@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/sve
 import { tick } from "svelte";
 import { get } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GlyphPaths } from "../../components/look/parts/GlyphPaths";
 import { PhoneShell } from "../../components/phone/PhoneShell";
 import AppShell from "../../components/shell/AppShell.svelte";
 import DragLabel from "../../components/shell/DragLabel.svelte";
@@ -84,24 +85,16 @@ describe("the files page of a phone", () => {
         expect(noRow("plan")).toBeNull();
     });
 
-    it("does not open a hidden notebook", async () => {
-        await world.services.shown.toggle(shed);
-        show();
-
-        await fireEvent.click(notebook());
-
-        expect(get(world.services.opened.open)).not.toContain(shed);
-        expect(noRow("Tools")).toBeNull();
-    });
-
     it("says under a name only what needs the person", async () => {
         show();
         const block = () => notebook().closest("[data-block]")!;
         // Shed has no address, so its line says so.
-        expect(block()).toHaveTextContent(/^Shed\s*Only on this device\s*Set up sync$/);
+        const local = /^Shed\s*Only on this device\s*Set up sync$/;
+        expect(block()).toHaveTextContent(local);
 
         await fireEvent.click(screen.getByRole("button", { name: "Hide Shed" }));
-        await waitFor(() => expect(block()).toHaveTextContent(/^Shed\s*Hidden$/));
+        await screen.findByRole("button", { name: "Show Shed" });
+        expect(block()).toHaveTextContent(local);
 
         world.api.setSyncState(shed, { kind: "Failed", message: "no", needs_token: true });
         await waitFor(() => expect(block()).toHaveTextContent(/^Shed\s*token needed$/));
@@ -152,6 +145,35 @@ describe("the files page of a phone", () => {
         await fireEvent.contextMenu(row("plan"));
         expect(labels()).toContain("Pin");
         expect(row("plan")).not.toHaveAttribute("draggable", "true");
+    });
+
+    it("gives a text file the sign of code, and a plain one that of a list", async () => {
+        add("Projects/water.py");
+        add("Projects/order.txt");
+        add("Projects/run.log");
+        await open("Projects");
+        show();
+        const drawn = (name: string) => row(name).querySelector("svg path")!.getAttribute("d");
+
+        expect(drawn("water.py")).toBe(GlyphPaths.all.angles);
+        expect(drawn("order.txt")).toBe(GlyphPaths.all.list);
+        expect(drawn("run.log")).toBe(GlyphPaths.all.list);
+    });
+
+    it("opens nothing for a pinned file that Folium cannot open", async () => {
+        add("box.zip");
+        await world.api.setPin(shed, "box.zip", true);
+        await world.services.tree.load(shed);
+        const outside = vi.spyOn(world.api, "openExternal");
+        show();
+        const pinned = within(await screen.findByRole("group", { name: "Pinned" }));
+        const file = await pinned.findByRole("button", { name: "box.zip" });
+
+        await fireEvent.click(file);
+
+        expect(file).toHaveClass("quiet");
+        expect(outside).not.toHaveBeenCalled();
+        expect(place()).toEqual({ view: "files" });
     });
 
     const touch = async (name: string, type: string, y: number) => {
@@ -380,13 +402,13 @@ describe("the files page of a phone", () => {
         expect(await screen.findByRole("treeitem", { name: "plan" })).toBeInTheDocument();
     });
 
-    it("shows a hidden notebook before it shows its file", async () => {
+    it("opens a hidden notebook to show its file, and leaves it hidden", async () => {
         await world.services.shown.toggle(shed);
         await containing("Projects/plan.md");
         show();
 
         expect(await screen.findByRole("treeitem", { name: "plan" })).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Hide Shed" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Show Shed" })).toBeInTheDocument();
     });
 
     it("keeps the rows in place while a note lies over them", async () => {

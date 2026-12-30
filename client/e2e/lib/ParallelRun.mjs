@@ -140,7 +140,7 @@ export class ParallelRun {
         for (let at = 0; at < side.length; at++) {
             ports.push(await Ports.take(ParallelRun.FIRST_PORT + at));
         }
-        await Promise.all(side.map((name, at) => this.group(name, ports[at])));
+        await Groups.sideBySide(side, (name, at) => this.group(name, ports[at]));
         for (const name of Groups.names(Groups.ALONE)) {
             await this.group(name, await Ports.take(ParallelRun.FIRST_PORT));
         }

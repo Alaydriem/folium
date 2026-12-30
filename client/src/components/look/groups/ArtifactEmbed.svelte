@@ -9,10 +9,13 @@
         place?: string;
         onreload?: () => void;
         onexpand?: () => void;
+        // Makes a handle of the element that it gets.
+        grip?: (element: HTMLElement) => void;
+        onremove?: () => void;
         // The page itself, under the bar.
         children?: Snippet;
     }
-    let { title = "", place = "", onreload, onexpand, children }: Props = $props();
+    let { title = "", place = "", onreload, onexpand, grip, onremove, children }: Props = $props();
 </script>
 
 <div class="embed">
@@ -20,12 +23,24 @@
         <Glyph name="artifact" color="var(--color-clay)" />
         <span class="title">{title}</span>
         <span class="place">{place}</span>
+        {#if grip}
+            <span class="grip" {@attach grip}>
+                <RoundButton aria-label="Move" title="Move">
+                    {#snippet icon()}<Glyph name="grip" />{/snippet}
+                </RoundButton>
+            </span>
+        {/if}
         <RoundButton aria-label="Reload" onclick={onreload}>
             {#snippet icon()}<Glyph name="sync" />{/snippet}
         </RoundButton>
         <RoundButton aria-label="Expand" onclick={onexpand}>
             {#snippet icon()}<Glyph name="expand" />{/snippet}
         </RoundButton>
+        {#if onremove}
+            <RoundButton aria-label="Remove from note" title="Remove from note" onclick={onremove}>
+                {#snippet icon()}<Glyph name="trash" />{/snippet}
+            </RoundButton>
+        {/if}
     </div>
     {@render children?.()}
 </div>
@@ -51,6 +66,11 @@
         padding: 0 var(--size-12) 0 var(--size-18);
         font-size: var(--type-13);
         line-height: var(--leading-20);
+    }
+
+    .grip :global(button) {
+        cursor: grab;
+        touch-action: none;
     }
 
     .title {

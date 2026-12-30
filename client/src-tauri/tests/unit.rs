@@ -10,3 +10,4 @@ mod sync_core;
 #[cfg(feature = "test-instance")]
 mod test_instance;
 mod tray;
+mod window;

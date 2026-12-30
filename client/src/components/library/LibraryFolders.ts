@@ -1,3 +1,4 @@
+import { CodeLanguage } from "../../js/app/code/CodeLanguage";
 import type { ArtifactItem, EntryKind, SetLook } from "../../js/bindings";
 import { TabLook } from "../shell/TabLook";
 import { ArtifactSets } from "./ArtifactSets";
@@ -63,6 +64,33 @@ export class LibraryFolders {
         return /.\.md$/i.test(folder) ? folder.slice(0, -3) : null;
     }
 
+    // A text file with a language. Other text files show nowhere in the library.
+    static isCode(item: ArtifactItem): boolean {
+        if (item.kind !== "Text") return false;
+        return CodeLanguage.of(item.path.slice(item.path.lastIndexOf("/") + 1)) !== null;
+    }
+
+    // The files that a filter chooses from: the code files, or all that is no text file.
+    static of(items: ArtifactItem[], kind: LibraryView["kind"]): ArtifactItem[] {
+        return kind === "Text"
+            ? items.filter((item) => LibraryFolders.isCode(item))
+            : items.filter((item) => item.kind !== "Text");
+    }
+
+    // Whether the folder has a file of this filter, at any depth.
+    static holds(items: ArtifactItem[], folder: string, kind: LibraryView["kind"]): boolean {
+        return LibraryFolders.of(items, kind).some(
+            (item) =>
+                (kind === "all" || item.kind === kind) &&
+                LibraryFolders.within(LibraryFolders.folder(item.path), folder),
+        );
+    }
+
+    // Whether `folder` is `chosen` or below it. Every folder is below the empty one.
+    private static within(folder: string, chosen: string): boolean {
+        return !chosen || folder === chosen || folder.startsWith(`${chosen}/`);
+    }
+
     // `keys` holds the paths that the words of the view find. Null without words.
     static show(
         items: ArtifactItem[],
@@ -70,11 +98,10 @@ export class LibraryFolders {
         sets: Record<string, SetLook | undefined> = {},
         keys: Set<string> | null = null,
     ): LibraryEntry[] {
-        const within = (folder: string) =>
-            !view.folder || folder === view.folder || folder.startsWith(`${view.folder}/`);
+        const within = (folder: string) => LibraryFolders.within(folder, view.folder);
         const ofKind = (item: ArtifactItem) => view.kind === "all" || item.kind === view.kind;
         const found = (item: ArtifactItem) => keys === null || keys.has(item.path);
-        return ArtifactSets.group(items, sets, view.folder)
+        return ArtifactSets.group(LibraryFolders.of(items, view.kind), sets, view.folder)
             .filter((entry) => {
                 if (!ArtifactSets.isSet(entry)) {
                     const folder = LibraryFolders.folder(entry.path);

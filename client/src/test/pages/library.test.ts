@@ -8,6 +8,7 @@ import { LibraryManager } from "../../js/app/LibraryManager";
 import type { ArtifactItem } from "../../js/bindings";
 import { FakeApi } from "../fake_api";
 import { World } from "../shell/world";
+import { CodeColorProbe } from "../code_colors";
 import Harness from "./Harness.svelte";
 
 function link(from_path: string, to_path: string) {
@@ -226,6 +227,194 @@ describe("library page", () => {
         entries.find((entry) => entry.label === "Beds")!.pick();
         await vi.waitFor(() => expect(card("Clock, Tools")).toBeNull());
         expect(card("Bed map, Beds")).not.toBeNull();
+    });
+});
+
+describe("code files in the library", () => {
+    const WATER = "# Which beds wait for water.\nimport json\n\nDRY_DAYS = 3\n";
+
+    beforeEach(async () => {
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(private readonly report: (entries: object[]) => void) {}
+                observe(): void {
+                    this.report([{ isIntersecting: true }]);
+                }
+                disconnect(): void {}
+            },
+        );
+        await World.clear();
+    });
+    afterEach(() => void vi.unstubAllGlobals());
+
+    // The files of the sample notebook are replaced by made-up ones of the garden.
+    async function garden(files: Record<string, string>) {
+        const world = new World();
+        for (const { path } of await world.api.listArtifacts("sample")) {
+            await world.api.deleteEntry("sample", path);
+        }
+        for (const [path, text] of Object.entries(files)) {
+            world.api.changeOnDisk("sample", path, text);
+        }
+        void world.services.repos.start();
+        render(Harness, {
+            props: {
+                services: world.services,
+                screen: LibraryScreen,
+                props: { repoId: "sample", path: "", active: true },
+            },
+        });
+        return world;
+    }
+
+    const FILES = {
+        "Beds/Bed map.html": "page",
+        "Tools/water.py": WATER,
+        "Tools/seed order.txt": "thyme",
+    };
+    const chip = (name: string) => screen.queryByRole("button", { name });
+    const showCode = async () =>
+        fireEvent.click(await screen.findByRole("button", { name: "Code" }));
+    const cards = () =>
+        [...document.querySelectorAll(".artifact-card")].map(
+            (one) => one.getAttribute("aria-label")!.split(",")[0],
+        );
+
+    it("keeps code out of All, and shows under Code only files with a language", async () => {
+        await garden(FILES);
+        await screen.findByRole("button", { name: "Bed map, Beds" });
+        expect(cards()).toEqual(["Bed map"]);
+        await showCode();
+        await vi.waitFor(() => expect(cards()).toEqual(["water.py"]));
+        await fireEvent.click(chip("Pages")!);
+        expect(cards()).toEqual(["Bed map"]);
+    });
+
+    it("has the filters in this order", async () => {
+        await garden(FILES);
+        await screen.findByRole("button", { name: "Code" });
+        const names = ["All", "Pages", "Pictures", "Code", "Documents"];
+        const found = screen
+            .getAllByRole("button")
+            .map((one) => one.textContent!.trim())
+            .filter((text) => names.includes(text));
+        expect(found).toEqual(names);
+    });
+
+    it("has no Code filter without a file that has a language", async () => {
+        await garden({ "Beds/Bed map.html": "page", "Tools/seed order.txt": "thyme" });
+        await screen.findByRole("button", { name: "Bed map, Beds" });
+        expect(chip("Code")).toBeNull();
+    });
+
+    it("shows All again when the last code file is gone", async () => {
+        const world = await garden(FILES);
+        await showCode();
+        await screen.findByRole("button", { name: "water.py, Tools" });
+        await world.api.deleteEntry("sample", "Tools/water.py");
+
+        await screen.findByRole("button", { name: "Bed map, Beds" });
+        expect(chip("Code")).toBeNull();
+        expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("shows the first lines with their colors, and reads them again after a change", async () => {
+        const world = await garden(FILES);
+        await showCode();
+        const water = await screen.findByRole("button", { name: "water.py, Tools" });
+        await vi.waitFor(() => {
+            expect(water.querySelector("pre")).toHaveTextContent("# Which beds wait for water.");
+            const word = [...water.querySelectorAll("pre span")].find(
+                (one) => one.textContent === "import",
+            );
+            expect(word?.className).toBeTruthy();
+        });
+        expect(water.querySelector("pre")!.textContent).toBe(WATER);
+
+        world.api.changeOnDisk("sample", "Tools/water.py", "import csv\n");
+
+        await vi.waitFor(() =>
+            expect(water.querySelector("pre")!.textContent).toBe("import csv\n"),
+        );
+    });
+
+    it("does not read a file again when its card comes back into view", async () => {
+        const reports: ((entries: object[]) => void)[] = [];
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(private readonly report: (entries: object[]) => void) {}
+                observe(): void {
+                    reports.push(this.report);
+                    this.report([{ isIntersecting: true }]);
+                }
+                disconnect(): void {}
+            },
+        );
+        const world = await garden(FILES);
+        const read = vi.spyOn(world.api, "textHead");
+        await showCode();
+        const water = await screen.findByRole("button", { name: "water.py, Tools" });
+        await vi.waitFor(() => expect(water.querySelector("pre")).toHaveTextContent("DRY_DAYS"));
+
+        for (const seen of [false, true]) {
+            reports.forEach((report) => report([{ isIntersecting: seen }]));
+            await tick();
+        }
+
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(water.querySelector("pre")).toHaveTextContent("DRY_DAYS");
+    });
+
+    it.each([
+        [
+            "water.py",
+            "def thirsty(beds):\n    return len(beds)\n",
+            { thirsty: "water", len: "water", beds: undefined },
+        ],
+        [
+            "labels.mjs",
+            "class Labels {\n    static print(bed) {\n        return bed.name;\n    }\n}\nwater();\nlet bed = { row: 1 };\n",
+            { Labels: "water", print: "water", water: "water", name: undefined, row: undefined },
+        ],
+        ["beds.json", '{ "name": "North" }', { '"name"': "leaf", '"North"': "leaf" }],
+    ])("colors the names in %s as the drawing does", async (name, text, wanted) => {
+        await garden({ [`Tools/${name}`]: text });
+        await showCode();
+        const card = await screen.findByRole("button", { name: `${name}, Tools` });
+
+        await vi.waitFor(() => {
+            const spans = [...card.querySelectorAll("pre span")];
+            for (const [word, color] of Object.entries(wanted)) {
+                const span = spans.findLast((one) => one.textContent === word);
+                expect([word, CodeColorProbe.of(span)]).toEqual([
+                    word,
+                    color && `var(--color-${color})`,
+                ]);
+            }
+        });
+    });
+
+    it("opens a code tab with a press", async () => {
+        const world = await garden(FILES);
+        const open = vi.spyOn(world.services.tabs, "open");
+        await showCode();
+        await fireEvent.click(await screen.findByRole("button", { name: "water.py, Tools" }));
+        expect(open).toHaveBeenCalledWith(
+            { kind: "code", repoId: "sample", path: "Tools/water.py" },
+            { newTab: true },
+        );
+    });
+
+    it("finds a code file by its name", async () => {
+        await garden({ ...FILES, "Tools/beds.json": "[]" });
+        await showCode();
+        await screen.findByRole("button", { name: "water.py, Tools" });
+        await fireEvent.input(screen.getByPlaceholderText("Filter by name or folder"), {
+            target: { value: "beds" },
+        });
+        await vi.waitFor(() => expect(cards()).toEqual(["beds.json"]));
     });
 });
 

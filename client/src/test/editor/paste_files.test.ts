@@ -418,3 +418,81 @@ describe("files from a menu", () => {
         expect(failed).toHaveBeenCalledExactlyOnceWith("Use Ctrl+V to paste files.");
     });
 });
+
+describe("a folium link that is pasted", () => {
+    const link = "folium://notebook/Garden/f/Beds/Tomatoes.md";
+    const pasted = async (
+        content: string,
+        from: number,
+        to: number,
+        data: Record<string, string>,
+    ) => {
+        const note = await OpenNote.with(content);
+        note.select(from, to);
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        const getData = (type: string) => data[type] ?? "";
+        Object.defineProperty(event, "clipboardData", { value: { files: [], getData } });
+        note.editor.view.contentDOM.dispatchEvent(event);
+        return note.text();
+    };
+
+    afterEach(() => OpenNote.closeAll());
+
+    it("makes a link of the chosen words", async () => {
+        const text = await pasted("see the bed", 8, 11, { "text/plain": link });
+
+        expect(text).toBe(`see the [bed](${link})`);
+    });
+
+    it("makes a link of them when rich text comes with it", async () => {
+        const text = await pasted("see the bed", 8, 11, {
+            "text/plain": link,
+            "text/html": `<a href="${link}">Tomatoes</a>`,
+        });
+
+        expect(text).toBe(`see the [bed](${link})`);
+    });
+
+    it("keeps the address of rich text", async () => {
+        const text = await pasted("", 0, 0, {
+            "text/plain": "Tomatoes",
+            "text/html": `<p>in <a href="${link}">Tomatoes</a></p>`,
+        });
+
+        expect(text).toBe(`in [Tomatoes](${link})`);
+    });
+
+    it("becomes a link with the name of the file when no words are chosen", async () => {
+        const at = async (address: string) => pasted("see ", 4, 4, { "text/plain": address });
+
+        expect(await at(link)).toBe(`see [Tomatoes](${link})`);
+        const map = "folium://notebook/My%20Garden/a/Plans/Pond%20map%20%5Bnew%5D.html";
+        expect(await at(map)).toBe(`see [Pond map \\[new\\]](${map})`);
+        const bare = "folium://notebook/Garden/f/Plan(1.txt";
+        expect(await at(bare)).toBe(`see [Plan(1.txt](<${bare}>)`);
+    });
+
+    it.each([
+        ["in the address of a link", "[bed]()", 6, `[bed](${link})`],
+        ["after an open bracket", "<", 1, `<${link}`],
+        ["in inline code", "`a b`", 3, `\`a ${link}b\``],
+        ["in a block of code", "```\n\n```", 4, `\`\`\`\n${link}\n\`\`\``],
+    ])("stays as it is %s", async (_, content, at, text) => {
+        expect(await pasted(content, at, at, { "text/plain": link })).toBe(text);
+    });
+
+    it("stays as it is when it names no file", async () => {
+        const address = "folium://notebook/Garden";
+
+        expect(await pasted("", 0, 0, { "text/plain": address })).toBe(address);
+    });
+
+    it("keeps an address with spaces whole", async () => {
+        const text = await pasted("", 0, 0, {
+            "text/plain": "Tomatoes",
+            "text/html": '<a href="folium://notebook/My Garden/f/Tomatoes.md">Tomatoes</a>',
+        });
+
+        expect(text).toBe("[Tomatoes](<folium://notebook/My Garden/f/Tomatoes.md>)");
+    });
+});

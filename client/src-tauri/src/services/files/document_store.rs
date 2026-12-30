@@ -5,10 +5,11 @@ use std::path::Path;
 use chrono::Local;
 use common::request::{MergeRequest, SaveRequest};
 use common::response::{MergeOutcome, SaveOutcome};
-use common::structs::{Document, LineEnd, RepoPath};
+use common::structs::{Document, EntryKind, LineEnd, RepoPath};
 
 use super::{
     AtomicFile, FileRetry, FreeName, OpenRepo, SourceText, Stamp, TextDiff, TextMerge, TextMerger,
+    TreeBuilder,
 };
 
 // Open, save and merge of the notes of one repo.
@@ -21,6 +22,8 @@ impl DocumentStore {
     const MERGE_TRIES: u32 = 3;
     // In bytes. File systems take 255 for a whole name.
     const LONGEST_STEM: usize = 180;
+    // In bytes: 5 MB. A note has no limit.
+    const LARGEST_TEXT: u64 = 5 * 1024 * 1024;
 
     pub fn new(repo: OpenRepo) -> Self {
         Self { repo }
@@ -28,8 +31,21 @@ impl DocumentStore {
 
     pub fn open(&self, path: &RepoPath) -> Result<Document, anyhow::Error> {
         let file = self.repo.guard.target(path)?;
-        let bytes = FileRetry::read(&file).map_err(FileRetry::explain)?;
-        self.document(path, &file, &bytes)
+        Self::refuse_large(path, &file)?;
+        self.read(path, &file)
+    }
+
+    // For Folium's own work on a file that changed, which no size stops.
+    pub fn open_whole(&self, path: &RepoPath) -> Result<Document, anyhow::Error> {
+        let file = self.repo.guard.target(path)?;
+        self.read(path, &file)
+    }
+
+    // With no limit of size: a file that grew while it was open still takes what was typed.
+    fn read(&self, path: &RepoPath, file: &Path) -> Result<Document, anyhow::Error> {
+        let bytes = FileRetry::read(file).map_err(FileRetry::explain)?;
+        Self::refuse_binary(path, &bytes)?;
+        self.document(path, file, &bytes)
     }
 
     // The bool tells whether the file was written.
@@ -44,8 +60,9 @@ impl DocumentStore {
                 }
                 Err(e) => return Err(FileRetry::explain(e)),
             };
+            Self::refuse_binary(path, &old)?;
             if SourceText::version_of(&old) != request.base_version {
-                return self.disk_changed(path);
+                return self.disk_changed(path, &file);
             }
             let Some(source) = SourceText::decode(&old) else {
                 anyhow::bail!("the file is not UTF-8 text");
@@ -53,7 +70,7 @@ impl DocumentStore {
             let new = source.apply(&request.edits)?;
             let wrote = new != old;
             if wrote && !AtomicFile::replace(&file, &new, &request.base_version)? {
-                return self.disk_changed(path);
+                return self.disk_changed(path, &file);
             }
             let outcome = SaveOutcome::Saved {
                 version: SourceText::version_of(&new),
@@ -88,6 +105,7 @@ impl DocumentStore {
                     }
                     Err(e) => return Err(FileRetry::explain(e)),
                 };
+                Self::refuse_binary(path, &old)?;
                 let Some(source) = SourceText::decode(&old) else {
                     anyhow::bail!("the file on disk is not UTF-8 text");
                 };
@@ -109,7 +127,7 @@ impl DocumentStore {
 
             if let Some(wrote) = written {
                 let outcome = MergeOutcome {
-                    document: self.open(path)?,
+                    document: self.read(path, &file)?,
                     kept_beside: beside.map(String::from),
                 };
                 return Ok((outcome, wrote));
@@ -118,8 +136,33 @@ impl DocumentStore {
         anyhow::bail!("another program keeps changing the file")
     }
 
-    fn disk_changed(&self, path: &RepoPath) -> Result<(SaveOutcome, bool), anyhow::Error> {
-        let document = self.open(path)?;
+    // A zero byte marks a file that is not text. It is never shown as text and never written. A
+    // note is not refused: it opens, and is only read.
+    fn refuse_binary(path: &RepoPath, bytes: &[u8]) -> Result<(), anyhow::Error> {
+        if bytes.contains(&0) && TreeBuilder::kind(path.file_name()) != EntryKind::Note {
+            anyhow::bail!("the file is not text");
+        }
+        Ok(())
+    }
+
+    // The size is taken from the file system, so a file that is too large is never read.
+    fn refuse_large(path: &RepoPath, file: &Path) -> Result<(), anyhow::Error> {
+        if TreeBuilder::kind(path.file_name()) == EntryKind::Note {
+            return Ok(());
+        }
+        let metadata = FileRetry::run(|| fs::metadata(file)).map_err(FileRetry::explain)?;
+        if metadata.len() > Self::LARGEST_TEXT {
+            anyhow::bail!("the file is larger than 5 MB");
+        }
+        Ok(())
+    }
+
+    fn disk_changed(
+        &self,
+        path: &RepoPath,
+        file: &Path,
+    ) -> Result<(SaveOutcome, bool), anyhow::Error> {
+        let document = self.read(path, file)?;
         Ok((SaveOutcome::DiskChanged { document }, false))
     }
 
@@ -133,6 +176,8 @@ impl DocumentStore {
         let source = SourceText::decode(bytes);
         let read_only = if source.is_none() {
             Some("The file is not UTF-8 text".to_string())
+        } else if bytes.contains(&0) {
+            Some("The file is not text".to_string())
         } else {
             metadata
                 .permissions()

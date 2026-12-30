@@ -14,19 +14,18 @@ import { CoverRequests } from "./editor/CoverRequests";
 import { WriteRequests } from "./editor/WriteRequests";
 import { DroppedFiles } from "./files/DroppedFiles";
 import { FilePicker } from "./files/FilePicker";
+import { FolderCut } from "./files/FolderCut";
 import type { IncomingFile } from "./files/IncomingFile";
 import { MovedText } from "./files/MovedText";
 import { MapRequests } from "./graph/MapRequests";
 import { NoteGraphRequests } from "./graph/NoteGraphRequests";
-import { AppStore } from "./services/AppStore";
+import { OutsideLink } from "./links/OutsideLink";
 
 /**
  * What a right-click item does. A rename, a move or a delete first saves every open note of the
  * repo, and does not start when a save fails.
  */
 export class FileActions {
-    private static readonly BROWSER_WARNED = "browser-warned";
-
     constructor(private readonly services: ShellServices) {}
 
     async open(repoId: string, entry: TreeEntry): Promise<void> {
@@ -40,23 +39,6 @@ export class FileActions {
         );
     }
 
-    async openInBrowser(repoId: string, path: string): Promise<void> {
-        const store = await AppStore.load();
-        if (!(await store.get<boolean>(FileActions.BROWSER_WARNED))) {
-            const yes = await this.services.overlays.confirm.ask({
-                title: "Open in browser",
-                body: "In your browser, this page can use the internet.",
-                action: "Open in browser",
-            });
-            if (!yes) return;
-            await store.set(FileActions.BROWSER_WARNED, true);
-            await store.save();
-        }
-        await this.attempt("Could not open the browser.", repoId, () =>
-            this.services.api.openExternal(repoId, path),
-        );
-    }
-
     async copyLink(repoId: string, entry: TreeEntry): Promise<void> {
         const note = entry.kind === "Note";
         const entries = get(this.services.tree.trees)[repoId]?.entries ?? [];
@@ -64,6 +46,16 @@ export class FileActions {
         const twice = entries.filter((other) => other.name === entry.name).length > 1;
         const target = twice ? entry.path : entry.name;
         const link = `[[${note ? target.replace(/\.md$/i, "") : target}]]`;
+        await this.attempt("Could not copy the link.", repoId, async () => {
+            await navigator.clipboard.writeText(link);
+            this.services.overlays.toast.show("Link copied");
+        });
+    }
+
+    async copyOutsideLink(repoId: string, entry: TreeEntry): Promise<void> {
+        const repo = get(this.services.repos.repos).find((one) => one.id === repoId);
+        if (!repo) return;
+        const link = OutsideLink.of(repo.name, entry.path, entry.kind);
         await this.attempt("Could not copy the link.", repoId, async () => {
             await navigator.clipboard.writeText(link);
             this.services.overlays.toast.show("Link copied");
@@ -81,9 +73,14 @@ export class FileActions {
     }
 
     async setPin(repoId: string, path: string, pinned: boolean): Promise<void> {
-        await this.attempt("Could not change the pin.", repoId, () =>
-            this.services.looks.setPin(repoId, path, pinned),
-        );
+        await this.attempt("Could not change the pin.", repoId, async () => {
+            await this.services.looks.setPin(repoId, path, pinned);
+            // The list of pins holds the shown notebooks only, so nothing else would tell.
+            if (pinned && !this.services.shown.isShown(repoId)) {
+                const why = "Pinned. It shows when the notebook is shown.";
+                this.services.overlays.toast.show(why);
+            }
+        });
     }
 
     async markSet(repoId: string, folder: string, marked: boolean): Promise<void> {
@@ -134,6 +131,11 @@ export class FileActions {
         return this.renameAs(repoId, path, extension, name.trim());
     }
 
+    // As `renameTo`, for a name that holds its ending.
+    async renameFile(repoId: string, path: string, name: string): Promise<boolean> {
+        return this.renameAs(repoId, path, "", name.trim());
+    }
+
     private async renameAs(
         repoId: string,
         from: string,
@@ -154,6 +156,7 @@ export class FileActions {
         let done = false;
         await this.attempt(`Could not rename ${stem}.`, repoId, async () => {
             const preview = await this.services.api.renamePreview(repoId, from, to);
+            if (this.lockedBy([preview], "changed")) return;
             if (preview.unread.length > 0 && !(await this.pastUnread(preview, "Rename"))) return;
             await this.relocate(repoId, preview);
             done = true;
@@ -273,6 +276,7 @@ export class FileActions {
                 return;
             }
             const preview = await this.services.api.renamePreview(repoId, from, to);
+            if (this.lockedBy([preview])) return;
             if (preview.unread.length > 0) {
                 if (!(await this.pastUnread(preview, "Move"))) return;
                 // The question can stay open while a screen takes new text and files change.
@@ -342,12 +346,21 @@ export class FileActions {
                 }
             }
             const done: { preview: RenamePreview; kind: TreeEntry["kind"] }[] = [];
+            if (this.lockedBy(previews)) return;
             if (previews.length > 0) {
                 const unread = FileActions.unreadOf(previews);
                 if (unread.length > 0) {
                     const notes = await this.linkingNotes(repoId, moving, tree);
                     if (held && !held.shown()) return;
-                    const all = { from: "", to: "", notes, links: notes, others: [], unread };
+                    const all = {
+                        from: "",
+                        to: "",
+                        notes,
+                        links: notes,
+                        others: [],
+                        locked: [],
+                        unread,
+                    };
                     if (!(await this.pastUnread(all, "Move", FileActions.them(moving)))) return;
                 }
                 if (held && !held.shown()) return;
@@ -510,6 +523,9 @@ export class FileActions {
     async openFolder(repoId: string, path: string): Promise<void> {
         await this.attempt("Could not open the folder.", repoId, async () => {
             await this.inSidebar(repoId);
+            if (!get(this.services.tree.trees)[repoId]) await this.services.tree.load(repoId);
+            // The marked file needs a row, also when its folder leaves it out.
+            this.showOthers(repoId, [path]);
             this.services.tree.expandTo(repoId, path);
             this.services.tree.mark(repoId, path);
         });
@@ -525,12 +541,6 @@ export class FileActions {
         });
     }
 
-    async reveal(repoId: string, path: string | null): Promise<void> {
-        await this.attempt("Could not show the folder.", repoId, () =>
-            this.services.api.revealEntry(repoId, path),
-        );
-    }
-
     async delete(repoId: string, entry: TreeEntry): Promise<void> {
         if (!(await this.saved(repoId))) return;
         const noun = FileActions.noun(entry);
@@ -543,8 +553,9 @@ export class FileActions {
                     ? "Its text stays, but that link will open nothing."
                     : "Their text stays, but those links will open nothing.";
             const links = notes === 0 ? "" : `${FileActions.linking(notes)} ${stays} `;
+            const unseen = entry.kind === "Folder" ? this.unseen(repoId, entry, tree) : "";
             const yes = await this.services.overlays.confirm.ask({
-                title: `Delete ${label}?`,
+                title: `Delete ${label}${unseen}?`,
                 body: `${links}You can bring the ${noun} back for 30 days.`,
                 action: `Delete ${noun}`,
                 cancel: "Keep it",
@@ -610,14 +621,39 @@ export class FileActions {
     }
 
     async addIncoming(repoId: string, folder: string | null, files: IncomingFile[]): Promise<void> {
-        const [first] = await this.services.importer.toFolder(repoId, folder, files);
+        const added = await this.services.importer.toFolder(repoId, folder, files);
+        const [first] = added;
         if (!first) return;
         await this.services.tree.load(repoId);
+        this.showOthers(repoId, added);
         const above = folder ? `${folder}/` : "";
         // For a dropped folder this is the folder itself.
         const path = above + first.slice(above.length).split("/")[0];
         this.services.tree.expandTo(repoId, path);
         this.services.tree.brought.set({ repoId, path });
+    }
+
+    // The files of a folder that go with it although the list leaves them out, as its question
+    // names them.
+    private unseen(repoId: string, folder: TreeEntry, tree: TreeEntry[]): string {
+        const { others } = this.services.tree;
+        const count = FileActions.filesOf([folder], tree).filter(
+            (file) => file.kind === "Other" && !others.shown(repoId, FolderCut.parent(file.path)),
+        ).length;
+        if (count === 0) return "";
+        return ` (${count} ${count === 1 ? "file" : "files"} not shown)`;
+    }
+
+    // A file that the person added or asked for is not left out, also when Folium cannot open it.
+    private showOthers(repoId: string, added: string[]): void {
+        const entries = get(this.services.tree.trees)[repoId]?.entries ?? [];
+        const wanted = new Set(added);
+        const { others } = this.services.tree;
+        for (const { path, kind } of entries) {
+            if (kind !== "Other" || !wanted.has(path)) continue;
+            const folder = FolderCut.parent(path);
+            if (!others.shown(repoId, folder)) others.toggle(repoId, folder);
+        }
     }
 
     // Search opens with only the notebook of the folder chosen.
@@ -708,9 +744,8 @@ export class FileActions {
         this.services.tree.expandTo(target.repoId, target.path);
     }
 
-    // A notebook that is asked for in the sidebar is shown and open there.
+    // A notebook that is asked for in the sidebar is open there. The eye stays as it is.
     private async inSidebar(repoId: string): Promise<void> {
-        if (!this.services.shown.isShown(repoId)) await this.services.shown.toggle(repoId);
         await this.services.opened.toggle(repoId, true);
         await this.services.repos.select(repoId);
     }
@@ -821,7 +856,7 @@ export class FileActions {
     // What goes with a delete, with the files named that are no artifacts.
     private static holding(files: TreeEntry[]): string {
         const notes = files.filter((file) => file.kind === "Note").length;
-        const others = files.filter((file) => file.kind === "Other").length;
+        const others = files.filter((file) => file.kind === "Other" || file.kind === "Text").length;
         const said = [files.length === 1 ? "1 file" : `${files.length} files`];
         if (notes > 0) said.push(`${notes} of them ${notes === 1 ? "a note" : "notes"}`);
         if (others > 0) {
@@ -860,7 +895,7 @@ export class FileActions {
         return [...new Map(all.map((note) => [note.path, note])).values()];
     }
 
-    private async saved(repoId: string): Promise<boolean> {
+    async saved(repoId: string): Promise<boolean> {
         try {
             await this.services.flushes.flushRepo(repoId);
             return true;
@@ -871,11 +906,7 @@ export class FileActions {
     }
 
     // The error can name a path, so only the repo is logged.
-    private async attempt(
-        message: string,
-        repoId: string,
-        action: () => Promise<unknown>,
-    ): Promise<void> {
+    async attempt(message: string, repoId: string, action: () => Promise<unknown>): Promise<void> {
         try {
             await action();
         } catch {
@@ -906,6 +937,22 @@ export class FileActions {
         } catch {
             return "";
         }
+    }
+
+    // True, and said so, when a note that would have to change cannot be changed, so that the
+    // person knows which one to unlock. A note that stays where it is is named first.
+    private lockedBy(previews: RenamePreview[], done = "moved"): boolean {
+        const locked = previews.flatMap((preview) => preview.locked);
+        if (locked.length === 0) return false;
+        const moving = previews.map((preview) => preview.from);
+        const stays = locked.find((path) => !FileActions.within(path, moving));
+        const path = stays ?? locked[0];
+        const name = EntryLook.label(path.slice(path.lastIndexOf("/") + 1));
+        const why = stays ? "links to this file" : "its own links would change";
+        this.services.overlays.toast.show(
+            `${name} is read-only and ${why}, so nothing was ${done}.`,
+        );
+        return true;
     }
 
     private pastUnread(preview: RenamePreview, action: string, them = "it"): Promise<boolean> {
@@ -958,7 +1005,15 @@ export class FileActions {
             if (unread.length > 0) {
                 const tree = await this.services.api.listTree(repoId);
                 const notes = await this.linkingNotes(repoId, moved, tree);
-                const all = { from: "", to: "", notes, links: notes, others: [], unread };
+                const all = {
+                    from: "",
+                    to: "",
+                    notes,
+                    links: notes,
+                    others: [],
+                    locked: [],
+                    unread,
+                };
                 if (!(await this.pastUnread(all, "Undo", FileActions.them(moved)))) return;
             }
             let back = 0;

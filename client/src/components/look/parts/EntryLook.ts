@@ -1,4 +1,5 @@
 import type { EntryKind } from "../../../js/bindings/EntryKind";
+import type { GlyphName } from "./GlyphName";
 import type { IconName } from "./IconName";
 
 export class EntryLook {
@@ -13,6 +14,11 @@ export class EntryLook {
             default:
                 return "note";
         }
+    }
+
+    // The sign of a text file. Plain text and logs are lists to read, the rest is code.
+    static sign(name: string): GlyphName {
+        return /\.(txt|log)$/i.test(name) ? "list" : "angles";
     }
 
     // A note or an artifact is shown by its name alone.

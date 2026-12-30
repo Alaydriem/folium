@@ -8,6 +8,8 @@
     import { BackgroundMode } from "../../js/app/BackgroundMode";
     import { OverlayContext } from "../../js/app/overlay/OverlayContext";
     import { NoticePrompt } from "../../js/app/NoticePrompt";
+    import { LinkArrival } from "../../js/app/links/LinkArrival";
+    import { LinkQuestion } from "../../js/app/links/LinkQuestion";
     import { RestartOffer } from "../../js/app/RestartOffer";
     import { AppStore } from "../../js/app/services/AppStore";
     import { Shortcuts } from "../../js/app/Shortcuts";
@@ -27,6 +29,7 @@
     import SearchScreen from "../screens/SearchScreen.svelte";
     import ScreenHost from "./ScreenHost.svelte";
     import FolderLookPicker from "./FolderLookPicker.svelte";
+    import NotebookQuestion from "./NotebookQuestion.svelte";
     import type { PickerRequest } from "./PickerRequest";
     import DragLabel from "./DragLabel.svelte";
     import { ShellContext } from "./ShellContext";
@@ -53,7 +56,6 @@
     const tabState = tabs.state;
     const searches = shell.searches;
     const { repos: list, current, ready, failure } = repos;
-    const shownRepos = shell.shown.shown;
     const openRepos = shell.opened.open;
     const { trees } = tree;
     // The repos of a backup, which take the place of the screens while they show.
@@ -159,9 +161,7 @@
     // The files of each open notebook and of every one with a screen are read once. A closed
     // notebook is not read. The phone shows the files of the one used last.
     $effect(() => {
-        const open = phone
-            ? [$current]
-            : $shownRepos.map((repo) => repo.id).filter((id) => $openRepos.includes(id));
+        const open = phone ? [$current] : $openRepos;
         const wanted = [...open, ...alive.map((tab) => TabState.target(tab)?.repoId)];
         const loaded = $trees;
         for (const repoId of new Set(wanted)) {
@@ -286,6 +286,21 @@
         tabs,
         overlays.confirm,
     );
+    const linkQuestion = new LinkQuestion(
+        overlays.panel,
+        overlays.store.question,
+        () => whichNotebook,
+    );
+    const linked = linkQuestion.asked;
+    const arrivals = new LinkArrival(
+        shell.api,
+        shell.events,
+        tabs,
+        overlays.store,
+        overlays.toast,
+        linkQuestion,
+    );
+    shell.arrivals.set(arrivals);
     const stops: (() => void)[] = [];
     let destroyed = false;
 
@@ -328,6 +343,7 @@
             await repos.start();
             await notices.start(list, noAsking);
             if (destroyed) notices.stop();
+            await arrivals.start();
         } catch (error) {
             await warn("the window did not start", { error: String(error) });
         }
@@ -364,6 +380,8 @@
         if ($moves) MoveRequests.shared.close($moves);
         phoneShell.stop();
         notices.stop();
+        arrivals.stop();
+        shell.arrivals.set(null);
         backButton.take(false);
         stops.forEach((stop) => stop());
         tree.cleanup();
@@ -384,6 +402,17 @@
 {#snippet folderLook()}
     {#if picker}
         <FolderLookPicker services={shell} repoId={picker.repoId} path={picker.path} />
+    {/if}
+{/snippet}
+
+{#snippet whichNotebook()}
+    {#if $linked}
+        <NotebookQuestion
+            question={$linked}
+            repos={$list}
+            onchoose={(place) => linkQuestion.choose(place)}
+            oncancel={() => linkQuestion.close()}
+        />
     {/if}
 {/snippet}
 

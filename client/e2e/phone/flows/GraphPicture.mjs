@@ -47,10 +47,11 @@ export class GraphPicture {
     listen() {
         return this.page.evaluate(() => {
             const proto = CanvasRenderingContext2D.prototype;
-            const { fillRect, clearRect, fillText } = proto;
+            const { fillRect, clearRect, fillText, arc } = proto;
             const fresh = (context, x, y, width) => {
                 if (x === 0 && y === 0 && width >= context.canvas.clientWidth) {
                     context.canvas.drawn = [];
+                    context.canvas.arcs = [];
                 }
             };
             proto.fillRect = function (x, y, width, height) {
@@ -61,8 +62,22 @@ export class GraphPicture {
                 fresh(this, x, y, width);
                 return clearRect.call(this, x, y, width, height);
             };
+            proto.arc = function (x, y, r, ...rest) {
+                this.canvas.arcs?.push({ x, y, r });
+                return arc.call(this, x, y, r, ...rest);
+            };
+            // The name of a small folder circle is under it. It counts as if it were inside, so
+            // that a zoom does not seem to move the circle.
+            const under = (context, x, y) =>
+                (context.canvas.arcs ?? []).find(
+                    (one) =>
+                        /^(700|bold) 1[3-9]/.test(context.font) &&
+                        Math.abs(one.x - x) < 1 &&
+                        Math.abs(y - one.y - one.r - 15) < 2,
+                );
             proto.fillText = function (text, x, y) {
-                this.canvas.drawn?.push({ text, x, y });
+                const circle = under(this, x, y);
+                this.canvas.drawn?.push({ text, x, y: circle ? circle.y - 8 : y, at: y });
                 return fillText.call(this, text, x, y);
             };
         });
@@ -101,6 +116,33 @@ export class GraphPicture {
             last = now;
             await this.world.sleep(400);
             return same;
+        });
+    }
+
+    // The folder names that lie over each other on the picture.
+    overlaps() {
+        return this.page.evaluate(() => {
+            const canvas = [...document.querySelectorAll("canvas")].find((one) =>
+                one.checkVisibility(),
+            );
+            const pen = document.createElement("canvas").getContext("2d");
+            pen.font = canvas.getContext("2d").font;
+            const boxes = (canvas.drawn ?? []).map(({ text, x, at }) => {
+                const half = pen.measureText(text).width / 2;
+                return { text, left: x - half, right: x + half, top: at - 6, bottom: at + 6 };
+            });
+            return boxes.flatMap((a, index) =>
+                boxes
+                    .slice(index + 1)
+                    .filter(
+                        (b) =>
+                            a.left < b.right &&
+                            b.left < a.right &&
+                            a.top < b.bottom &&
+                            b.top < a.bottom,
+                    )
+                    .map((b) => `${a.text} on ${b.text}`),
+            );
         });
     }
 

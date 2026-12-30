@@ -1,4 +1,6 @@
 pub mod file_set;
+pub mod folium_link;
+pub mod folium_link_finder;
 pub mod index_keeper;
 pub mod index_slot;
 pub mod indexed_note;
@@ -27,6 +29,8 @@ mod text_step;
 pub mod unread;
 
 pub use file_set::FileSet;
+pub use folium_link::FoliumLink;
+pub use folium_link_finder::FoliumLinkFinder;
 pub use index_keeper::IndexKeeper;
 pub use index_slot::IndexSlot;
 pub use indexed_note::IndexedNote;

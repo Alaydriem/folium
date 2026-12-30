@@ -29,6 +29,7 @@
 
     function open(entry: TreeEntry): void {
         if (entry.kind === "Folder") return onfolder?.(entry.path);
+        if (entry.kind === "Other") return;
         const kind = TargetKinds.of(entry.kind);
         if (kind) void services.tabs.open({ kind, repoId, path: entry.path });
         else void services.api.openExternal(repoId, entry.path);
@@ -38,6 +39,7 @@
 {#each entries as entry (entry.path)}
     <TreeSlot
         plain
+        class={entry.kind === "Other" ? "quiet" : undefined}
         selected={entry.path === pointed}
         label={EntryLook.label(entry.name)}
         detail={detail(entry)}

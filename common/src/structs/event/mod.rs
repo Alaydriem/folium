@@ -34,6 +34,8 @@ pub enum AppEvent {
     PreviewTaken(PreviewTaken),
     // The person tapped a notice about a repo that does not sync.
     OpenSync,
+    // Another app handed Folium a link.
+    OpenLink,
     // The operator came back to the app.
     Resumed,
     // The person left a note of one repo, or with None all of them.

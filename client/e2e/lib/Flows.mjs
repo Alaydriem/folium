@@ -4,12 +4,15 @@ import { ArtifactFlow } from "../flows/ArtifactFlow.mjs";
 import { BackgroundFlow } from "../flows/BackgroundFlow.mjs";
 import { BrokenLinkFlow } from "../flows/BrokenLinkFlow.mjs";
 import { CloneFlow } from "../flows/CloneFlow.mjs";
+import { CodeBlockFlow } from "../flows/CodeBlockFlow.mjs";
+import { CodeFileFlow } from "../flows/CodeFileFlow.mjs";
 import { CoverFlow } from "../flows/CoverFlow.mjs";
 import { DeletionFlow } from "../flows/DeletionFlow.mjs";
 import { DragWindowFlow } from "../flows/DragWindowFlow.mjs";
 import { ExternalContentFlow } from "../flows/ExternalContentFlow.mjs";
 import { FolderLookFlow } from "../flows/FolderLookFlow.mjs";
 import { FolderMenuFlow } from "../flows/FolderMenuFlow.mjs";
+import { FoliumLinkFlow } from "../flows/FoliumLinkFlow.mjs";
 import { FormatFlow } from "../flows/FormatFlow.mjs";
 import { GraphFlow } from "../flows/GraphFlow.mjs";
 import { GraphMapFlow } from "../flows/GraphMapFlow.mjs";
@@ -88,11 +91,14 @@ export class Flows {
             new PinFlow(),
             new FolderLookFlow(),
             new FolderMenuFlow(),
+            new CodeBlockFlow(),
+            new CodeFileFlow(),
             new CoverFlow(),
             new SetFlow(),
             new SelectionFlow(),
             new MoveFlow(),
             new BrokenLinkFlow(),
+            new FoliumLinkFlow(),
             new RelationsFlow(),
             new InfoFlow(),
             new FormatFlow(),

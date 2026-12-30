@@ -18,12 +18,16 @@
     const MENU = 340;
 
     const view = $derived(format.view);
+    // The bar above the keyboard of a phone stays for code, and this one does not.
+    const shown = $derived($view.shown && !$view.code);
     let bar = $state<HTMLElement>();
     let at = $state<{ top: number; left: number } | null>(null);
     let up = $state(false);
 
     $effect(() => {
-        if (!$view.shown) at = null;
+        // Read, so that the bar is placed again for each selection.
+        void $view;
+        if (!shown) at = null;
         else void place();
     });
 
@@ -32,7 +36,7 @@
     });
 
     $effect(() => {
-        if (!$view.shown || !scroller) return;
+        if (!shown || !scroller) return;
         const from = scroller;
         const moved = () => void place();
         from.addEventListener("scroll", moved, { passive: true });
@@ -41,7 +45,7 @@
 
     async function place(): Promise<void> {
         await tick();
-        if (!bar || !untrack(() => $view.shown)) return;
+        if (!bar || !untrack(() => shown)) return;
         const selection = chosen();
         const room = (scroller ?? body).getBoundingClientRect();
         const { width, height } = bar.getBoundingClientRect();
@@ -82,7 +86,7 @@
     }
 </script>
 
-{#if $view.shown}
+{#if shown}
     <!-- A press on the rim beside the tools leaves the focus in the text too. -->
     <div
         class={["format-bar", { out: !at }]}

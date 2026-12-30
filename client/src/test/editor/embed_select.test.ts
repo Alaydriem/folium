@@ -1,4 +1,6 @@
 import { undo } from "@codemirror/commands";
+import type { BlockInfo } from "@codemirror/view";
+import { tick } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbedArrow } from "../../js/app/editor/EmbedArrow";
 import { FormatBarState } from "../../js/app/editor/FormatBarState";
@@ -380,77 +382,133 @@ describe("a note that is read only", () => {
     });
 });
 
-describe("a selected picture that is dragged", () => {
+describe("a picture or a page that is dragged", () => {
     const TEXT = `Rake\n${PICTURE}\nHose\nSow`;
+    // The page of the test has no layout, so each line of the text is given this height.
+    const LINE = 20;
 
-    const pointer = (element: Element, pointerType: string) =>
-        element.dispatchEvent(
-            Object.assign(new Event("pointerdown", { bubbles: true }), { pointerType }),
+    const send = (target: EventTarget, type: string, y: number, pointerType = "mouse") => {
+        const init = { bubbles: true, cancelable: true, button: 0, clientX: 5, clientY: y };
+        target.dispatchEvent(
+            Object.assign(new MouseEvent(type, init), { pointerId: 1, pointerType }),
         );
+    };
 
-    // jsdom has no drag, so the events carry a store of their own.
-    function drag(note: OpenNote, box: HTMLElement, to: number): void {
-        const held = new Map<string, string>();
-        const dataTransfer = {
-            setData: (type: string, value: string) => held.set(type, value),
-            getData: (type: string) => held.get(type) ?? "",
-            get types() {
-                return [...held.keys()];
-            },
+    function layout(note: OpenNote): void {
+        const { view } = note.editor;
+        const block = (number: number) => {
+            const { from, to, length } = view.state.doc.line(number);
+            const top = (number - 1) * LINE;
+            return { from, to, length, top, bottom: top + LINE, height: LINE } as BlockInfo;
         };
-        const send = (element: Element, type: string) => {
-            const event = new Event(type, { bubbles: true, cancelable: true });
-            Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
-            element.dispatchEvent(event);
-        };
-        vi.spyOn(note.editor.view, "posAtCoords").mockReturnValue(to);
-        send(box, "dragstart");
-        send(note.editor.view.contentDOM.querySelector(".cm-line")!, "drop");
+        vi.spyOn(view, "documentTop", "get").mockReturnValue(0);
+        vi.spyOn(view, "lineBlockAt").mockImplementation((at) =>
+            block(view.state.doc.lineAt(at).number),
+        );
+        vi.spyOn(view, "lineBlockAtHeight").mockImplementation((height) =>
+            block(Math.min(view.state.doc.lines, Math.max(1, Math.ceil(height / LINE)))),
+        );
     }
 
-    it("moves with its line, stays selected, and Undo brings it back", async () => {
-        const note = await open(TEXT);
-        press(pictures(note)[0]);
-        const box = pictures(note)[0];
-        pointer(box, "mouse");
-        expect(box.draggable).toBe(true);
+    const target = (note: OpenNote) =>
+        note.editor.view.dom.querySelector<HTMLElement>(".cm-move-target");
 
-        drag(note, box, TEXT.indexOf("Hose"));
+    it("shows where it goes, moves there, stays selected, and Undo brings it back", async () => {
+        const note = await open(TEXT);
+        layout(note);
+        const box = pictures(note)[0];
+        send(box, "pointerdown", 30);
+        send(window, "pointermove", 32);
+        expect(target(note)).toBeNull();
+        send(window, "pointermove", 55);
+        expect(target(note)!.hidden).toBe(false);
+        expect(target(note)!.classList).toContain("cm-move-line");
+        expect(target(note)!.style.top).toBe("60px");
+        expect(note.text()).toBe(TEXT);
+
+        send(window, "pointerup", 55);
 
         expect(note.text()).toBe(`Rake\nHose\n${PICTURE}\nSow`);
         expect(chosen(note)).toBe(PICTURE);
+        expect(target(note)).toBeNull();
         undo(note.editor.view);
         expect(note.text()).toBe(TEXT);
     });
 
-    it("moves up, and from the last line", async () => {
-        const note = await open(`Rake\nHose\n${PICTURE}`);
-        press(pictures(note)[0]);
-        pointer(pictures(note)[0], "mouse");
+    it("shows no place where it is already, and Escape ends the drag", async () => {
+        const note = await open(TEXT);
+        layout(note);
+        send(pictures(note)[0], "pointerdown", 30);
+        send(window, "pointermove", 36);
+        expect(target(note)!.hidden).toBe(true);
+        send(window, "pointermove", 75);
+        expect(target(note)!.hidden).toBe(false);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        send(window, "pointerup", 75);
+        expect(target(note)).toBeNull();
+        expect(note.text()).toBe(TEXT);
+    });
 
-        drag(note, pictures(note)[0], 0);
+    it("moves with a finger only by its handle", async () => {
+        const note = await open(TEXT);
+        layout(note);
+        const box = pictures(note)[0];
+        send(box, "pointerdown", 30, "touch");
+        send(window, "pointermove", 75, "touch");
+        send(window, "pointerup", 75, "touch");
+        expect(note.text()).toBe(TEXT);
 
-        expect(note.text()).toBe(`${PICTURE}\nRake\nHose`);
+        press(box);
+        await tick();
+        send(box.querySelector('[aria-label="Move"]')!, "pointerdown", 30, "touch");
+        send(window, "pointermove", 75, "touch");
+        send(window, "pointerup", 75, "touch");
+        expect(note.text()).toBe(`Rake\nHose\nSow\n${PICTURE}`);
+    });
+
+    it("moves a page by the handle in its head", async () => {
+        const note = await open(`Rake\n${PAGE}\nHose`);
+        layout(note);
+        const [page] = await card(1);
+        send(page.querySelector('[aria-label="Move"]')!, "pointerdown", 30);
+        send(window, "pointermove", 55);
+        send(window, "pointerup", 55);
+        expect(note.text()).toBe(`Rake\nHose\n${PAGE}`);
+    });
+
+    it("offers its controls under the mouse, before it is selected", async () => {
+        const note = await open(TEXT);
+        const box = pictures(note)[0];
+        send(box, "pointerenter", 30);
+        expect(box.querySelector('[aria-label="Move"]')).not.toBeNull();
+        removeButton(box)!.click();
+        expect(note.text()).toBe("Rake\nHose\nSow");
     });
 
     it("moves only its mark inside a line of text", async () => {
         const note = await open("Rake ![leaf](leaf.png) beds");
-        press(pictures(note)[0]);
-        pointer(pictures(note)[0], "mouse");
-
-        drag(note, pictures(note)[0], note.text().length);
-
-        expect(note.text()).toBe("Rake  beds![leaf](leaf.png)");
-    });
-
-    it("is not dragged by a finger, or before it is selected", async () => {
-        const note = await open(TEXT);
         const box = pictures(note)[0];
-        pointer(box, "mouse");
-        expect(box.draggable).toBe(false);
         press(box);
-        pointer(box, "touch");
-        expect(box.draggable).toBe(false);
+        expect(box.querySelector('[aria-label="Move"]')).toBeNull();
+        send(box, "pointerdown", 5);
+        expect(box.draggable).toBe(true);
+        // jsdom has no drag, so the events carry a store of their own.
+        const held = new Map<string, string>();
+        const dataTransfer = {
+            setData: (type: string, value: string) => held.set(type, value),
+            get types() {
+                return [...held.keys()];
+            },
+        };
+        const drag = (element: Element, type: string) => {
+            const event = new Event(type, { bubbles: true, cancelable: true });
+            Object.defineProperty(event, "dataTransfer", { value: dataTransfer });
+            element.dispatchEvent(event);
+        };
+        vi.spyOn(note.editor.view, "posAtCoords").mockReturnValue(note.text().length);
+        drag(box, "dragstart");
+        drag(note.editor.view.contentDOM.querySelector(".cm-line")!, "drop");
+        expect(note.text()).toBe("Rake  beds![leaf](leaf.png)");
     });
 });
 

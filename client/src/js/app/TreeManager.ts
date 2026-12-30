@@ -7,6 +7,8 @@ import type { TreeLine } from "../../components/shell/TreeLine";
 import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import type { Api } from "./services/Api";
+import { FolderCut } from "./files/FolderCut";
+import { OtherFiles } from "./files/OtherFiles";
 import type { ApiEvents } from "./services/ApiEvents";
 import { AppStore } from "./services/AppStore";
 import type { TabManager } from "./TabManager";
@@ -23,6 +25,9 @@ export class TreeManager {
     public readonly openFolders: Readable<Record<string, string[]>> = {
         subscribe: this.openStore.subscribe,
     };
+
+    // The folders whose files that Folium cannot open show.
+    readonly others = new OtherFiles();
 
     // A row that the file list brings into view when it has it, and then sets back to `null`.
     readonly brought: Writable<{ repoId: string; path: string } | null> = writable(null);
@@ -111,13 +116,20 @@ export class TreeManager {
         parts.forEach((_, at) => this.toggle(repoId, parts.slice(0, at + 1).join("/"), true));
     }
 
-    // The rows that show: every entry whose folders are all open. A folder counts the notes and
-    // the artifacts below it.
-    static lines(entries: TreeEntry[], open: Iterable<string>): TreeLine[] {
+    // The rows that show: every entry whose folders are all open. A folder counts the notes, the
+    // artifacts and the text files below it. A file that Folium cannot open shows only in the
+    // folders of `others`.
+    static lines(
+        entries: TreeEntry[],
+        open: Iterable<string>,
+        others: Iterable<string> = [],
+    ): TreeLine[] {
         const folders = new Set(open);
+        const showing = new Set(others);
         const children = new Map<string, TreeEntry[]>();
         for (const entry of entries) {
-            const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+            const parent = FolderCut.parent(entry.path);
+            if (entry.kind === "Other" && !showing.has(parent)) continue;
             const list = children.get(parent);
             if (list) list.push(entry);
             else children.set(parent, [entry]);
@@ -148,7 +160,7 @@ export class TreeManager {
     private static counts(entries: TreeEntry[]): Map<string, number> {
         const counts = new Map<string, number>();
         for (const { path, kind } of entries) {
-            if (kind !== "Note" && kind !== "Artifact") continue;
+            if (kind !== "Note" && kind !== "Artifact" && kind !== "Text") continue;
             for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
                 const folder = path.slice(0, end);
                 counts.set(folder, (counts.get(folder) ?? 0) + 1);
@@ -186,6 +198,7 @@ export class TreeManager {
                 for (const path of added) this.toggle(repoId, path, false);
                 throw error;
             }
+            this.others.rename(repoId, from, to);
             await this.load(repoId);
             await this.tabs.rename(repoId, from, to);
         } finally {
@@ -196,6 +209,7 @@ export class TreeManager {
     // Settles when the open folders are in the store.
     async saved(): Promise<void> {
         await this.writes;
+        await this.others.saved();
     }
 
     private async read(repoId: string): Promise<void> {
@@ -220,6 +234,7 @@ export class TreeManager {
             const store = await AppStore.load();
             const kept = await store.get<Record<string, string[]>>(TreeManager.KEY);
             if (kept) this.openStore.update((all) => ({ ...kept, ...all }));
+            await this.others.restore();
         })();
         return this.restoring;
     }

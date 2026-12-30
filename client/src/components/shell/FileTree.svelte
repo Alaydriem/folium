@@ -20,6 +20,7 @@
     import { FolderInView } from "../../js/app/files/FolderInView";
     import type { FolderRow } from "../../js/app/files/FolderRow";
     import { FolderWait } from "../../js/app/files/FolderWait";
+    import { OtherFiles } from "../../js/app/files/OtherFiles";
     import { PastedName } from "../../js/app/files/PastedName";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
@@ -29,6 +30,7 @@
     import { EntryLook } from "../look/parts/EntryLook";
     import { PhoneContext } from "../phone/PhoneContext";
     import FileRow from "../look/rows/FileRow.svelte";
+    import OtherFilesRow from "./OtherFilesRow.svelte";
     import { RowMark } from "./RowMark";
     import type { ShellServices } from "./ShellServices";
     import { TabLook } from "./TabLook";
@@ -91,14 +93,16 @@
     const { tree, tabs, overlays } = $derived(services);
     const trees = $derived(tree.trees);
     const openFolders = $derived(tree.openFolders);
+    const othersShown = $derived(tree.others.folders);
     const looks = $derived(services.looks.looks);
     const added = $derived(tree.brought);
     const look = $derived($looks[repoId]);
     const tabState = $derived(tabs.state);
     const marked = $derived(tree.marked);
 
+    const entries = $derived($trees[repoId]?.entries ?? []);
     const lines = $derived(
-        TreeManager.lines($trees[repoId]?.entries ?? [], $openFolders[repoId] ?? []),
+        TreeManager.lines(entries, $openFolders[repoId] ?? [], $othersShown[repoId]),
     );
     const selected = $derived.by(() => {
         if ($marked?.repoId === repoId) return $marked.path;
@@ -128,7 +132,11 @@
     );
 
     const rows: FolderRow[] = $derived(
-        short ? FolderCut.rows(lines, whole, selected) : lines.map((line) => ({ line })),
+        OtherFiles.rows(
+            short ? FolderCut.rows(lines, whole, selected) : lines.map((line) => ({ line })),
+            entries,
+            $othersShown[repoId] ?? [],
+        ),
     );
 
     // A folder that was opened for the marked or the open file stays whole after another one is.
@@ -137,9 +145,20 @@
         if (folder !== null) untrack(() => whole.add(folder));
     });
 
-    // What a row is known by. A row for more files ends in "/", which no path does.
+    // What a row is known by. A row for more files ends in "/", which no path does, and the row
+    // for the files that Folium cannot open has two of them.
     function keyOf(row: FolderRow): string {
-        return "line" in row ? row.line.entry.path : `${row.folder}/`;
+        if ("line" in row) return row.line.entry.path;
+        return "more" in row ? `${row.folder}/` : `${row.folder}//others`;
+    }
+
+    // The key of the next row that takes the focus, from `from` on. The keys pass the row for
+    // the files that Folium cannot open.
+    function rowFrom(from: number, step: 1 | -1): string | undefined {
+        for (let at = from; at >= 0 && at < rows.length; at += step) {
+            const row = rows[at];
+            if (!("others" in row)) return keyOf(row);
+        }
     }
 
     function indexOf(key: string | null): number {
@@ -170,9 +189,7 @@
     const edge = new EdgeScroll();
 
     // The one row that Tab reaches.
-    const stop = $derived(
-        [focused, selected].find((key) => indexOf(key) >= 0) ?? (rows[0] && keyOf(rows[0])),
-    );
+    const stop = $derived([focused, selected].find((key) => indexOf(key) >= 0) ?? rowFrom(0, 1));
 
     const firstInView = $derived(Math.floor((top + inset) / rowHeight));
     const atTop = $derived(onview ? FolderInView.of(rows, firstInView) : null);
@@ -235,7 +252,7 @@
     // The height of a row follows the pointer and the width, so it is read from one.
     $effect(() => {
         void [drawn.length, height];
-        const row = scroller?.querySelector<HTMLElement>("[role=treeitem]");
+        const row = scroller?.querySelector<HTMLElement>("[role=treeitem], .other-files");
         if (row?.offsetHeight) rowHeight = row.offsetHeight;
     });
 
@@ -286,7 +303,9 @@
         const { path, kind } = line.entry;
         // With arrows, a note has its icon too, so that all names stand in one line.
         if (arrows && kind === "Note") return new RowMark("note", "var(--color-soft)");
-        if (kind !== "Folder") return RowMark.file(kind);
+        // Without arrows a text file has no icon, as a note.
+        if (kind === "Text" && !arrows) return null;
+        if (kind !== "Folder") return RowMark.file(kind, line.entry.name);
         return RowMark.folder(look?.folderOf(path) ?? { icon: null, color: null });
     }
 
@@ -332,9 +351,9 @@
 
     // Gives the focus to the first or the last row. False for a tree with no rows.
     export function focusEnd(last: boolean): boolean {
-        const row = last ? rows.at(-1) : rows[0];
-        if (row) void focus(keyOf(row));
-        return !!row;
+        const key = last ? rowFrom(rows.length - 1, -1) : rowFrom(0, 1);
+        if (key !== undefined) void focus(key);
+        return key !== undefined;
     }
 
     async function bringInto(path: string, take: boolean): Promise<void> {
@@ -363,6 +382,7 @@
         focused = entry.path;
         tree.clearMark();
         if (entry.kind === "Folder") return tree.toggle(repoId, entry.path);
+        if (entry.kind === "Other") return;
         const kind = TargetKinds.of(entry.kind);
         if (kind) {
             void tabs.open({ kind, repoId, path: entry.path }, { newTab });
@@ -382,17 +402,17 @@
 
     function moreKeys(event: KeyboardEvent, at: number, folder: string): void {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
-        let next: FolderRow | undefined;
+        let next: string | undefined;
         if (event.key === "Enter") void showAll(folder, keyOf(rows[at]), at);
-        else if (event.key === "ArrowDown") next = rows[at + 1];
-        else if (event.key === "ArrowUp") next = rows[at - 1];
-        else if (event.key === "Home") next = rows[0];
-        else if (event.key === "End") next = rows.at(-1);
+        else if (event.key === "ArrowDown") next = rowFrom(at + 1, 1);
+        else if (event.key === "ArrowUp") next = rowFrom(at - 1, -1);
+        else if (event.key === "Home") next = rowFrom(0, 1);
+        else if (event.key === "End") next = rowFrom(rows.length - 1, -1);
         else if (event.key !== "ArrowLeft") return;
         event.preventDefault();
         if (onedge && event.key === "Home") return onedge("first");
         if (onedge && event.key === "End") return onedge("last");
-        if (next) void focus(keyOf(next));
+        if (next) void focus(next);
         else if (event.key === "ArrowDown") onedge?.("next");
         else if (event.key === "ArrowLeft") {
             if (folder) void focus(folder);
@@ -404,18 +424,18 @@
         if (new MenuBuilder(services).key(event, repoId, line.entry)) return;
         if (event.altKey || event.ctrlKey || event.metaKey) return;
         const { entry, depth, open } = line;
-        const keyAt = (index: number) => (rows[index] ? keyOf(rows[index]) : undefined);
         let next: string | undefined;
-        if (event.key === "ArrowDown") next = keyAt(at + 1);
-        else if (event.key === "ArrowUp") next = keyAt(at - 1);
-        else if (event.key === "Home") next = keyAt(0);
-        else if (event.key === "End") next = keyAt(rows.length - 1);
+        if (event.key === "ArrowDown") next = rowFrom(at + 1, 1);
+        else if (event.key === "ArrowUp") next = rowFrom(at - 1, -1);
+        else if (event.key === "Home") next = rowFrom(0, 1);
+        else if (event.key === "End") next = rowFrom(rows.length - 1, -1);
         else if (event.key === "ArrowRight") {
             if (entry.kind === "Folder" && !open) tree.toggle(repoId, entry.path, true);
             else if (open) {
-                const below = rows[at + 1];
+                const key = rowFrom(at + 1, 1);
+                const below = rows[indexOf(key ?? null)];
                 const deeper = below && ("line" in below ? below.line.depth : below.depth) > depth;
-                if (deeper) next = keyOf(below);
+                if (deeper) next = key;
             }
         } else if (event.key === "ArrowLeft") {
             if (open) tree.toggle(repoId, entry.path, false);
@@ -425,8 +445,8 @@
         if (onedge && event.key === "Home") return onedge("first");
         if (onedge && event.key === "End") return onedge("last");
         if (next) void focus(next);
-        else if (event.key === "ArrowDown" && at === rows.length - 1) onedge?.("next");
-        else if (event.key === "ArrowUp" && at === 0) onedge?.("row");
+        else if (event.key === "ArrowDown") onedge?.("next");
+        else if (event.key === "ArrowUp") onedge?.("row");
         else if (event.key === "ArrowLeft" && !open && depth === 0) onedge?.("row");
     }
 
@@ -437,8 +457,11 @@
         return path.slice(0, Math.max(0, path.lastIndexOf("/"))) || null;
     }
 
-    // As `folderOf`, for the path of a row. A row for more files ends in "/".
+    // As `folderOf`, for the path of a row. The key of a row that is no entry holds its folder
+    // before the "/" that ends it, or before "//".
     function folderAt(path: string): string | null {
+        const end = path.indexOf("//");
+        if (end >= 0) return path.slice(0, end) || null;
         if (path.endsWith("/")) return path.slice(0, -1) || null;
         const line = lines.find((one) => one.entry.path === path);
         return line ? folderOf(line) : null;
@@ -453,7 +476,7 @@
 
     // The part of the list below its rows. An event of a row comes here too.
     function isEmptyPart(event: Event): boolean {
-        return !(event.target as Element).closest("[role=treeitem]");
+        return !(event.target as Element).closest("[role=treeitem], .other-files");
     }
 
     // A finger lifts a row itself, so the browser starts no drag of its own for it.
@@ -684,11 +707,12 @@
                         data-path={line.entry.path}
                         aria-posinset={line.position}
                         aria-setsize={line.size}
-                        class={line.entry.path === lifted
-                            ? "lifted"
-                            : line.entry.path === held
-                              ? "moving"
-                              : undefined}
+                        class={[
+                            line.entry.kind === "Other" && "quiet",
+                            line.entry.path === lifted
+                                ? "lifted"
+                                : line.entry.path === held && "moving",
+                        ]}
                         onpointerdown={press}
                         ondragstart={(event) => drag(event, line)}
                         ondragend={dragEnd}
@@ -698,6 +722,18 @@
                         onclick={(event) => activate(line, event.ctrlKey || event.metaKey)}
                         onauxclick={(event) => event.button === 1 && activate(line, true)}
                         onkeydown={(event) => keys(event, line, at)}
+                    />
+                {:else if "others" in row}
+                    {const folder = $derived(row.folder || null)}
+                    <OtherFilesRow
+                        {arrows}
+                        count={row.others}
+                        shown={row.shown}
+                        depth={row.depth}
+                        data-path={key}
+                        ontoggle={() => tree.others.toggle(repoId, row.folder)}
+                        ondragover={(event) => over(event, folder)}
+                        ondrop={(event) => drop(event, folder)}
                     />
                 {:else}
                     {const folder = $derived(row.folder || null)}

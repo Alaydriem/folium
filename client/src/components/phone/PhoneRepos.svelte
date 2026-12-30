@@ -59,7 +59,7 @@
     }
 
     function isOpen(repoId: string): boolean {
-        return shownIds.has(repoId) && $opened.includes(repoId);
+        return $opened.includes(repoId);
     }
 
     interface Said {
@@ -82,13 +82,11 @@
             void (reason.toSwitch
                 ? services.openSettings(null, "sync")
                 : services.tabs.reveal({ kind: "sync", repoId: repo.id }));
-        // A hidden notebook still says what it waits for.
         if (reason.sign) {
             const own = `${repo.name}: `;
             const text = reason.text.startsWith(own) ? reason.text.slice(own.length) : reason.text;
             return { text, waits: true, open };
         }
-        if (!shownIds.has(repo.id)) return { text: "Hidden", waits: false };
         if (told && !reason.toSwitch) return { text: told, waits: false, glyph: "synced" };
         if (reason.toSwitch && repo.settings.sync_on) {
             return { text: reason.text, waits: false, open };
@@ -121,22 +119,23 @@
 
     // In a narrow window of a PC the mouse drags here too.
     function dropsOf(repo: Repo): NotebookDrop {
-        return new NotebookDrop(services, repo.id, () => shownIds.has(repo.id) && !repo.missing);
+        return new NotebookDrop(services, repo.id, () => !repo.missing);
     }
 
     function leave(event: DragEvent & { currentTarget: HTMLElement }): void {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropOn = null;
     }
 
-    // A hidden notebook stays closed.
     function press(repoId: string): void {
-        if (!shownIds.has(repoId)) return;
         void services.opened.toggle(repoId);
         void services.repos.select(repoId);
     }
 </script>
 
-<div class="label"><SectionLabel text={label} /></div>
+<!-- With one notebook the count says nothing. -->
+{#if $repos.length > 1}
+    <div class="label"><SectionLabel text={label} /></div>
+{/if}
 {#each $repos as repo (repo.id)}
     {const open = $derived(isOpen(repo.id))}
     {const tree = $derived($trees[repo.id])}
@@ -160,13 +159,10 @@
                 class="open"
                 data-notebook={repo.id}
                 aria-expanded={open}
-                aria-disabled={!shownIds.has(repo.id) || undefined}
                 onclick={() => press(repo.id)}
             >
                 <span class="arrow">
-                    {#if shownIds.has(repo.id)}
-                        <Glyph name={open ? "down" : "right"} color="var(--color-quiet)" />
-                    {/if}
+                    <Glyph name={open ? "down" : "right"} color="var(--color-quiet)" />
                 </span>
                 <RepoTile color={RepoDye.of(repo.settings)} icon={RepoDye.icon(repo.settings)} />
                 <bdi class="name">{repo.name}</bdi>
@@ -360,7 +356,7 @@
         color: var(--color-sun);
     }
 
-    .hidden .open {
+    .hidden .open > :global(:not(.arrow)) {
         opacity: var(--opacity-far);
     }
 

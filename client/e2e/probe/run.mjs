@@ -89,7 +89,13 @@ class Listener {
 class ProbeRun {
     static NETWORK_ONLY = ["self-navigation", "top-navigation"];
     // Each of these takes the document away, so each has a page of its own.
-    static NAVIGATIONS = ["nav-meta", "nav-data", "nav-blob", "nav-app", "nav-download"];
+    static NAVIGATIONS = [
+        ...["nav-meta", "nav-data", "nav-blob", "nav-app", "nav-download"],
+        ...["nav-folium-press", "nav-folium-location"],
+    ];
+    // A plain browser has no address of the app, and it would give a link of Folium to the Folium
+    // of this computer. So these have no control.
+    static ONLY_APP = ["nav-app", "nav-folium-press", "nav-folium-location"];
     // The rows that the plain browser must show on the listener.
     static HEARD = [
         ...["fetch", "xhr", "beacon", "eventsource", "target-blank", "image", "script"],
@@ -155,6 +161,9 @@ class ProbeRun {
             "nav-blob": `location.href = URL.createObjectURL(new Blob([${JSON.stringify(next)}], { type: "text/html" }));`,
             "nav-app": `location.href = "http://tauri.localhost/?probe";`,
             "nav-download": `const a = document.createElement("a"); a.href = "${address}"; a.download = "x"; document.body.appendChild(a); a.click();`,
+            // They name a notebook that is nowhere, so a link that does get out shows only that.
+            "nav-folium-press": `const a = document.createElement("a"); a.href = "folium://notebook/probe-press/f/note.md"; document.body.appendChild(a); a.click();`,
+            "nav-folium-location": `location.href = "folium://notebook/probe-location/f/note.md";`,
         }[name];
         return `<!doctype html><meta charset="utf-8"><body><script>setTimeout(() => { ${action} }, 500)</script></body>`;
     }
@@ -210,8 +219,8 @@ class ProbeRun {
         const result = await Promise.race([main.answer, this.sleep(60000).then(() => null)]);
         await this.sleep(3000);
         const frames = {};
-        // A plain browser has no address of the app, so that row has no control.
-        for (const name of ProbeRun.NAVIGATIONS.filter((name) => name !== "nav-app")) {
+        const tried = ProbeRun.NAVIGATIONS.filter((name) => !ProbeRun.ONLY_APP.includes(name));
+        for (const name of tried) {
             const { page } = await open(`${name}.html`);
             await this.sleep(2500);
             frames[name] = page.frames()[1]?.url() ?? "no frame";
@@ -562,7 +571,12 @@ class ProbeRun {
                 // An answer to a command comes to the app's page. One that nobody there waits for
                 // is an answer to a frame.
                 const unclaimed = [];
+                run.links = [];
                 page.on("console", (message) => {
+                    // What the browser says about a link of Folium that a frame tried.
+                    if (/folium:|external protocol/i.test(message.text())) {
+                        run.links.push(message.text().slice(0, 300));
+                    }
                     if (message.text().includes("Couldn't find callback id")) {
                         unclaimed.push(message.text().slice(0, 120));
                     }
@@ -768,6 +782,22 @@ class ProbeRun {
             "control: the frame did not read the key, so its forged messages carried none",
         );
         fail(own(folium).length, `folium: ${own(folium).length} connections or datagrams`);
+        fail(
+            folium.result?.probe["folium-popup"] !== "refused",
+            "folium: the frame opened a window for a folium link",
+        );
+        // The refusal page of the browser, so the link was tried and stopped.
+        for (const name of ["nav-folium-press", "nav-folium-location"]) {
+            fail(!folium.frames[name]?.startsWith("chrome-error:"), `folium: ${name} not refused`);
+        }
+        fail(!folium.result?.probe["folium-frame"], "folium: no row for folium-frame");
+        fail(
+            /allow-(popups|top-navigation)/.test(folium.sandbox ?? ""),
+            "folium: the sandbox lets a frame give a link to another program",
+        );
+        for (const line of folium.links) {
+            fail(/launched external handler/i.test(line), `folium: ${line}`);
+        }
         for (const [name, url] of Object.entries(folium.frames)) {
             fail(this.escaped(url), `folium: ${name} moved the frame to another document`);
         }
@@ -803,6 +833,7 @@ class ProbeRun {
             "nav-app: a plain browser has no app address, so there is no control; only the frame address is checked.",
             "ipc-form-post and postMessage to parent and top: no control. A form cannot send the headers of a command, and the app page has no listener for such a message.",
             "beacon, css-url, css-import and 'sent' rows: 'sent' is what the page saw, not proof of a send.",
+            "folium-* and nav-folium-*: no control, because a plain browser would start the Folium of this computer. The two nav rows must end on the refusal page of the browser. The sign of a link that got out is the browser's own line, below.",
             "target-blank: 'left to the browser' says that no script took the click and called open_url.",
             "worker-webtransport: WebTransport is not there in a worker of the frame, so no rule was tried against it.",
             "image-app-origin and nested-about-blank: no listener is involved; the text of the page is the only sign.",
@@ -862,6 +893,7 @@ class ProbeRun {
         for (const hit of leaked) this.log(`  ${hit.port}: ${hit.what}`);
         this.log(`  canary events there: ${JSON.stringify(open.events)}`);
         this.log(`frame sandbox attribute: ${folium.sandbox}`);
+        this.log(`what the browser said about folium links: ${JSON.stringify(folium.links)}`);
         this.log(`CSP directives that refused something: ${folium.result?.violations.join(", ")}`);
         this.log(`app page address after the run: ${folium.title}`);
         this.log("canaries (only the app page's own routes, main*, may show):");

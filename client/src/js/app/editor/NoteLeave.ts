@@ -6,12 +6,21 @@ import type { Api } from "../services/Api";
  * window: two screens can show the same note.
  */
 export class NoteLeave {
+    private static readonly ofApi = new WeakMap<Api, NoteLeave>();
+
     // The changes of each note that was changed, and how many of them were said.
     private readonly changes = new Map<string, { made: number; told: number }>();
     // The note that each screen shows now.
     private readonly screens = new Map<object, string>();
 
     constructor(private readonly api: Pick<Api, "noteLeft">) {}
+
+    // One for the window: a screen of a note and one of code can show the same file.
+    static of(api: Api): NoteLeave {
+        let leave = NoteLeave.ofApi.get(api);
+        if (!leave) NoteLeave.ofApi.set(api, (leave = new NoteLeave(api)));
+        return leave;
+    }
 
     changed(repoId: string, path: string): void {
         const key = NoteLeave.key(repoId, path);

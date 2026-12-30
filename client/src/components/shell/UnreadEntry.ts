@@ -1,5 +1,6 @@
 import type { EntryKind } from "../../js/bindings/EntryKind";
 import type { TreeEntry } from "../../js/bindings/TreeEntry";
+import { TextEndings } from "../../js/app/files/TextEndings";
 
 /** The entry of a file whose notebook is not read, made from its path alone. */
 export class UnreadEntry {
@@ -17,7 +18,9 @@ export class UnreadEntry {
                     ? "Pdf"
                     : UnreadEntry.IMAGES.includes(ending)
                       ? "Image"
-                      : "Other";
+                      : TextEndings.holds(name)
+                        ? "Text"
+                        : "Other";
         return { path, name, kind, modified_ms: 0, note_count: 0, ignored: false };
     }
 }

@@ -16,9 +16,18 @@ codegen-units = 4
 lto = true
 incremental = false
 
+# Proc macros are dylibs that rustc loads. A stripped one can have a misaligned string table,
+# which dyld on macOS 27 refuses, and the build then fails with "can't find crate".
+[profile.release.build-override]
+strip = false
+
 [profile.dev]
 opt-level = 1
 debug = 1
 strip = "symbols"
 incremental = true
 codegen-units = 4
+
+# The same as for release.
+[profile.dev.build-override]
+strip = false

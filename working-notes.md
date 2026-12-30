@@ -1,0 +1,2 @@
+- [ ] Revoke the Cargo registry token at crates.io and make a new one. It showed up in session output.
+- [ ] In Folium-25: right click on a file, "Open with...". The program you pick must show the file.

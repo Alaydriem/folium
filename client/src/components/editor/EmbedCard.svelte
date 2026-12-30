@@ -9,8 +9,11 @@
         height: number;
         onexpand: () => void;
         onheight: (height: number) => void;
+        // Not in a note that is only read.
+        grip?: (element: HTMLElement) => void;
+        onremove?: () => void;
     }
-    let { repoId, path, height: first, onexpand, onheight }: Props = $props();
+    let { repoId, path, height: first, onexpand, onheight, grip, onremove }: Props = $props();
 
     // The head of the card and the space under the page.
     const AROUND = 48 + 14;
@@ -51,7 +54,7 @@
 </script>
 
 <div class="card" style:height="{height}px">
-    <ArtifactEmbed {title} place={folder} onreload={() => loads++} {onexpand}>
+    <ArtifactEmbed {title} place={folder} onreload={() => loads++} {onexpand} {grip} {onremove}>
         <div class="page">
             {#key loads}
                 <ArtifactFrame {repoId} {path} mode="embed" height={height - AROUND} />

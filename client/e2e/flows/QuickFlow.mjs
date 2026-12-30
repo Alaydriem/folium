@@ -2,6 +2,8 @@ import { Screen } from "../lib/Screen.mjs";
 
 export class QuickFlow {
     name = "open many tabs in quick turn";
+    // It is heavy, so it runs only when it is named.
+    asked = true;
 
     static NOTES = [
         "Welcome.md",

@@ -132,6 +132,53 @@ async fn a_taken_folder_gets_a_number() {
 }
 
 #[tokio::test]
+async fn the_folder_of_a_listed_notebook_is_not_offered_again() {
+    let device = Device::new().await;
+    let parent = device.folder("parent", &[]);
+    let gone = parent.join("Garden");
+    device.make(Some(&gone), "Garden").await.unwrap();
+    fs::remove_dir_all(&gone).unwrap();
+    let parent_text = Device::text(&parent);
+    // These systems take both spellings for one folder.
+    let name = match cfg!(any(windows, target_os = "macos")) {
+        true => "garden",
+        false => "Garden",
+    };
+
+    let place = device
+        .app
+        .repos
+        .notebook_place(name, Some(&parent_text))
+        .await;
+    let place = place.unwrap();
+
+    assert_eq!(Path::new(&place.root), parent.join(format!("{name} 2")));
+    device
+        .make(Some(Path::new(&place.root)), name)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_folder_that_holds_a_listed_notebook_is_not_offered() {
+    let device = Device::new().await;
+    let parent = device.folder("parent", &[]);
+    let inner = parent.join("Garden").join("Beds");
+    device.make(Some(&inner), "Beds").await.unwrap();
+    fs::remove_dir_all(parent.join("Garden")).unwrap();
+
+    let parent_text = Device::text(&parent);
+    let place = device
+        .app
+        .repos
+        .notebook_place("Garden", Some(&parent_text))
+        .await
+        .unwrap();
+
+    assert_eq!(Path::new(&place.root), parent.join("Garden 2"));
+}
+
+#[tokio::test]
 async fn a_new_notebook_is_not_made_in_a_folder_with_files() {
     let device = Device::new().await;
     let root = device.folder("Shed", &[("a.md", b"kept\n")]);

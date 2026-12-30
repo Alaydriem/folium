@@ -8,12 +8,15 @@ use crate::app_paths::AppPaths;
 use crate::app_state::AppState;
 use crate::core_setup::CoreSetup;
 use crate::events::EventForwarder;
+use crate::host::LinkDoor;
 #[cfg(windows)]
 use crate::services::artifacts::BrowserArguments;
 use crate::sync_core::SyncCore;
 use crate::system_opener::SystemOpener;
 #[cfg(desktop)]
 use crate::tray::{Background, LoginEntry, LoginStart, SignIn};
+#[cfg(desktop)]
+use crate::window::PlaceKeeper;
 
 pub(crate) struct AppSetup {
     handle: AppHandle,
@@ -88,12 +91,19 @@ impl AppSetup {
         }
         app.manage(state);
         #[cfg(desktop)]
-        self.keep_in_background(app)?;
+        {
+            self.place_window(app)?;
+            self.keep_in_background(app)?;
+        }
         #[cfg(windows)]
         {
             crate::tray::SessionEnd::watch(app.handle());
             crate::tray::PowerWatch::watch(app.handle());
         }
+
+        // After the window has its place, because a link shows it.
+        LinkDoor::open(&self.handle);
+        LinkDoor::register(&self.handle);
 
         #[cfg(target_os = "ios")]
         {
@@ -121,6 +131,10 @@ impl AppSetup {
             curia::warn!("the login entry was not written", { "error": e.to_string() });
         }
         if !SignIn::started(std::env::args_os()) {
+            if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+                window.set_focus()?;
+            }
             return Ok(());
         }
         let keep = app.state::<AppState>().repos.keeps_running();
@@ -129,6 +143,19 @@ impl AppSetup {
         } else {
             Background::show(app.handle());
         }
+        Ok(())
+    }
+
+    // The window is made hidden, so that it does not show in one place and then in another.
+    #[cfg(desktop)]
+    fn place_window(&self, app: &mut App) -> Result<(), anyhow::Error> {
+        let Some(window) = app.get_webview_window("main") else {
+            return Ok(());
+        };
+        let keeper = PlaceKeeper::new(window, &app.path().app_data_dir()?);
+        keeper.restore();
+        keeper.watch();
+        app.manage(keeper);
         Ok(())
     }
 

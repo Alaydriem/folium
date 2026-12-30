@@ -116,6 +116,16 @@ describe("tabs and notes of several notebooks", () => {
         await waitFor(() => expect(openOf()).toContain(shed));
     });
 
+    it("tells the notebook of a tab of code", async () => {
+        world.api.changeOnDisk(shed, "Beds/water.py", "DRY_DAYS = 3\n");
+        await show();
+        await world.services.tabs.open({ kind: "code", repoId: shed, path: "Beds/water.py" });
+
+        const tab = await screen.findByRole("tab", { name: "water.py" });
+        expect(tab).toHaveAttribute("title", "water.py \u00b7 Shed");
+        expect(tab.querySelector(".dot")).not.toBeNull();
+    });
+
     it("says nothing of the notebook when there is one alone", async () => {
         await world.api.removeRepo(shed);
         await show();

@@ -9,6 +9,7 @@ import { InsertChoice } from "./InsertChoice";
 import { LinkAt } from "./LinkAt";
 import { LinkFormat } from "./LinkFormat";
 import type { LinkOpener } from "./LinkOpener";
+import { NewNote } from "./NewNote";
 import type { NoteEditorOptions } from "./NoteEditorOptions";
 import { ParsedState } from "./ParsedState";
 import { PasteHandler } from "./PasteHandler";
@@ -46,7 +47,10 @@ export class EditorMenu {
         const selected = view.state.selection.main;
         const inSelection = !selected.empty && at >= selected.from && at <= selected.to;
         const link = inSelection ? null : LinkAt.find(view.state, at);
-        if (!inSelection) view.dispatch({ selection: { anchor: at } });
+        // Marked as of the menu, so that no `[[` list stands behind it.
+        if (!inSelection) {
+            view.dispatch({ selection: { anchor: at }, userEvent: "select.pointer.menu" });
+        }
         const entries = link ? this.linkEntries(view, link) : this.textEntries(view);
         return overlays.contextMenu.open(event, link?.label ?? "Text", entries) !== null;
     }
@@ -269,9 +273,9 @@ export class EditorMenu {
             this.overlays()?.toast.show("The note changed, so nothing was moved.");
             return;
         }
-        const slash = this.notePath.lastIndexOf("/");
-        const folder = slash < 0 ? null : this.notePath.slice(0, slash);
-        const made = await this.api.createNote(this.repoId, folder, name);
+        const asked = { api: this.api, repoId: this.repoId, notePath: this.notePath, name };
+        const made = await NewNote.make(asked, (message) => this.overlays()?.toast.show(message));
+        if (!made) return;
         const saved = await this.api.saveDocument(this.repoId, {
             path: made.path,
             base_version: made.version,
@@ -282,9 +286,8 @@ export class EditorMenu {
             this.overlays()?.toast.show("The note changed, so the text is now in both notes.");
             return;
         }
-        const title = made.path.slice(made.path.lastIndexOf("/") + 1).replace(/\.md$/, "");
         view.dispatch({
-            changes: { from: whole.from, to: whole.to, insert: `[[${title}]]` },
+            changes: { from: whole.from, to: whole.to, insert: `[[${made.name}]]` },
             userEvent: "format",
         });
     }

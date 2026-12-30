@@ -50,11 +50,13 @@ describe("menus of board 17", () => {
             "Pin",
             "Rename",
             "Copy link",
+            "Copy link for other apps",
             "Choose a cover",
             "Show in graph",
             "Move to...",
             "Duplicate",
             "History",
+            "Open with...",
             "Show in Explorer",
             "Delete",
         ]);
@@ -183,16 +185,97 @@ describe("menus of board 17", () => {
 
     it("lists an artifact", () => {
         expect(labels(builder.entry(REPO, entry("Pots/map.html", "Artifact")))).toEqual([
+            "Open",
+            "Edit code",
             "Open in a new tab",
             "Pin",
             "Open in browser",
             "Copy link",
+            "Copy link for other apps",
             "Rename",
             "Move to...",
             "Open its folder",
+            "Open with...",
             "Show in Explorer",
             "Delete",
         ]);
+    });
+
+    it("offers no way to open a file that Folium cannot show", () => {
+        expect(labels(builder.entry(REPO, entry("Pots/box.zip", "Other")))).toEqual([
+            "Pin",
+            "Copy link",
+            "Rename",
+            "Move to...",
+            "Open its folder",
+            "Open with...",
+            "Show in Explorer",
+            "Delete",
+        ]);
+    });
+
+    it("has the link for other apps directly after Copy link for each file", () => {
+        const files = [
+            entry("Pots/Clay.md", "Note"),
+            entry("Pots/map.html", "Artifact"),
+            entry("Pots/leaf.png", "Image"),
+            entry("Pots/list.pdf", "Pdf"),
+            entry("Pots/beds.json", "Text"),
+        ];
+        const phone = new MenuBuilder(new World(true).services);
+        for (const menus of [builder, phone]) {
+            for (const one of files) {
+                const all = labels(menus.entry(REPO, one));
+                expect(all[all.indexOf("Copy link") + 1], one.name).toBe(
+                    "Copy link for other apps",
+                );
+            }
+        }
+    });
+
+    it("has the link for other apps for a marked folder only", async () => {
+        const offers = () =>
+            labels(builder.entry(REPO, entry("Pots", "Folder"))).includes(
+                "Copy link for other apps",
+            );
+        expect(offers()).toBe(false);
+        await world.services.looks.start();
+        await world.services.looks.load(REPO);
+        await world.services.looks.markSet(REPO, "Pots", true);
+        await vi.waitFor(() => expect(offers()).toBe(true));
+    });
+
+    it("has no link for other apps for a file that Folium cannot show", () => {
+        expect(labels(builder.entry(REPO, entry("Pots/box.zip", "Other")))).not.toContain(
+            "Copy link for other apps",
+        );
+    });
+
+    it("has Open with... directly above the line that shows the file", () => {
+        const files = [
+            entry("Pots/Clay.md", "Note"),
+            entry("Pots/map.html", "Artifact"),
+            entry("Pots/beds.json", "Other"),
+        ];
+        const mac = new MenuBuilder(new World(false, true).services);
+        for (const one of files) {
+            const windows = labels(builder.entry(REPO, one));
+            expect(windows[windows.indexOf("Show in Explorer") - 1], one.name).toBe("Open with...");
+            const apple = labels(mac.entry(REPO, one));
+            expect(apple[apple.indexOf("Show in Finder") - 1], one.name).toBe("Open with...");
+        }
+    });
+
+    it("has no Open with... for a folder, on a phone or on Linux", () => {
+        expect(labels(builder.entry(REPO, entry("Pots", "Folder")))).not.toContain("Open with...");
+        const phone = new World(true);
+        const linux = new World(false, false, false);
+        for (const other of [phone, linux]) {
+            const menus = new MenuBuilder(other.services);
+            for (const one of [entry("Pots/Clay.md", "Note"), entry("Pots/beds.json", "Other")]) {
+                expect(labels(menus.entry(REPO, one))).not.toContain("Open with...");
+            }
+        }
     });
 
     it("lists a repo", () => {

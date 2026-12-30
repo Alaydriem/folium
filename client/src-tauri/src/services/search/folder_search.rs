@@ -91,7 +91,7 @@ impl FolderSearch {
             && above.iter().all(|part| names.any(|name| has(name, part)))
     }
 
-    // The notes and artifacts below each folder, at any depth, as the file list counts them.
+    // The notes, artifacts and text files below each folder, at any depth, as the file list counts them.
     fn below(entries: &[TreeEntry]) -> HashMap<&str, u32> {
         let mut counts = HashMap::new();
         for entry in entries.iter().filter(|entry| Self::counts(entry)) {
@@ -104,7 +104,7 @@ impl FolderSearch {
         counts
     }
 
-    // The notes and artifacts that stand at the top itself.
+    // The notes, artifacts and text files that stand at the top itself.
     fn at_top(entries: &[TreeEntry]) -> u32 {
         entries
             .iter()
@@ -113,7 +113,10 @@ impl FolderSearch {
     }
 
     fn counts(entry: &TreeEntry) -> bool {
-        matches!(entry.kind, EntryKind::Note | EntryKind::Artifact)
+        matches!(
+            entry.kind,
+            EntryKind::Note | EntryKind::Artifact | EntryKind::Text
+        )
     }
 
     // A folder that moves, and what it holds, is never a target. Another folder is one as long as

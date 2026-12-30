@@ -9,6 +9,7 @@ import {
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
 import { EmbedLine } from "./EmbedLine";
 import { EmbedSelection } from "./EmbedSelection";
+import { HtmlCode } from "./HtmlCode";
 import { ImageWidget } from "./ImageWidget";
 import type { MediaSource } from "./MediaSource";
 import { PageWidget } from "./PageWidget";
@@ -110,6 +111,6 @@ export class EmbedBlocks {
         for (let node = tree.resolveInner(at, 1); node.parent; node = node.parent) {
             if (node.name === "FencedCode" || node.name === "CodeBlock") return true;
         }
-        return false;
+        return HtmlCode.holds(state, tree, at);
     }
 }

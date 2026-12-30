@@ -15,6 +15,7 @@ pub mod system_opener;
 #[cfg(feature = "test-instance")]
 pub mod test_instance;
 pub mod tray;
+pub mod window;
 
 pub use build_number::BuildNumber;
 pub use folium_app::FoliumApp;

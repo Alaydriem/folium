@@ -104,6 +104,46 @@ describe("artifacts over several notebooks", () => {
         expect(names(made)).toHaveLength(4);
     });
 
+    it("counts no text file, and has the folders of code only under Code", async () => {
+        world.api.changeOnDisk(GARDEN, "Tools/water.py", "import json");
+        world.api.changeOnDisk(shed, "seed order.txt", "thyme");
+        const { made, choice } = shelf();
+        await waitFor(() => expect(get(made.state)).toBe("ready"));
+
+        expect(get(made.counts)).toEqual({ [GARDEN]: 2, [shed]: 2 });
+        choice.toggle(shed);
+        expect(get(made.code)).toBe(true);
+        expect(get(made.rows)[0].count).toBe(2);
+        expect(get(made.rows).map((row) => row.label)).not.toContain("Tools");
+
+        made.showKind("Text");
+
+        expect(names(made)).toEqual(["garden Tools/water.py"]);
+        expect(get(made.rows)[0].count).toBe(1);
+        expect(get(made.rows).map((row) => row.label)).toContain("Tools");
+    });
+
+    it("clears a chosen folder that has no file of the new kind, and keeps one that has", async () => {
+        world.api.changeOnDisk(GARDEN, "Tools/water.py", "import json");
+        world.api.changeOnDisk(GARDEN, "Beds/rows.py", "import csv");
+        const { made, choice } = shelf();
+        await waitFor(() => expect(get(made.state)).toBe("ready"));
+        choice.toggle(shed);
+        made.showKind("Text");
+        made.showFolder("Beds");
+
+        made.showKind("all");
+
+        expect(get(made.view).folder).toBe("Beds");
+        made.showKind("Text");
+        made.showFolder("Tools");
+
+        made.showKind("all");
+
+        expect(get(made.view).folder).toBe("");
+        expect(names(made).sort()).toEqual(["garden Beds/Map.html", "garden Plan.html"]);
+    });
+
     const screenOf = async (path = "", first = /^Clock,/) => {
         // The test page has no layout, so each card counts as in view.
         vi.stubGlobal(

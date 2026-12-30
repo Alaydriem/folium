@@ -6,6 +6,7 @@ import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import { FileActions } from "./FileActions";
 import { MoveRequests } from "./files/MoveRequests";
+import { OutsideActions } from "./files/OutsideActions";
 import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
 
 /**
@@ -16,9 +17,11 @@ export class MenuBuilder {
     private static readonly OPEN_FOLDER = "Open its folder";
 
     private readonly actions: FileActions;
+    private readonly outside: OutsideActions;
 
     constructor(private readonly services: ShellServices) {
         this.actions = new FileActions(services);
+        this.outside = new OutsideActions(services);
     }
 
     entry(repoId: string, entry: TreeEntry): MenuEntry[] {
@@ -71,6 +74,7 @@ export class MenuBuilder {
             this.pin(repoId, entry),
             this.rename(repoId, entry),
             this.copyLink(repoId, entry),
+            this.copyOutsideLink(repoId, entry),
             {
                 label: "Choose a cover",
                 icon: "image",
@@ -93,6 +97,7 @@ export class MenuBuilder {
                 icon: "clock",
                 pick: () => void this.actions.versions(repoId, entry.path),
             },
+            ...this.openWith(repoId, entry),
             ...this.reveal(repoId, entry.path),
             MENU_DIVIDER,
             this.remove(repoId, entry),
@@ -119,7 +124,7 @@ export class MenuBuilder {
                 glyph: "palette",
                 pick: () => this.actions.chooseLook(repoId, entry.path),
             },
-            ...this.asSet(repoId, entry.path),
+            ...this.asSet(repoId, entry),
             {
                 label: "Search in this folder",
                 icon: "search",
@@ -141,7 +146,8 @@ export class MenuBuilder {
     }
 
     // Not for the top of the repo, and not for the folders of attached pictures.
-    private asSet(repoId: string, folder: string): MenuEntry[] {
+    private asSet(repoId: string, entry: TreeEntry): MenuEntry[] {
+        const folder = entry.path;
         if (!folder || folder.split("/").includes(LibraryFolders.ATTACHMENTS)) return [];
         const marked = this.services.looks.setOf(repoId, folder) !== null;
         return [
@@ -150,6 +156,8 @@ export class MenuBuilder {
                 icon: "library",
                 pick: () => void this.actions.markSet(repoId, folder, !marked),
             },
+            // A marked folder is one artifact, so it has a link.
+            ...(marked ? [this.copyOutsideLink(repoId, entry)] : []),
         ];
     }
 
@@ -164,7 +172,7 @@ export class MenuBuilder {
         ];
     }
 
-    // An artifact, a picture or a PDF file. Only a page opens in a browser.
+    // An artifact, a picture, a text file or a PDF file. Only a page opens in a browser.
     private file(repoId: string, entry: TreeEntry): MenuEntry[] {
         const page: MenuEntry[] =
             entry.kind === "Artifact"
@@ -172,22 +180,40 @@ export class MenuBuilder {
                       {
                           label: "Open in browser",
                           icon: "window",
-                          pick: () => void this.actions.openInBrowser(repoId, entry.path),
+                          pick: () => void this.outside.openInBrowser(repoId, entry.path),
                       },
                   ]
                 : [];
+        // A file that Folium cannot show has nothing to open.
+        const newTab = entry.kind === "Other" ? [] : [this.newTab(repoId, entry)];
+        const outside = entry.kind === "Other" ? [] : [this.copyOutsideLink(repoId, entry)];
         return [
-            this.newTab(repoId, entry),
+            ...this.openHere(repoId, entry),
+            ...newTab,
             this.pin(repoId, entry),
             ...page,
             this.copyLink(repoId, entry),
+            ...outside,
             MENU_DIVIDER,
             this.rename(repoId, entry),
             this.moveTo(repoId, entry),
             ...this.openFolder(repoId, entry.path),
+            ...this.openWith(repoId, entry),
             ...this.reveal(repoId, entry.path),
             MENU_DIVIDER,
             this.remove(repoId, entry),
+        ];
+    }
+
+    // A press on a page shows the page, so its text has a line of its own.
+    private openHere(repoId: string, entry: TreeEntry): MenuItem[] {
+        const open = (kind: "artifact" | "code") => () =>
+            void this.services.tabs.open({ kind, repoId, path: entry.path });
+        if (entry.kind === "Text") return [{ label: "Open", icon: "note", pick: open("code") }];
+        if (entry.kind !== "Artifact") return [];
+        return [
+            { label: "Open", icon: "artifact", pick: open("artifact") },
+            { label: "Edit code", icon: "pencil", pick: open("code") },
         ];
     }
 
@@ -293,6 +319,14 @@ export class MenuBuilder {
         };
     }
 
+    private copyOutsideLink(repoId: string, entry: TreeEntry): MenuItem {
+        return {
+            label: "Copy link for other apps",
+            icon: "link",
+            pick: () => void this.actions.copyOutsideLink(repoId, entry),
+        };
+    }
+
     private rename(repoId: string, entry: TreeEntry): MenuItem {
         return {
             label: "Rename",
@@ -330,6 +364,18 @@ export class MenuBuilder {
         ];
     }
 
+    // Only where the system has a window, or a folder, to choose a program from.
+    private openWith(repoId: string, entry: TreeEntry): MenuEntry[] {
+        if (!this.services.platform.openWith) return [];
+        return [
+            {
+                label: "Open with...",
+                icon: "window",
+                pick: () => void this.outside.openWith(repoId, entry),
+            },
+        ];
+    }
+
     // A phone has no window of files to show.
     private reveal(repoId: string, path: string | null): MenuEntry[] {
         if (this.services.platform.mobile) return [];
@@ -337,7 +383,7 @@ export class MenuBuilder {
             {
                 label: this.services.platform.mac ? "Show in Finder" : "Show in Explorer",
                 icon: "folder-open",
-                pick: () => void this.actions.reveal(repoId, path),
+                pick: () => void this.outside.reveal(repoId, path),
             },
         ];
     }

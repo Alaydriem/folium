@@ -15,6 +15,7 @@ export class PhoneShell {
     // The screens whose tab goes away once no way leads back to them.
     private static readonly PASSING: TabKind[] = [
         "note",
+        "code",
         "artifact",
         "image",
         "graph",

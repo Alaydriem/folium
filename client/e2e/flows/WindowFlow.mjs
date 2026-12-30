@@ -18,11 +18,32 @@ export class WindowFlow {
         return { minimized: minimized === "True", maximized: maximized === "True", after };
     }
 
-    hidden(s) {
+    // What Windows says of the app window, or after one step with it.
+    look(s, step = "look") {
         const script = path.join(Paths.client, "e2e/lib/background.ps1");
-        const args = ["-NoProfile", "-File", script, "-Id", String(s.app.child.pid)];
+        const args = ["-NoProfile", "-File", script, "-Id", String(s.app.child.pid), "-Do", step];
         const done = spawnSync("pwsh", args, { encoding: "utf8" });
-        return done.status === 0 && !JSON.parse(done.stdout).visible;
+        if (done.status !== 0) return null;
+        return step === "look" ? JSON.parse(done.stdout) : this.look(s);
+    }
+
+    hidden(s) {
+        return this.look(s)?.visible === false;
+    }
+
+    // The window stands at the place of the last time, also after a start in which nobody moved it.
+    async place(s) {
+        const first = this.look(s).place;
+        const { place } = this.look(s, "move");
+        s.check(place !== first, `the window did not move from ${first}`);
+        await s.page.waitForTimeout(1500);
+        for (const time of ["first", "second"]) {
+            await s.restart();
+            await s.page.waitForTimeout(500);
+            const now = this.look(s).place;
+            s.check(now === place, `the ${time} start after ${place} has ${now}`);
+        }
+        s.note(`the place ${place} is kept over two starts (it was ${first})`);
     }
 
     button(s, name) {
@@ -89,5 +110,6 @@ export class WindowFlow {
                 });
         }
         await s.shot("restart-tabs");
+        await this.place(s);
     }
 }

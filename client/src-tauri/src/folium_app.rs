@@ -1,3 +1,6 @@
+#[cfg(desktop)]
+use std::sync::Arc;
+
 use tauri::{Manager, RunEvent};
 use tauri_plugin_curia::curia;
 
@@ -14,6 +17,8 @@ use crate::services::artifacts::PreviewWindow;
 use crate::tray::Background;
 #[cfg(desktop)]
 use crate::tray::SignIn;
+#[cfg(desktop)]
+use crate::window::PlaceKeeper;
 
 // Builds the Tauri app and runs it until it exits.
 #[derive(Default)]
@@ -39,12 +44,11 @@ impl FoliumApp {
             *identifier = crate::test_instance::TestInstance::identifier(identifier, &name)
                 .expect("the name of the test instance is not usable");
         }
-        // After a sign-in the window is made hidden, and the setup decides whether it stays so.
+        // The window is made hidden. The setup puts it in its place, and then shows it unless a
+        // sign-in leaves it away.
         #[cfg(desktop)]
-        if SignIn::started(std::env::args_os()) {
-            for window in &mut context.config_mut().app.windows {
-                window.visible = false;
-            }
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
         }
         context
     }
@@ -122,12 +126,16 @@ impl FoliumApp {
             commands::file::delete_entry,
             commands::file::reveal_entry,
             commands::file::open_external,
+            commands::file::open_with,
+            commands::file::text_head,
             commands::trash::list_trash,
             commands::trash::restore_trash,
             commands::link::note_links,
             commands::link::resolve_link,
             commands::link::append_link,
             commands::link::link_to,
+            commands::link::take_open_link,
+            commands::link::find_link,
             commands::graph::get_graph,
             commands::graph::get_graph_layout,
             commands::graph::set_graph_layout,
@@ -186,6 +194,8 @@ impl FoliumApp {
             .plugin(tauri_plugin_dialog::init())
             .plugin(tauri_plugin_curia::init())
             .plugin(tauri_plugin_keyring::init())
+            // Only Folium itself uses it: no capability gives the page a permission of it.
+            .plugin(tauri_plugin_deep_link::init())
             // The plugin's click script would run inside artifact frames too.
             .plugin(
                 tauri_plugin_opener::Builder::new()
@@ -288,6 +298,11 @@ impl FoliumApp {
                 #[cfg(target_os = "macos")]
                 RunEvent::Reopen { .. } => Background::show(handle),
                 RunEvent::Exit => {
+                    // A quit can come within the second that the write waits.
+                    #[cfg(desktop)]
+                    if let Some(keeper) = handle.try_state::<Arc<PlaceKeeper>>() {
+                        keeper.keep_now();
+                    }
                     if let Some(state) = handle.try_state::<AppState>() {
                         tauri::async_runtime::block_on(state.stop());
                     }

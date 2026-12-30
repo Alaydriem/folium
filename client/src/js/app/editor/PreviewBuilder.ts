@@ -4,8 +4,10 @@ import { Decoration, type DecorationSet, type EditorView } from "@codemirror/vie
 import type { SyntaxNode } from "@lezer/common";
 import { BulletWidget } from "./BulletWidget";
 import { CheckboxWidget } from "./CheckboxWidget";
+import { CodeTools } from "./CodeTools";
 import { EmbedLine } from "./EmbedLine";
 import { EmbedSelection } from "./EmbedSelection";
+import { HtmlCode } from "./HtmlCode";
 import { ImageWidget } from "./ImageWidget";
 import type { LinkCache } from "./LinkCache";
 import type { MediaSource } from "./MediaSource";
@@ -21,6 +23,9 @@ import { TextWidget } from "./TextWidget";
  */
 export class PreviewBuilder {
     private static readonly HIDE = Decoration.replace({});
+    private static readonly LINKS = new Set(["Link", "Image", "Autolink", "URL"]);
+    // Code is not words, so it gets no red lines.
+    private static readonly UNCHECKED = { spellcheck: "false" };
     // The mark at the head of a callout, with a title after it.
     private static readonly CALLOUT = /^(\s*>\s*)(\[!\w+\][+-]?[ \t]+)(?=\S)/;
 
@@ -98,7 +103,12 @@ export class PreviewBuilder {
         }
     }
 
-    #lines(from: number, to: number, name: (first: boolean, last: boolean) => string): void {
+    #lines(
+        from: number,
+        to: number,
+        name: (first: boolean, last: boolean) => string,
+        attributes?: Record<string, string>,
+    ): void {
         const { doc } = this.view.state;
         const first = doc.lineAt(from).number;
         const last = doc.lineAt(to).number;
@@ -106,7 +116,10 @@ export class PreviewBuilder {
         const start = Math.max(first, doc.lineAt(visible.from).number);
         const end = Math.min(last, doc.lineAt(visible.to).number);
         for (let number = start; number <= end; number += 1) {
-            const line = Decoration.line({ class: name(number === first, number === last) });
+            const line = Decoration.line({
+                class: name(number === first, number === last),
+                attributes,
+            });
             this.#found.push(line.range(doc.line(number).from));
         }
     }
@@ -146,7 +159,12 @@ export class PreviewBuilder {
                 } else if (name === "CodeMark" && parent?.name === "InlineCode") {
                     this.#secret(ref.from, ref.to, parent);
                 } else if (name === "InlineCode") {
-                    this.#mark("cm-inline-code", ref.from, ref.to);
+                    this.#mark("cm-inline-code", ref.from, ref.to, PreviewBuilder.UNCHECKED);
+                    this.#plain.push([ref.from, ref.to]);
+                } else if (
+                    PreviewBuilder.LINKS.has(name) &&
+                    HtmlCode.holds(state, syntaxTree(state), ref.from)
+                ) {
                     this.#plain.push([ref.from, ref.to]);
                 } else if (name === "Link") {
                     this.#link(node);
@@ -298,14 +316,47 @@ export class PreviewBuilder {
     }
 
     #code(node: SyntaxNode): void {
-        this.#lines(node.from, node.to, (first, last) => {
-            return `cm-codeblock${first ? " cm-codeblock-first" : ""}${last ? " cm-codeblock-last" : ""}`;
-        });
-        if (node.name !== "FencedCode" || this.#at(node.from, node.to)) return;
+        const fenced = node.name === "FencedCode";
+        // The line of the closing marks is the edge below the code.
+        const open = fenced && node.getChildren("CodeMark").length < 2;
+        this.#lines(
+            node.from,
+            node.to,
+            (first, last) => {
+                // Only a block with marks has the row, and so the room for it.
+                const head = fenced
+                    ? " cm-codeblock-first cm-codeblock-fenced"
+                    : " cm-codeblock-first";
+                const tail =
+                    open && !first ? " cm-codeblock-last cm-codeblock-open" : " cm-codeblock-last";
+                return `cm-codeblock${first ? head : ""}${last ? tail : ""}`;
+            },
+            PreviewBuilder.UNCHECKED,
+        );
+        if (!fenced) return;
+        const { doc } = this.view.state;
+        const info = node.getChild("CodeInfo");
+        if (info) this.#mark("cm-code-language", info.from, info.to);
         for (const mark of node.getChildren("CodeMark")) {
-            const line = this.view.state.doc.lineAt(mark.from);
-            this.#hide(mark.from, line.to);
+            if (this.#onLine(mark.from)) continue;
+            const line = doc.lineAt(mark.from);
+            // The language stays in sight on the first line.
+            const named = info && info.from > mark.from && info.from <= line.to;
+            this.#hide(mark.from, named ? info.from : line.to);
+            // With nothing to show, the line is only the edge of the block.
+            const whole = line.from <= node.from && node.to <= line.to;
+            if (!named && !whole && doc.sliceString(line.from, mark.from).trim() === "") {
+                this.#lines(mark.from, mark.from, () => "cm-codeblock-edge");
+            }
         }
+        if (!this.written) this.#tools(node);
+    }
+
+    #tools(node: SyntaxNode): void {
+        const { state } = this.view;
+        const widget = new CodeTools(this.#at(node.from, node.to), !state.readOnly);
+        const end = state.doc.lineAt(node.from).to;
+        this.#found.push(Decoration.widget({ widget, side: 1 }).range(end));
     }
 
     #entity(from: number, to: number): void {
@@ -391,7 +442,11 @@ export class PreviewBuilder {
         for (const match of text.matchAll(/(!?)\[\[([^\[\]\n]+)\]\]/g)) {
             const from = start + match.index;
             const to = from + match[0].length;
-            if (this.#isPlain(from)) continue;
+            if (
+                this.#isPlain(from) ||
+                HtmlCode.holds(this.view.state, syntaxTree(this.view.state), from)
+            )
+                continue;
             const alone = text.trim() === match[0];
             const embed = alone ? EmbedLine.parse(match[0]) : null;
             // A text that is only read shows an embed as it is written: no picture stands under it.

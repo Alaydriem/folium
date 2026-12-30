@@ -9,7 +9,8 @@
     interface Props extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
         title: string;
         text?: string;
-        role?: "dialog" | "alertdialog";
+        // "none" where what holds the card is the dialog for a screen reader already.
+        role?: "dialog" | "alertdialog" | "none";
         // Given when the card holds the focus and Escape itself. Without it the holder does that.
         onclose?: () => void;
         // A field, between the text and the buttons.
@@ -28,6 +29,7 @@
     }: Props = $props();
 
     const id = $props.id();
+    const dialog = $derived(role !== "none");
     let card: HTMLDivElement;
 
     onMount(() => {
@@ -43,11 +45,11 @@
 
 <div
     {...rest}
-    {role}
+    role={dialog ? role : undefined}
     tabindex="-1"
-    aria-modal="true"
-    aria-labelledby="{id}-title"
-    aria-describedby={text ? `${id}-text` : undefined}
+    aria-modal={dialog ? "true" : undefined}
+    aria-labelledby={dialog ? `${id}-title` : undefined}
+    aria-describedby={dialog && text ? `${id}-text` : undefined}
     class={["ask", extra]}
     bind:this={card}
 >

@@ -59,6 +59,7 @@ export class LostText {
                 body: "Folium could not write the file. Copy the text now, or the last changes are lost.",
                 action: "Copy text",
                 cancel: "Leave it",
+                stays: true,
             });
             if (copy) await navigator.clipboard.writeText(entry.text);
             else if (this.replaced()) return;

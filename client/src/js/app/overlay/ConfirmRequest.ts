@@ -5,4 +5,6 @@ export interface ConfirmRequest {
     danger?: boolean;
     // The label of the button that answers no.
     cancel?: string;
+    // Only the person closes it, because its no loses something.
+    stays?: boolean;
 }

@@ -89,7 +89,10 @@
         flex: none;
         align-items: center;
         width: 100%;
-        height: var(--height-bar-phone);
+        /* A least height: with large text the two lines of a page need more, and in a fixed
+           height they would reach up under the clock. */
+        min-height: var(--height-bar-phone);
+        padding-block: var(--size-4);
     }
 
     .phone-top :global(button.round) {

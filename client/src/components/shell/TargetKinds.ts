@@ -11,6 +11,8 @@ export class TargetKinds {
                 return "artifact";
             case "Image":
                 return "image";
+            case "Text":
+                return "code";
             default:
                 return null;
         }

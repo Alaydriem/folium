@@ -74,8 +74,8 @@ impl<'a> ConflictResolver<'a> {
             return self.context.files.rename(self.repo_id, copy, path).await;
         }
         let files = &self.context.files;
-        let mine = files.open(self.repo_id, path.clone()).await?;
-        let other = files.open(self.repo_id, copy.clone()).await?;
+        let mine = files.open_whole(self.repo_id, path.clone()).await?;
+        let other = files.open_whole(self.repo_id, copy.clone()).await?;
         let not_text = |text: &str| text.contains('\0');
         if mine.read_only.is_some()
             || other.read_only.is_some()

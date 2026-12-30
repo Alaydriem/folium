@@ -52,9 +52,13 @@ export class EmbedPlace {
 
     /** The end of the line that an embed goes under, or `null` above all the text. */
     static above(state: EditorState, place: DropPlace): number | null {
-        if (place === "start") return EmbedPlace.#frontMatter(state) || null;
+        if (place === "start") return EmbedPlace.frontMatter(state) || null;
         const at = place === "end" ? state.doc.length : place.from;
         return EmbedPlace.#target(state, at).line.to;
+    }
+
+    static inTable(state: EditorState, number: number): boolean {
+        return EmbedPlace.#blockEnd(state, state.doc.line(number), /^Table$/) !== null;
     }
 
     static #spec(state: EditorState, place: number | "start" | "end", text: string) {
@@ -64,7 +68,7 @@ export class EmbedPlace {
 
     static #first(state: EditorState, text: string): TransactionSpec {
         const { doc } = state;
-        const end = EmbedPlace.#frontMatter(state);
+        const end = EmbedPlace.frontMatter(state);
         if (end === doc.length) return EmbedPlace.#insert(end, end, end ? "\n" : "", text, "");
         const next = end ? doc.lineAt(end).number + 1 : 1;
         const { from } = doc.line(next);
@@ -76,7 +80,7 @@ export class EmbedPlace {
         const { line, empty } = EmbedPlace.#target(state, at);
         const above = empty ? line.number - 1 : line.number;
         // A line right under a table would be one more row of it.
-        const apart = above > 0 && EmbedPlace.#blockEnd(state, doc.line(above), /^Table$/) !== null;
+        const apart = above > 0 && EmbedPlace.inTable(state, above);
         const lead = (empty ? "" : "\n") + (apart ? "\n" : "");
         const gap = EmbedPlace.#gap(state, line.number + 1);
         return EmbedPlace.#insert(empty ? line.from : line.to, line.to, lead, text, gap);
@@ -85,7 +89,7 @@ export class EmbedPlace {
     // The line that the link goes under, or the empty line that it takes.
     static #target(state: EditorState, at: number): { line: Line; empty: boolean } {
         const here = state.doc.lineAt(at);
-        const front = EmbedPlace.#frontMatter(state);
+        const front = EmbedPlace.frontMatter(state);
         const end = here.from < front ? front : EmbedPlace.#blockEnd(state, here);
         if (end !== null) return { line: state.doc.lineAt(end), empty: false };
         return { line: here, empty: !here.text.trim() };
@@ -121,8 +125,8 @@ export class EmbedPlace {
         return end;
     }
 
-    // Where the fields at the top of the note end, or 0.
-    static #frontMatter({ doc }: EditorState): number {
+    /** Where the fields at the top of the note end, or 0. */
+    static frontMatter({ doc }: EditorState): number {
         if (doc.line(1).text.trimEnd() !== "---") return 0;
         for (let number = 2; number <= doc.lines; number += 1) {
             const line = doc.line(number);

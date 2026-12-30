@@ -1,8 +1,11 @@
 import { render, screen } from "@testing-library/svelte";
+import { get } from "svelte/store";
 import { describe, expect, it, vi } from "vitest";
 import { mockInvoke } from "../tauri";
 import { World } from "../shell/world";
 import { PhoneShell } from "../../components/phone/PhoneShell";
+import { TabState } from "../../components/shell/TabState";
+import { Menu } from "../../js/app/overlay/Menu";
 import Harness from "./Harness.svelte";
 
 vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
@@ -102,5 +105,23 @@ describe("artifact tab", () => {
 
         await shown.rerender({ ...props, active: true });
         await vi.waitFor(() => expect(screen.getByTitle("page.html")).not.toBe(first));
+    });
+
+    it("has Edit code first in its menu and no Open, as the page is open", async () => {
+        const { world } = open(true);
+        await screen.findByTitle("page.html");
+
+        (await screen.findByRole("button", { name: "More for page" })).click();
+
+        const lines = get(world.services.overlays.store.menu)!.entries.filter(Menu.isItem);
+        expect(lines.map((one) => one.label)).not.toContain("Open");
+        expect(lines[0].label).toBe("Edit code");
+        lines[0].pick!(lines[0]);
+        await vi.waitFor(() =>
+            expect(TabState.target(world.services.tabs.activeTab())).toMatchObject({
+                kind: "code",
+                path: "art/page.html",
+            }),
+        );
     });
 });

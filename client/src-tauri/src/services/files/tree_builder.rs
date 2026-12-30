@@ -7,7 +7,7 @@ use common::structs::{EntryKind, RepoPath, TreeEntry};
 use rayon::prelude::*;
 use tauri_plugin_curia::curia;
 
-use super::{PathGuard, Stamp};
+use super::{PathGuard, Stamp, TextFile};
 
 // The rows of the file tree: in each folder the folders first, then the files, by name. A name that
 // starts with a dot is hidden, and a link is never followed into a folder.
@@ -143,7 +143,7 @@ impl TreeBuilder {
                 continue;
             };
             let kind = if is_file {
-                Self::kind(&name)
+                Self::kind_of(&name, &path.to_path(self.guard.root()))
             } else {
                 EntryKind::Folder
             };
@@ -214,6 +214,18 @@ impl TreeBuilder {
         }
     }
 
+    // The file is read only when its name does not tell.
+    pub(crate) fn kind_of(name: &str, file: &Path) -> EntryKind {
+        let kind = Self::kind(name);
+        if kind == EntryKind::Other
+            && TextFile::by_name(name).is_none()
+            && TextFile::by_content(file)
+        {
+            return EntryKind::Text;
+        }
+        kind
+    }
+
     pub fn kind(name: &str) -> EntryKind {
         let end = name
             .rsplit_once('.')
@@ -225,6 +237,7 @@ impl TreeBuilder {
                 EntryKind::Image
             }
             Some("pdf") => EntryKind::Pdf,
+            _ if TextFile::by_name(name) == Some(true) => EntryKind::Text,
             _ => EntryKind::Other,
         }
     }

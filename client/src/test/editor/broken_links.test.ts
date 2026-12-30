@@ -1,7 +1,8 @@
-import type { StateEffect } from "@codemirror/state";
+import { EditorState, type StateEffect } from "@codemirror/state";
 import { waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbedBlocks } from "../../js/app/editor/EmbedBlocks";
+import { NoteMarkdown } from "../../js/app/editor/NoteMarkdown";
 import { VersionView } from "../../js/app/editor/VersionView";
 import { FakeApi } from "../fake_api";
 import { OpenNote } from "./open";
@@ -295,6 +296,71 @@ describe("a missing link in the words of an old version", () => {
             ),
         );
         view.destroy();
+    });
+});
+
+describe("a link in HTML code is only text", () => {
+    const looks = (note: OpenNote) => content(note).querySelectorAll(".cm-link, .cm-link-missing");
+
+    it.each([
+        "<code>[a](gone.md)</code>",
+        "<code>[[Old plan]]</code>",
+        "<pre>\n[a](gone.md)\n[[Old plan]]\n</pre>",
+        'See <CODE class="x">[a](gone.md) [[Plan]]</CODE>',
+        "<code>\n\n[a](gone.md) [[Plan]] https://a.example\n\n</code>",
+    ])("%j", async (text) => {
+        const note = await open(`${text}\nx`, ["Plan.md"]);
+        await settled();
+
+        expect(looks(note)).toHaveLength(0);
+        expect(content(note).textContent).toContain(text.includes("gone") ? "gone.md" : "[[");
+    });
+
+    it.each(["<code>\n![[gate.png]]\n</code>", "<code>![Gate](gate.png)</code>"])(
+        "draws no picture for %j",
+        async (text) => {
+            const note = await open(`${text}\nx`, ["gate.png"]);
+            await settled();
+
+            expect(content(note).querySelector(".cm-image")).toBeNull();
+        },
+    );
+
+    it.each(["<pre>\n\n[[Old plan]]", "<code>\n[[Old plan]]"])(
+        "stays text to the end of a block with no end tag, %j",
+        async (text) => {
+            const note = await open(`${text}\nx`);
+            await settled();
+
+            expect(looks(note)).toHaveLength(0);
+        },
+    );
+
+    it("is no code after a tag that is written as text", async () => {
+        const note = await open(
+            "```\n<pre>\n```\n\n\\<code> [a](gone.md)\n\nwords <code> [b](gone.md)\nx",
+        );
+
+        await waitFor(() => expect(missing(note)).toEqual(["[a](gone.md)", "[b](gone.md)"]));
+    });
+
+    it("is a link again after the end of the code, and in a tag with a longer name", async () => {
+        const note = await open(
+            "<code>x</code> [a](gone.md)\n\n<codex>[[Old plan]]</codex>\n\n`<code>` [b](gone.md)\nx",
+        );
+
+        await waitFor(() =>
+            expect(missing(note)).toEqual(["[a](gone.md)", "[[Old plan]]", "[b](gone.md)"]),
+        );
+    });
+});
+
+describe("a tag in code far down in a long note", () => {
+    it("is no HTML code, also before the note is read to its end", () => {
+        const text = `${"Water the beds.\n\n".repeat(600)}\`\`\`\n<pre>\n\`\`\`\n\n![[gate.png]]\n`;
+        const state = EditorState.create({ doc: text, extensions: NoteMarkdown.extension() });
+
+        expect(EmbedBlocks.inCode(state, text.indexOf("![["))).toBe(false);
     });
 });
 

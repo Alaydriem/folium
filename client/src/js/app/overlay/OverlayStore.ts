@@ -104,6 +104,14 @@ export class OverlayStore {
         this.#restore();
     }
 
+    // For something that opens and was not asked for in this window, such as a link.
+    giveWay(): void {
+        this.closeMenu();
+        this.closePanel();
+        const question = get(this.questionStore);
+        if (!question?.stays) question?.answer(false, "");
+    }
+
     dismiss(): void {
         this.closeMenu();
         this.closePanel();

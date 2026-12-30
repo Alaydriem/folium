@@ -6,6 +6,7 @@
     import { ShellContext } from "../shell/ShellContext";
     import { TabLook } from "../shell/TabLook";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
+    import { Menu } from "../../js/app/overlay/Menu";
     import Glyph from "../look/parts/Glyph.svelte";
     import type { GlyphName } from "../look/parts/GlyphName";
     import PillButton from "../look/parts/PillButton.svelte";
@@ -75,9 +76,11 @@
         };
         // A picture on a phone has the menu that the other files of a phone have.
         const small = kind === "Image" && phone?.narrow;
-        const menu = small
+        const lines = small
             ? new PhoneMenus(services).entry(repoId, entry)
             : builder.entry(repoId, entry);
+        // The file is open already.
+        const menu = lines.filter((one) => !Menu.isItem(one) || one.label !== "Open");
         const about = small ? { detail: folders, kind: "image" as const } : {};
         services.overlays.contextMenu.open(event, TabLook.name(path), menu, about);
     }

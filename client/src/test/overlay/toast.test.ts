@@ -25,6 +25,14 @@ describe("toast", () => {
         expect(shown()).not.toHaveClass("is-on");
     });
 
+    it("stays long enough to read a message that is told", () => {
+        toast.tell("Read me");
+        vi.advanceTimersByTime(Toast.ACTION_DURATION - 1);
+        expect(shown()).toHaveClass("is-on");
+        vi.advanceTimersByTime(1);
+        expect(shown()).not.toHaveClass("is-on");
+    });
+
     it("stays longer with an action, runs it once and hides", () => {
         const run = vi.fn();
         toast.show("Deleted", { label: "Undo", run });

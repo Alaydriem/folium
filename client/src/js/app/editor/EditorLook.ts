@@ -1,29 +1,11 @@
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+import { CodeLook } from "../code/CodeLook";
 
 /** How a note looks. Every color, font and size is a token. */
 export class EditorLook {
     static extension(): Extension {
-        return [EditorLook.#theme(), syntaxHighlighting(EditorLook.#highlight())];
-    }
-
-    static #highlight(): HighlightStyle {
-        return HighlightStyle.define([
-            { tag: tags.strong, fontWeight: "700" },
-            { tag: tags.emphasis, fontStyle: "italic" },
-            { tag: tags.strikethrough, textDecoration: "line-through" },
-            {
-                tag: [tags.keyword, tags.operatorKeyword, tags.modifier],
-                color: "var(--color-plum)",
-            },
-            { tag: [tags.string, tags.special(tags.string)], color: "var(--color-leaf)" },
-            { tag: [tags.number, tags.bool, tags.atom], color: "var(--color-sun)" },
-            { tag: [tags.comment, tags.meta], color: "var(--color-quiet)" },
-            { tag: [tags.typeName, tags.className, tags.tagName], color: "var(--color-water)" },
-            { tag: tags.invalid, color: "var(--color-clay)" },
-        ]);
+        return [EditorLook.#theme(), CodeLook.colors()];
     }
 
     static #theme(): Extension {
@@ -43,19 +25,11 @@ export class EditorLook {
                 // lets a space start the next line.
                 ".cm-content.cm-lineWrapping": { whiteSpace: "pre-wrap" },
                 ".cm-line": { padding: "0" },
-                ".cm-cursor": { borderLeftColor: "var(--color-accent)" },
                 "&.cm-embed-chosen .cm-cursorLayer": { display: "none" },
                 "&.cm-inside-run .cm-cursor": {
                     borderLeftColor: "var(--color-plum)",
                     borderLeftWidth: "var(--size-2)",
                 },
-                // The long selector wins over the colour of the editor itself.
-                "& .cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
-                    {
-                        background: "color-mix(in srgb, var(--color-accent) 32%, transparent)",
-                    },
-                // The dark letters of the page selection do not show on this background.
-                ".cm-line::selection, .cm-line ::selection": { color: "currentColor" },
                 ".cm-blank": { lineHeight: "var(--size-22)" },
                 ".cm-blank-tasks": { lineHeight: "var(--size-4)" },
                 ".cm-embed-source": { lineHeight: "var(--size-4)", fontSize: "var(--size-4)" },
@@ -91,14 +65,130 @@ export class EditorLook {
                     fontFamily: "var(--font-mono)",
                     fontSize: "var(--type-13)",
                     lineHeight: "var(--leading-22)",
-                    backgroundColor: "var(--color-base)",
+                    position: "relative",
                     padding: "0 var(--size-18)",
                 },
-                ".cm-codeblock-first": {
-                    borderRadius: "var(--radius-card) var(--radius-card) 0 0",
+                // The editor draws the selection in a layer under the text, at -1. The ground of
+                // a block lies under that layer, so that the selection shows on it.
+                ".cm-codeblock::after": {
+                    content: '""',
+                    position: "absolute",
+                    inset: "0",
+                    zIndex: "-2",
+                    borderRadius: "inherit",
+                    backgroundColor: "var(--color-base)",
                 },
+                // The corners are as high as the edge of a block, so that they fit in it.
+                ".cm-codeblock-first": {
+                    borderRadius: "var(--size-10) var(--size-10) 0 0",
+                },
+                ".cm-codeblock-fenced": {
+                    paddingTop: "var(--size-10)",
+                    paddingBottom: "var(--size-4)",
+                },
+                // The marks are hidden, so the same narrow room is above and below the code.
+                ".cm-codeblock-edge": {
+                    paddingTop: "0",
+                    paddingBottom: "0",
+                    fontSize: "var(--size-4)",
+                    lineHeight: "var(--size-10)",
+                },
+                ".cm-code-language": { color: "var(--color-quiet)" },
+                ".cm-code-tools": {
+                    position: "absolute",
+                    // The middle of the first line with words, also when that is code.
+                    top: "calc(var(--size-10) + var(--leading-22) / 2)",
+                    zIndex: "var(--layer-handle)",
+                    right: "var(--size-13)",
+                    transform: "translateY(-50%)",
+                    display: "flex",
+                    alignItems: "center",
+                    visibility: "hidden",
+                    borderRadius: "var(--radius-control)",
+                    backgroundColor: "var(--color-base)",
+                    fontFamily: "var(--font-writer)",
+                    whiteSpace: "nowrap",
+                    textIndent: "0",
+                    userSelect: "none",
+                },
+                ".cm-code-tools-on, .cm-code-tools:focus-within": { visibility: "visible" },
+                "@media (hover: hover)": {
+                    ".cm-code-tools-over": { visibility: "visible" },
+                },
+                ".cm-code-tools button": {
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    minWidth: "var(--size-28)",
+                    height: "var(--size-28)",
+                    margin: "0",
+                    padding: "0 var(--size-6)",
+                    border: "0",
+                    borderRadius: "var(--radius-control)",
+                    background: "transparent",
+                    color: "var(--color-soft)",
+                    font: "inherit",
+                    cursor: "pointer",
+                },
+                ".cm-code-tools button:hover": { color: "var(--color-ink)" },
+                ".cm-code-tools svg": {
+                    width: "var(--size-14)",
+                    height: "var(--size-14)",
+                    fill: "none",
+                    stroke: "currentColor",
+                    strokeWidth: "13",
+                    strokeLinecap: "round",
+                    strokeLinejoin: "round",
+                },
+                // The first line is as high as a control for a finger, which so covers no code.
+                "@media (pointer: coarse)": {
+                    ".cm-codeblock-fenced": {
+                        paddingTop: "var(--size-11)",
+                        paddingBottom: "var(--size-11)",
+                        fontSize: "var(--type-13)",
+                        lineHeight: "var(--leading-22)",
+                    },
+                    ".cm-code-tools": {
+                        top: "calc(var(--size-touch) / 2)",
+                        right: "var(--size-6)",
+                        // A finger cannot hover, and the room is there anyway.
+                        visibility: "visible",
+                    },
+                    ".cm-code-tools button": {
+                        minWidth: "var(--size-touch)",
+                        height: "var(--size-touch)",
+                        padding: "0 var(--size-11)",
+                    },
+                    ".cm-code-tools svg": { width: "var(--size-16)", height: "var(--size-16)" },
+                },
+                ".cm-codeblock-open": { paddingBottom: "var(--size-10)" },
+                ".cm-code-tools .cm-code-grip": { cursor: "grab", touchAction: "none" },
+                "&.cm-moving, &.cm-moving *": { cursor: "grabbing" },
+                // What moves is dimmed, and the place where it goes has a frame of the accent.
+                ".cm-move-source, .cm-move-target": {
+                    position: "absolute",
+                    right: "0",
+                    left: "0",
+                    zIndex: "var(--layer-handle)",
+                    boxSizing: "border-box",
+                    border: "var(--size-2) dashed var(--color-accent)",
+                    borderRadius: "var(--radius-control)",
+                    pointerEvents: "none",
+                },
+                ".cm-move-source": {
+                    borderColor: "var(--color-quiet)",
+                    borderRadius: "var(--size-10)",
+                    backgroundColor: "color-mix(in srgb, var(--color-surface) 60%, transparent)",
+                },
+                ".cm-move-target": { backgroundColor: "var(--color-accent-wash)" },
+                ".cm-move-target.cm-move-line": {
+                    borderWidth: "var(--size-2) 0 0",
+                    borderRadius: "0",
+                    transform: "translateY(-50%)",
+                },
+                ".cm-move-target[hidden]": { display: "none" },
                 ".cm-codeblock-last": {
-                    borderRadius: "0 0 var(--radius-card) var(--radius-card)",
+                    borderRadius: "0 0 var(--size-10) var(--size-10)",
                 },
                 // The bar of a callout is drawn beside the text, over all its lines.
                 ".cm-quote": {
@@ -428,27 +518,7 @@ export class EditorLook {
                     padding: "0 var(--size-12)",
                     cursor: "pointer",
                 },
-                ".cm-panels": {
-                    position: "sticky",
-                    backgroundColor: "var(--color-lift)",
-                    color: "var(--color-ink)",
-                    fontFamily: "var(--font-writer)",
-                    fontSize: "var(--type-14)",
-                },
-                ".cm-panels input, .cm-panels button": {
-                    fontFamily: "var(--font-writer)",
-                    color: "var(--color-ink)",
-                    backgroundColor: "var(--color-hair)",
-                    backgroundImage: "none",
-                    border: "0",
-                    borderRadius: "var(--radius-row)",
-                },
-                ".cm-searchMatch": { backgroundColor: "var(--color-accent-wash)" },
-                // The same words elsewhere in the note, while one of them is selected.
-                ".cm-selectionMatch": { backgroundColor: "var(--color-hair)" },
-                ".cm-searchMatch-selected": {
-                    outline: "var(--line-width) solid var(--color-accent)",
-                },
+                ...CodeLook.search(),
             },
             { dark: true },
         );

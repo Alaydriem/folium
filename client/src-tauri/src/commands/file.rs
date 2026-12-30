@@ -1,9 +1,10 @@
 use common::request::{AddFileRequest, MergeRequest, SaveRequest};
-use common::response::{MergeOutcome, SaveOutcome};
+use common::response::{MergeOutcome, OpenWithOutcome, SaveOutcome};
 use common::structs::{Attachment, Document, RenamePreview, RepoPath, TrashItem, TreeEntry};
 use tauri::State;
 
 use crate::app_state::AppState;
+use crate::services::files::TextHead;
 
 #[tauri::command(rename_all = "snake_case")]
 pub(crate) async fn list_tree(
@@ -35,6 +36,22 @@ pub(crate) async fn open_document(
     state
         .files
         .open(&repo_id, path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn text_head(
+    repo_id: String,
+    path: RepoPath,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let file = state
+        .files
+        .absolute(&repo_id, path)
+        .await
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || TextHead::of(&file))
         .await
         .map_err(|e| e.to_string())
 }
@@ -229,4 +246,27 @@ pub(crate) async fn open_external(
         .await
         .map_err(|e| e.to_string())?;
     state.opener.open(&file).map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn open_with(
+    repo_id: String,
+    path: RepoPath,
+    state: State<'_, AppState>,
+) -> Result<OpenWithOutcome, String> {
+    let chosen = state
+        .files
+        .chosen_path(&repo_id, path)
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(file) = chosen else {
+        return Ok(OpenWithOutcome::ProgramRefused);
+    };
+    let opener = state.opener.clone();
+    // It waits for the person, so it has a blocking thread.
+    tauri::async_runtime::spawn_blocking(move || opener.open_with(&file))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(OpenWithOutcome::Opened)
 }

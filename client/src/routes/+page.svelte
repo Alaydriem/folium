@@ -11,6 +11,7 @@
     const services = new ShellServices(api, new ApiEvents(), new TauriWindow(api), {
         mac: platform.isMac(),
         mobile: platform.mobile(),
+        openWith: platform.hasOpenWith(),
     });
 </script>
 

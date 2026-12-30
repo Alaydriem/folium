@@ -20,6 +20,7 @@ export class FakeApiEvents implements ApiEvents {
     private readonly troubleHandlers = new Set<(changed: SyncTroubleChanged) => void>();
     private readonly cloneHandlers = new Set<(progress: CloneProgress) => void>();
     private readonly openHandlers = new Set<() => void>();
+    private readonly linkHandlers = new Set<() => void>();
     private readonly previewHandlers = new Set<(taken: PreviewTaken) => void>();
 
     private readonly quitHandlers = new Set<(number: number) => void>();
@@ -59,6 +60,15 @@ export class FakeApiEvents implements ApiEvents {
     async onOpenSync(handler: () => void): Promise<UnlistenFn> {
         this.openHandlers.add(handler);
         return () => void this.openHandlers.delete(handler);
+    }
+
+    async onOpenLink(handler: () => void): Promise<UnlistenFn> {
+        this.linkHandlers.add(handler);
+        return () => void this.linkHandlers.delete(handler);
+    }
+
+    emitOpenLink(): void {
+        this.linkHandlers.forEach((handler) => handler());
     }
 
     private readonly branchHandlers = new Set<(missing: BranchMissing) => void>();

@@ -5,6 +5,8 @@ import path from "node:path";
 // How fast the views of twelve notebooks with 10,000 notes are, all of them made up.
 export class NotebooksSpeedFlow {
     name = "speed of twelve notebooks";
+    // It is heavy, so it runs only when it is named.
+    asked = true;
 
     static LARGE = "Herbarium";
 

@@ -23,6 +23,7 @@
         Artifact: "artifact",
         Image: "image",
         Pdf: "page",
+        Text: "attach",
         Other: "attach",
     };
 

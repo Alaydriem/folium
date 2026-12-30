@@ -61,14 +61,14 @@ describe("Open containing folder on a phone", () => {
         await shows();
     });
 
-    it("does so for a file of a hidden notebook", async () => {
+    it("does so for a file of a hidden notebook, which stays hidden", async () => {
         await start();
         await world.services.shown.toggle(shed);
 
         await asked();
 
         await shows();
-        expect(screen.getByRole("button", { name: "Hide Shed" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Show Shed" })).toBeInTheDocument();
     });
 
     it("does so for a notebook that is not read yet", async () => {

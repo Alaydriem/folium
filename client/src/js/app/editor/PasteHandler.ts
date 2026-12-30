@@ -6,6 +6,7 @@ import { FilePicker } from "../files/FilePicker";
 import type { DropPlace } from "./DropPlace";
 import { EmbedBlocks } from "./EmbedBlocks";
 import { EmbedPlace } from "./EmbedPlace";
+import { FoliumPaste } from "./FoliumPaste";
 import { HtmlToMarkdown } from "./HtmlToMarkdown";
 import { WaitingPlace } from "./WaitingPlace";
 
@@ -69,6 +70,10 @@ export class PasteHandler {
             void this.attach(view, files, view.state.selection.main);
             return true;
         }
+        if (FoliumPaste.into(view, data.getData("text/plain"))) {
+            event.preventDefault();
+            return true;
+        }
         const html = data.getData("text/html");
         const markdown = html ? HtmlToMarkdown.convert(html) : null;
         if (markdown === null) return false;
@@ -91,7 +96,7 @@ export class PasteHandler {
             this.failed("Use Ctrl+V to paste files.");
         } else if (!this.#closed) {
             const same = view.state.doc.eq(doc) && view.state.selection.eq(selection);
-            if (same) PasteHandler.#type(view, found);
+            if (same) FoliumPaste.into(view, found) || PasteHandler.#type(view, found);
             else PasteHandler.#typeAt(view, found, waiting);
         }
     }

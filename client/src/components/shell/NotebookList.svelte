@@ -44,12 +44,10 @@
     });
 
     function isOpen(repoId: string): boolean {
-        return shownIds.has(repoId) && $opened.includes(repoId);
+        return $opened.includes(repoId);
     }
 
-    // A hidden notebook stays closed.
     function press(repoId: string): void {
-        if (!shownIds.has(repoId)) return;
         void services.opened.toggle(repoId);
         void services.repos.select(repoId);
     }
@@ -118,16 +116,6 @@
                     <Glyph name="plus" color="var(--color-quiet)" />
                 </button>
             </div>
-            {#if $shown.length === 0}
-                <div class="all-hidden">
-                    <p class="note">All notebooks are hidden.</p>
-                    <PillButton
-                        kind="quiet"
-                        label="Show all"
-                        onclick={() => void services.shown.showAll()}
-                    />
-                </div>
-            {/if}
             <div class="notebooks">
                 {#each $repos as repo, at (repo.id)}
                     {const open = $derived(isOpen(repo.id))}
@@ -175,6 +163,16 @@
                     </div>
                 {/each}
             </div>
+            {#if $shown.length === 0}
+                <div class="all-hidden">
+                    <p class="note">All notebooks are hidden.</p>
+                    <PillButton
+                        kind="quiet"
+                        label="Show all"
+                        onclick={() => void services.shown.showAll()}
+                    />
+                </div>
+            {/if}
         {/if}
     </div>
 </div>

@@ -9,5 +9,6 @@ pub enum EntryKind {
     Artifact,
     Image,
     Pdf,
+    Text,
     Other,
 }

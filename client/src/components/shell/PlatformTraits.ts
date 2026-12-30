@@ -4,4 +4,6 @@ export interface PlatformTraits {
     mac: boolean;
     // A phone or tablet has no window to close and no folder to show.
     mobile: boolean;
+    // Windows and macOS let the person choose the program for a file.
+    openWith: boolean;
 }

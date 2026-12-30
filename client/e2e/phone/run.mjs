@@ -1,4 +1,4 @@
-// Drives the debug APK on an emulator: node run.mjs [part of a flow name]
+// Drives the debug APK on an emulator: node run.mjs [--list] [part of a flow name]
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { Paths } from "../lib/Paths.mjs";
@@ -6,17 +6,23 @@ import { Certificates } from "./Certificates.mjs";
 import { BackFlow } from "./flows/BackFlow.mjs";
 import { BackupFlow } from "./flows/BackupFlow.mjs";
 import { ChooseFlow } from "./flows/ChooseFlow.mjs";
+import { CodeBlockFlow } from "./flows/CodeBlockFlow.mjs";
+import { CodeFileFlow } from "./flows/CodeFileFlow.mjs";
 import { ContextFlow } from "./flows/ContextFlow.mjs";
 import { DetailsFlow } from "./flows/DetailsFlow.mjs";
 import { EndedProcessFlow } from "./flows/EndedProcessFlow.mjs";
 import { ExternalFlow } from "./flows/ExternalFlow.mjs";
 import { FilesFlow } from "./flows/FilesFlow.mjs";
+import { FoliumLinkFlow } from "./flows/FoliumLinkFlow.mjs";
 import { FormatFlow } from "./flows/FormatFlow.mjs";
 import { GraphFlow } from "./flows/GraphFlow.mjs";
+import { HiddenFlow } from "./flows/HiddenFlow.mjs";
+import { LargeTextFlow } from "./flows/LargeTextFlow.mjs";
 import { LeaveFlow } from "./flows/LeaveFlow.mjs";
 import { LeftLockFlow } from "./flows/LeftLockFlow.mjs";
 import { LockedFlow } from "./flows/LockedFlow.mjs";
 import { MoveFlow } from "./flows/MoveFlow.mjs";
+import { NestedFlow } from "./flows/NestedFlow.mjs";
 import { NoticeFlow } from "./flows/NoticeFlow.mjs";
 import { OfflineFlow } from "./flows/OfflineFlow.mjs";
 import { PickerFlow } from "./flows/PickerFlow.mjs";
@@ -48,6 +54,8 @@ const LIMIT = 6 * 60_000;
 const flows = [
     new PushFlow(),
     new ChooseFlow(),
+    new CodeBlockFlow(),
+    new CodeFileFlow(),
     new ContextFlow(),
     new LeaveFlow(),
     new RelayFlow(),
@@ -62,6 +70,7 @@ const flows = [
     new NoticeFlow(),
     new RefusedFlow(),
     new PlannedFlow(),
+    new FoliumLinkFlow(),
     new FormatFlow(),
     new DetailsFlow(),
     new SheetFlow(),
@@ -73,16 +82,29 @@ const flows = [
     new GraphFlow(),
     new ResetFlow(),
     new FilesFlow(),
+    new NestedFlow(),
+    new HiddenFlow(),
     new MoveFlow(),
     new VersionsFlow(),
     new SetupFlow(),
+    new LargeTextFlow(),
 ];
+const args = process.argv.slice(2);
 // More than one part may be given, with a comma between them.
-const wanted = process.argv[2]?.split(",");
-// A flow that needs more than a usual emulator runs only when it is named.
+const wanted = args.find((arg) => arg !== "--list")?.split(",");
+// A heavy flow, or one that needs more than a usual emulator, runs only when it is named.
 const chosen = flows.filter((flow) =>
     wanted ? wanted.some((part) => flow.name.includes(part)) : !flow.asked,
 );
+if (!wanted) {
+    const left = flows.filter((flow) => flow.asked);
+    console.log(`left out, run by name: ${left.map((flow) => flow.name).join(", ")}`);
+}
+// Says what would run, and starts nothing.
+if (args.includes("--list")) {
+    for (const flow of chosen) console.log(flow.name);
+    process.exit(0);
+}
 
 const phone = process.env.FOLIUM_PHONE_SERIAL
     ? new Phone(process.env.FOLIUM_PHONE_SERIAL)

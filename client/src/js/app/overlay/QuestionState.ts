@@ -8,6 +8,7 @@ export interface QuestionState {
     danger: boolean;
     value: string;
     sheet: boolean;
+    stays?: boolean;
     // True for the action button, with the text of the field.
     answer: (yes: boolean, value: string) => void;
 }

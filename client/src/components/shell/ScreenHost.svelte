@@ -6,6 +6,7 @@
     import Glyph from "../look/parts/Glyph.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
     import ArtifactScreen from "../screens/ArtifactScreen.svelte";
+    import CodeScreen from "../screens/CodeScreen.svelte";
     import GraphScreen from "../screens/GraphScreen.svelte";
     import HistoryScreen from "../screens/HistoryScreen.svelte";
     import ImageScreen from "../screens/ImageScreen.svelte";
@@ -35,6 +36,7 @@
     type ScreenProps = { repoId: string; path: string; active: boolean; set?: string };
     const screens: Record<TabKind, Component<ScreenProps>> = {
         note: NoteScreen,
+        code: CodeScreen,
         artifact: ArtifactScreen,
         image: ImageScreen,
         graph: GraphScreen,
@@ -62,7 +64,7 @@
     const { trees } = services.tree;
     const Screen = $derived(screens[target.kind]);
     const repo = $derived($repos.find((entry) => entry.id === target.repoId));
-    const file = $derived(["note", "artifact", "image", "versions"].includes(target.kind));
+    const file = $derived(["note", "code", "artifact", "image", "versions"].includes(target.kind));
     const tree = $derived($trees[target.repoId]);
     // The tree leaves out what a folder with a dot holds, so it cannot say that such a file
     // is gone.
@@ -81,7 +83,7 @@
     const missing = $derived(!!repo?.missing && !(ofAll && $repos.length > 1));
     // These have their Back arrow in their screen, which does not show when the file is gone.
     const lost = $derived(
-        ["artifact", "image", "set", "versions"].includes(target.kind) && (gone || missing),
+        ["code", "artifact", "image", "set", "versions"].includes(target.kind) && (gone || missing),
     );
 
     // A screen that was shown stays, hidden, so that unsaved work is not lost with the file.

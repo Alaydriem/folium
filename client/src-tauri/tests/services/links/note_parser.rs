@@ -81,3 +81,11 @@ fn a_markdown_address_is_read_with_its_escapes_and_entities() {
 
     assert_eq!(targets, ["Old_x.md", "R&D.md", "R&D.md"]);
 }
+
+#[tokio::test]
+async fn a_folium_link_is_no_line_in_the_graph_and_no_broken_link() {
+    let text = "[Bed](folium://notebook/Garden/f/Beds/Tomatoes.md) [b](<folium://notebook/My Garden/f/Bed.md>)\n\nfolium://notebook/Garden/f/Bed.md <FOLIUM://notebook/Garden/f/Bed.md>\n";
+    let fixture = LinksFixture::new(&[("A.md", text), ("Beds/Tomatoes.md", "")]);
+
+    assert_eq!(fixture.outgoing("A.md").await, []);
+}

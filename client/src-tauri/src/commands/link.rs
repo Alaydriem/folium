@@ -1,3 +1,4 @@
+use common::response::LinkAnswer;
 use common::structs::{Document, NoteLinks, RepoPath, ResolvedLink};
 use tauri::State;
 
@@ -56,4 +57,19 @@ pub(crate) async fn append_link(
         .append(&repo_id, path, target)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn take_open_link(
+    state: State<'_, AppState>,
+) -> Result<Option<LinkAnswer>, String> {
+    state.take_open_link().await.map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn find_link(
+    link: String,
+    state: State<'_, AppState>,
+) -> Result<LinkAnswer, String> {
+    state.find_link(&link).await.map_err(|e| e.to_string())
 }

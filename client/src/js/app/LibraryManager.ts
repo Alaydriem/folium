@@ -10,7 +10,7 @@ import { PreviewQueue } from "./artifact/PreviewQueue";
 import { QuickSearch } from "./search/QuickSearch";
 import type { Api } from "./services/Api";
 
-/** The pages, pictures and PDF files of one repo, and which of them show. */
+/** The pages, pictures, PDF files and text files of one repo, and which of them show. */
 export class LibraryManager {
     private readonly itemStore: Writable<ArtifactItem[]> = writable([]);
     private readonly viewStore: Writable<LibraryView> = writable({
@@ -38,14 +38,24 @@ export class LibraryManager {
     } | null = null;
 
     public readonly shown: Readable<LibraryEntry[]>;
-    public readonly rows: Readable<LibraryRow[]> = derived<Readable<ArtifactItem[]>, LibraryRow[]>(
-        this.itemStore,
+    // The folders of the files that the chosen filter is about.
+    public readonly rows: Readable<LibraryRow[]> = derived<
+        [Readable<ArtifactItem[]>, Readable<LibraryView>],
+        LibraryRow[]
+    >(
+        [this.itemStore, this.viewStore],
         (() => {
             let before: ArtifactItem[] | null = null;
-            return (items: ArtifactItem[], set: (rows: LibraryRow[]) => void) => {
-                if (before && LibraryManager.sameFiles(before, items)) return;
+            let code = false;
+            return (
+                [items, view]: [ArtifactItem[], LibraryView],
+                set: (rows: LibraryRow[]) => void,
+            ) => {
+                const now = view.kind === "Text";
+                if (before && now === code && LibraryManager.sameFiles(before, items)) return;
                 before = items;
-                set(LibraryFolders.rows(items));
+                code = now;
+                set(LibraryFolders.rows(LibraryFolders.of(items, view.kind)));
             };
         })(),
         [],

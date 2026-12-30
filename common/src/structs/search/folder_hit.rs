@@ -6,6 +6,6 @@ use ts_rs::TS;
 pub struct FolderHit {
     // Empty for the top of the notebook.
     pub path: String,
-    // The notes and artifacts below the folder. For the top, only those that stand there.
+    // The notes, artifacts and text files below the folder. For the top, only those that stand there.
     pub files: u32,
 }

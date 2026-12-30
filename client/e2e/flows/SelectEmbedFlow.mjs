@@ -49,7 +49,9 @@ export class SelectEmbedFlow {
         await s.page.mouse.move(from.x + 8, from.y + 8);
         await s.page.mouse.down();
         await s.page.mouse.move(from.x + 30, from.y + 20, { steps: 5 });
-        await s.page.mouse.move(top.x + 4, top.y + top.height / 2, { steps: 10 });
+        await s.page.mouse.move(top.x + 4, top.y + 4, { steps: 10 });
+        await s.until("the place", () => note.locator(".cm-move-target").isVisible());
+        await s.shot("select-drag-place");
         await s.page.mouse.up();
         await this.holds(s, "![[dot.png]]\nTop.\n![[Clock.html]]\n![[Clock.html]]\nEnd.");
         await s.shot("select-dragged");
@@ -66,6 +68,19 @@ export class SelectEmbedFlow {
             boxes[1].y >= boxes[0].y + boxes[0].height - 1,
             "the two pages lie over each other",
         );
+        // A page goes by the handle in its head.
+        const grip = await cards.nth(1).getByRole("button", { name: "Move", exact: true }).boundingBox();
+        const above = await note.getByText("Top.").boundingBox();
+        await s.page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+        await s.page.mouse.down();
+        await s.page.mouse.move(above.x + 40, above.y + above.height - 3, { steps: 10 });
+        await s.shot("select-page-place");
+        await s.page.mouse.up();
+        await this.holds(s, "Top.\n![[Clock.html]]\n![[dot.png]]\n![[Clock.html]]\nEnd.");
+        await keys.press("Control+z");
+        await this.holds(s, SelectEmbedFlow.TEXT);
+        await s.until("two pages again", async () => (await cards.count()) === 2);
+
         await cards.nth(1).locator(".cover").click();
         await s.until("one selected page", async () => (await chosen.count()) === 1);
         await s.shot("select-page");

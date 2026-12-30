@@ -81,3 +81,24 @@ fn only_the_main_window_has_a_capability() {
     }
     assert!(read > 0);
 }
+
+// The package of the system links has commands that register and read a link. No page gets one.
+#[test]
+fn no_page_has_a_permission_of_the_link_package() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+    let mut read = 0;
+    for file in std::fs::read_dir(folder).expect("the capabilities folder") {
+        let path = file.expect("an entry").path();
+        let text = std::fs::read_to_string(&path).expect("a text file");
+        let capability: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        for permission in capability["permissions"].as_array().expect("a list") {
+            let name = permission
+                .as_str()
+                .or_else(|| permission["identifier"].as_str())
+                .expect("a name");
+            assert!(!name.starts_with("deep-link:"), "{}", path.display());
+        }
+        read += 1;
+    }
+    assert!(read > 0);
+}

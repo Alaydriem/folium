@@ -7,7 +7,7 @@ use rayon::prelude::*;
 use walkdir::{DirEntry, WalkDir};
 
 use super::PageTitle;
-use crate::services::files::{Stamp, TreeBuilder};
+use crate::services::files::{Stamp, TextFile, TreeBuilder};
 
 // Finds the artifacts of a repo.
 pub struct ArtifactListing;
@@ -19,7 +19,7 @@ impl ArtifactListing {
     // The one dot folder that is looked into: the pictures that notes attach are there.
     const ATTACHMENTS: &str = ".attachments";
 
-    // Every page, picture and PDF file that is not ignored, by path. Of the dot folders only the
+    // Every page, picture, PDF file and text file that is not ignored, by path. Of the dot folders only the
     // attachments count, and only their pictures. No item has a preview yet. It reads the disk:
     // call it on a blocking thread.
     pub fn of(root: &Path) -> Result<Vec<ArtifactItem>, anyhow::Error> {
@@ -45,7 +45,8 @@ impl ArtifactListing {
             .filter_map(Result::ok)
             .filter(|entry| entry.file_type().is_file())
             .filter_map(|entry| {
-                let kind = TreeBuilder::kind(&entry.file_name().to_string_lossy());
+                let name = entry.file_name().to_string_lossy();
+                let kind = TreeBuilder::kind_of(&name, entry.path());
                 let path = Self::relative(root, entry.path())?;
                 Self::listed(&path, kind).then(|| (path, kind, entry.into_path()))
             })
@@ -62,7 +63,7 @@ impl ArtifactListing {
         if name.starts_with('.') && !(folder && name == Self::ATTACHMENTS) {
             return false;
         }
-        if !folder && !Self::is_artifact(TreeBuilder::kind(&name)) {
+        if !folder && !Self::can_be_listed(&name) {
             return false;
         }
         let Some((git, path)) = git.zip(Self::relative(root, entry.path())) else {
@@ -77,10 +78,15 @@ impl ArtifactListing {
         !git.is_path_ignored(Path::new(&asked)).unwrap_or(false)
     }
 
+    // A name that does not tell can be that of a text file.
+    fn can_be_listed(name: &str) -> bool {
+        Self::is_artifact(TreeBuilder::kind(name)) || TextFile::by_name(name).is_none()
+    }
+
     fn is_artifact(kind: EntryKind) -> bool {
         matches!(
             kind,
-            EntryKind::Artifact | EntryKind::Image | EntryKind::Pdf
+            EntryKind::Artifact | EntryKind::Image | EntryKind::Pdf | EntryKind::Text
         )
     }
 

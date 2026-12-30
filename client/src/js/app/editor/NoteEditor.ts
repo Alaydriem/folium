@@ -16,6 +16,9 @@ import {
 } from "@codemirror/view";
 import type { Document } from "../../bindings";
 import type { PickerChip } from "../search/PickerManager";
+import { CodeBlock } from "./CodeBlock";
+import { CodeKeys } from "./CodeKeys";
+import { CodeTools } from "./CodeTools";
 import { EditorLook } from "./EditorLook";
 import { EditorMenu } from "./EditorMenu";
 import { EmbedBlocks } from "./EmbedBlocks";
@@ -111,6 +114,7 @@ export class NoteEditor {
             host,
             (view, target, at) => blocks.pages(view.state, target).indexOf(at),
             (view) => view === this.#view && this.#selector?.show(view),
+            (view, card) => this.#selector?.cardTools(view, card) ?? null,
         );
         const overlays = () => this.options.overlays;
         const opener = new LinkOpener(api, repoId, document.path, links, host, overlays, (name) =>
@@ -192,6 +196,7 @@ export class NoteEditor {
                     FormatKeys.extension,
                     this.#marks.of(this.#showMarks ? [] : HiddenMarks.extension()),
                     NoteMarkdown.extension(),
+                    CodeKeys.extension,
                     Prec.high(
                         keymap.of([
                             // Enter on an empty item ends the list at once.
@@ -209,12 +214,15 @@ export class NoteEditor {
                         { key: "Mod-Shift-a", run: (view) => this.#openPicker(view, "artifacts") },
                         ...searchKeymap,
                         ...historyKeymap,
+                        // Before the default keys, one of which takes all of the note.
+                        { key: "Mod-a", run: CodeBlock.selectAll },
                         ...defaultKeymap,
                         indentWithTab,
                     ]),
                     search({ top: true }),
                     highlightSelectionMatches(),
                     EditorLook.extension(),
+                    CodeTools.extension(overlays),
                     LivePreview.extension(links, media, tables, () => this.#showMarks),
                     EmbedSelection.gone.of((target) => links.isGone(target)),
                     blocks.field(),
@@ -301,6 +309,8 @@ export class NoteEditor {
 
     /** Files of the repo changed: links may go elsewhere, and this note may have new text. */
     async changedOnDisk(paths: string[], source: string): Promise<void> {
+        // Also a save: a page or its style can be edited in another tab.
+        if (this.#view) this.#frames?.changed(this.#view, paths);
         // The names of files decide where links go, and a save of text changes no name.
         if (source !== "Saved") {
             this.#links?.clear();

@@ -38,7 +38,10 @@
 </script>
 
 <div
-    class={["scrim", { full: panel.sheet, pointed: !!at, bare: panel.bare, page: panel.page }]}
+    class={[
+        "scrim",
+        { full: panel.sheet, pointed: !!at, bare: panel.bare, page: panel.page, ask: panel.ask },
+    ]}
     role="presentation"
     data-scrim
     onpointerdown={(e) => (pressedOutside = e.target === e.currentTarget)}
@@ -117,6 +120,31 @@
         border-radius: 0;
         background: var(--color-base);
         box-shadow: none;
+    }
+
+    /* The content is a card by itself, and the page stays in view around it. */
+    .scrim.ask {
+        align-items: center;
+        padding: var(--size-12);
+    }
+
+    .ask .surface {
+        width: auto;
+        height: auto;
+        padding: 0;
+        overflow: visible;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .ask.full {
+        align-items: flex-end;
+        padding: 0;
+    }
+
+    .ask.full .surface {
+        width: 100%;
     }
 
     @container folium (max-width: 559.98px) {

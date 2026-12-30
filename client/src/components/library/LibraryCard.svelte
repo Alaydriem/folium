@@ -83,6 +83,6 @@
     onkeydown={(event) => onmenu(event, item)}
 >
     {#snippet picture()}
-        <ArtifactPicture {item} />
+        <ArtifactPicture {item} code={{ api, repoId, seen }} />
     {/snippet}
 </ArtifactCard>

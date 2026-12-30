@@ -9,10 +9,11 @@ export class World {
     readonly window = new FakeWindow();
     readonly services: ShellServices;
 
-    constructor(mobile = false, mac = false) {
+    constructor(mobile = false, mac = false, openWith = !mobile) {
         this.services = new ShellServices(this.api, this.api.events, this.window, {
             mac,
             mobile,
+            openWith,
         });
     }
 
@@ -26,6 +27,7 @@ export class World {
             "open_repos",
             "hidden_repos",
             "tree-open",
+            "other-files-shown",
             "move-folders",
             "notices_asked",
             "author_step",

@@ -4,6 +4,7 @@ import type { Api } from "../services/Api";
 import type { EditorHost } from "./EditorHost";
 import { LinkAt } from "./LinkAt";
 import type { LinkCache } from "./LinkCache";
+import { NewNote } from "./NewNote";
 
 /** Follows a link: to its note, to the web, or to a new note when there is none. */
 export class LinkOpener {
@@ -93,7 +94,9 @@ export class LinkOpener {
             action: "New note",
         });
         if (!yes) return;
-        const made = await this.api.createNote(this.repoId, folder, name);
+        const asked = { api: this.api, repoId: this.repoId, notePath: this.notePath, name };
+        const made = await NewNote.make(asked, (message) => this.overlays()?.toast.show(message));
+        if (!made) return;
         this.links.clear();
         this.#open(made.path, newTab, null);
     }

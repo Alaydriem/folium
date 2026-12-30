@@ -19,7 +19,7 @@
     const { tabs, platform } = services;
     const tabState = tabs.state;
     const { repos } = services.repos;
-    const FILES = ["note", "artifact", "image", "set"];
+    const FILES = ["note", "code", "artifact", "image", "set"];
     const rowEnds = services.rowEnds;
     const own = $derived($tabState.activeId ? $rowEnds[$tabState.activeId] : undefined);
 

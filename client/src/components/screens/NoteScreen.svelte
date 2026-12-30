@@ -10,7 +10,6 @@
     const headingRequests = new HeadingRequests();
     const handOvers = new NoteHandOvers();
     const queues = new WeakMap<Api, RemoteImages>();
-    const leaveOfApi = new WeakMap<Api, NoteLeave>();
 </script>
 
 <script lang="ts">
@@ -24,6 +23,7 @@
     import NoteCoverChooser from "../editor/NoteCoverChooser.svelte";
     import NoteSide from "../editor/NoteSide.svelte";
     import PickerList from "../editor/PickerList.svelte";
+    import SaveProblems from "../editor/SaveProblems.svelte";
     import NotePage from "../look/frames/NotePage.svelte";
     import MetaLine from "../look/groups/MetaLine.svelte";
     import NoteText from "../look/panels/NoteText.svelte";
@@ -81,8 +81,7 @@
     SearchSeeds.bind(() => shell.search());
     let remote = queues.get(api);
     if (!remote) queues.set(api, (remote = new RemoteImages(api)));
-    let leaves = leaveOfApi.get(api);
-    if (!leaves) leaveOfApi.set(api, (leaves = new NoteLeave(api)));
+    const leaves = NoteLeave.of(api);
     // Stands for this screen among those that show a note.
     const itself = {};
 
@@ -474,11 +473,11 @@
             unjump?.();
             if (made && left) {
                 handOvers.leave(repo, made.handOver(left.focused, left.scrollTop));
-                leaves!.moved(repo, note, made.path);
+                leaves.moved(repo, note, made.path);
             } else if (made) {
                 // Before the editor goes, so that a last save that fails says nothing.
                 const last = made;
-                void leaves!.leave(itself, repo, last.path || note, () => last.flush());
+                void leaves.leave(itself, repo, last.path || note, () => last.flush());
             }
             tools?.destroy();
             if (format === tools) format = null;
@@ -492,7 +491,7 @@
                 api,
                 importer: shell.importer,
                 repoId: repo,
-                host: new ShellHost(api, repo, tabs, headingRequests),
+                host: new ShellHost(api, repo, tabs, headingRequests, shell.tree, shell.arrivals),
                 parent: parent!,
                 layer: layer!,
                 remote: remote!,
@@ -514,7 +513,7 @@
                     repeated = NoteHeading.repeats(first, title);
                 },
                 waiting: (edits) => {
-                    if (edits) leaves!.changed(repo, next.path || note);
+                    if (edits) leaves.changed(repo, next.path || note);
                     hold({ edits });
                 },
                 restored: () => {
@@ -618,11 +617,11 @@
         const [current, note] = [editor, path];
         if (!current) return;
         const at = current.path || note;
-        void leaves!.leave(itself, repoId, at, () => current.flush(), windowHidden);
+        void leaves.leave(itself, repoId, at, () => current.flush(), windowHidden);
     }
 
     $effect(() => {
-        if (!away) return leaves!.shows(itself, repoId, path);
+        if (!away) return leaves.shows(itself, repoId, path);
     });
 
     $effect(() => {
@@ -796,20 +795,7 @@
         overCover={!!coverUrl}
         meta={details}
     >
-        {#if failed}
-            <p class="problem" role="alert">This note did not open.</p>
-        {/if}
-        {#if readOnly}
-            <p class="problem">{readOnly}</p>
-        {/if}
-        {#if unsaved}
-            <p class="problem unsaved" role="alert">This note was not saved.</p>
-        {/if}
-        {#if restored}
-            <p class="problem" role="status">
-                This note was deleted or moved away. It is back, because you typed in it.
-            </p>
-        {/if}
+        <SaveProblems what="note" {failed} {readOnly} {unsaved} {restored} />
         <div class="body" bind:this={body}>
             <div bind:this={parent}></div>
             <div class="pages" bind:this={layer}></div>
@@ -1018,16 +1004,6 @@
         flex: none;
         justify-content: center;
         padding-top: var(--size-12);
-    }
-
-    .problem {
-        margin: 0;
-        color: var(--color-soft);
-        font-size: var(--type-14);
-    }
-
-    .unsaved {
-        color: var(--color-sun);
     }
 
     .body {

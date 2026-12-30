@@ -53,6 +53,14 @@ export default class PlatformDetector {
         }
     }
 
+    hasOpenWith(): boolean {
+        try {
+            return ["windows", "macos"].includes(String(platform()).toLowerCase());
+        } catch (error) {
+            return false;
+        }
+    }
+
     reset(): void {
         this.isMobile = null;
     }

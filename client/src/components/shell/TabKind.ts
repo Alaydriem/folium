@@ -1,5 +1,6 @@
 export type TabKind =
     | "note"
+    | "code"
     | "artifact"
     | "image"
     | "graph"
