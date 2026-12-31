@@ -167,11 +167,15 @@
                 <FormatMenu
                     label="More"
                     items={[
-                        {
-                            label: "Move to a new note",
-                            glyph: "note",
-                            run: () => pick(() => ask(() => void menu.moveOut(view))),
-                        },
+                        ...(menu.movable
+                            ? [
+                                  {
+                                      label: "Move to a new note",
+                                      glyph: "note" as const,
+                                      run: () => pick(() => ask(() => void menu.moveOut(view))),
+                                  },
+                              ]
+                            : []),
                         {
                             label: "Search for this",
                             glyph: "search",

@@ -11,4 +11,6 @@ export interface SaveTarget {
     waiting?(waiting: boolean): void;
     // The file was gone, and the edits brought it back.
     restored?(): void;
+    // A merge put the other text in a second file, at this path.
+    keptBeside?(path: string): void;
 }

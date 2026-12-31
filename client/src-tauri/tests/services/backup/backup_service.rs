@@ -396,6 +396,20 @@ async fn the_notebook_for_ideas_is_kept_and_stays_out_of_the_backup() {
     assert!(!text.contains("only-on-this-phone"));
 }
 
+// A folder belongs to one computer.
+#[tokio::test]
+async fn the_backup_holds_no_trusted_folder_of_outside_files() {
+    let sandbox = Sandbox::new(false);
+    let phone = Phone::new(&sandbox, "trusted");
+    let mut settings = Made::settings();
+    settings.trusted_folders = vec!["only-on-this-computer".to_string()];
+
+    phone.repos.set_app_settings(settings).await.unwrap();
+
+    assert!(!phone.text().contains("only-on-this-computer"));
+    assert!(!phone.text().contains("trusted_folders"));
+}
+
 #[tokio::test]
 async fn nothing_is_written_or_read_where_there_is_no_backup() {
     let (sandbox, server) = Made::seeded();

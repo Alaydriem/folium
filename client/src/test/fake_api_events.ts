@@ -62,6 +62,27 @@ export class FakeApiEvents implements ApiEvents {
         return () => void this.openHandlers.delete(handler);
     }
 
+    private readonly fileHandlers = new Set<() => void>();
+    private readonly outsideHandlers = new Set<(changed: RepoChanged) => void>();
+
+    async onOpenFile(handler: () => void): Promise<UnlistenFn> {
+        this.fileHandlers.add(handler);
+        return () => void this.fileHandlers.delete(handler);
+    }
+
+    emitOpenFile(): void {
+        this.fileHandlers.forEach((handler) => handler());
+    }
+
+    async onOutsideChanged(handler: (changed: RepoChanged) => void): Promise<UnlistenFn> {
+        this.outsideHandlers.add(handler);
+        return () => void this.outsideHandlers.delete(handler);
+    }
+
+    emitOutsideChanged(changed: RepoChanged): void {
+        this.outsideHandlers.forEach((handler) => handler(changed));
+    }
+
     async onOpenLink(handler: () => void): Promise<UnlistenFn> {
         this.linkHandlers.add(handler);
         return () => void this.linkHandlers.delete(handler);

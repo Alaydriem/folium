@@ -1,5 +1,7 @@
 <script lang="ts">
     import { onDestroy, untrack } from "svelte";
+    import type { RepoChanged } from "../../js/bindings";
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import { ShellContext } from "../shell/ShellContext";
     import { PhoneWords } from "./PhoneWords";
 
@@ -28,16 +30,19 @@
 
     let unlisten: (() => void) | null = null;
     let gone = false;
-    void events
-        .onRepoChanged((changed) => {
-            if (changed.repo_id === repoId && changed.paths.includes(path)) {
-                void read(repoId, path);
-            }
-        })
-        .then((stop) => {
-            if (gone) stop();
-            else unlisten = stop;
-        });
+    const changedHere = (changed: RepoChanged) => {
+        if (changed.repo_id === repoId && changed.paths.includes(path)) {
+            void read(repoId, path);
+        }
+    };
+    // A file in no notebook has an event of its own.
+    const listening = untrack(() => OutsideFile.is(repoId))
+        ? events.onOutsideChanged(changedHere)
+        : events.onRepoChanged(changedHere);
+    void listening.then((stop) => {
+        if (gone) stop();
+        else unlisten = stop;
+    });
     onDestroy(() => {
         gone = true;
         unlisten?.();

@@ -14,6 +14,7 @@
 
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
+    import { readable } from "svelte/store";
     import type { Transaction } from "@codemirror/state";
     import type { ViewUpdate } from "@codemirror/view";
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
@@ -65,8 +66,11 @@
     import { NoteEditor } from "../../js/app/editor/NoteEditor";
     import type { NoteHandOver } from "../../js/app/editor/NoteHandOver";
     import type { PickerState } from "../../js/app/editor/PickerState";
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
+    import { OutsideHost } from "../../js/app/editor/OutsideHost";
     import { ShellHost } from "../../js/app/editor/ShellHost";
-    import type { Document, NoteLinks } from "../../js/bindings";
+    import { OutsideActions } from "../../js/app/files/OutsideActions";
+    import type { Document, NoteLinks, RepoChanged } from "../../js/bindings";
 
     interface Props {
         repoId: string;
@@ -126,6 +130,9 @@
     }
 
     const context = ScreenContext.use();
+    // The window keys the screen by its repo, so this holds as long as the screen.
+    const outside = untrack(() => OutsideFile.is(repoId));
+    const where = context.outside?.info ?? readable(null);
     const actions = new FileActions(shell);
     // The title can still ask for a rename when this screen is gone, and then no prop holds.
     const own = untrack(() => ({ repoId, path }));
@@ -226,6 +233,8 @@
         atEnd = false,
         over?: { words?: string },
     ): void {
+        // The picker looks in notebooks.
+        if (outside) return;
         const view = editor?.view;
         // An open cell has no place for what the picker writes.
         if (!view || view.state.readOnly || cellOpen()) return;
@@ -487,11 +496,17 @@
         const show = (document: Document, showMarks: boolean, kept: NoteHandOver | null) => {
             readOnly = document.read_only;
             opened = true;
+            const { arrivals, tree } = shell;
+            const shellHost = new ShellHost(api, repo, tabs, headingRequests, tree, arrivals);
+            const host = outside
+                ? new OutsideHost(shellHost, repo, tabs, arrivals, new OutsideActions(shell))
+                : shellHost;
             const next = new NoteEditor({
                 api,
                 importer: shell.importer,
                 repoId: repo,
-                host: new ShellHost(api, repo, tabs, headingRequests, shell.tree, shell.arrivals),
+                host,
+                pages: context.pages,
                 parent: parent!,
                 layer: layer!,
                 remote: remote!,
@@ -511,9 +526,12 @@
                     unsaved = !ok;
                     const first = made?.view.state.doc.line(1).text ?? "";
                     repeated = NoteHeading.repeats(first, title);
+                    // No event tells of its own save of an outside file.
+                    if (ok && outside) void readLinks(repo, note);
                 },
                 waiting: (edits) => {
-                    if (edits) leaves.changed(repo, next.path || note);
+                    // Only a notebook makes a version of a note that is left.
+                    if (edits && !outside) leaves.changed(repo, next.path || note);
                     hold({ edits });
                 },
                 restored: () => {
@@ -521,11 +539,22 @@
                     restored = true;
                     // In sight until the tree has the file again.
                     hold({ tree: true });
-                    void shell.tree.load(repo).finally(() => hold({ tree: false }));
+                    const found = context.outside?.read() ?? shell.tree.load(repo);
+                    void found.finally(() => hold({ tree: false }));
+                },
+                // A notebook shows such a file in its sidebar.
+                keptBeside: (other) => {
+                    if (!outside) return;
+                    const name = other.slice(other.lastIndexOf("/") + 1);
+                    overlays.toast.show(
+                        `Both changed the same words. The other text is in ${name}.`,
+                    );
                 },
                 lost: (text) => void shell.lost.offer(repo, note, title, text),
                 failed: (message) => overlays.toast.show(message),
                 heading: (name) =>
+                    // No rename of a file in no notebook.
+                    !outside &&
                     overlays.toast.show(`Rename the file to ${name} too?`, {
                         label: "Rename",
                         run: () => void actions.renameTo(repo, next.path || note, name),
@@ -539,7 +568,8 @@
             editor = next;
             next.setHint(hint);
             void readLinks(repo, note);
-            void reader.read(repo, note);
+            // The dates come from the history of a notebook.
+            if (!outside) void reader.read(repo, note);
             release = context.keep(
                 () => next.path || note,
                 () => next.flush(),
@@ -574,7 +604,7 @@
         text = "";
         links = { incoming: [], outgoing: [] };
         selected = [];
-        if (!$trees[repo]) void shell.tree.load(repo);
+        if (!outside && !$trees[repo]) void shell.tree.load(repo);
         const kept = handOvers.take(repo, note);
         if (kept) {
             show(kept.document, kept.showMarks, kept);
@@ -670,14 +700,19 @@
         };
         window.addEventListener("blur", save);
         document.addEventListener("visibilitychange", hidden);
-        const stop = await events.onRepoChanged((changed) => {
+        const changedHere = (changed: RepoChanged) => {
             if (changed.repo_id !== repoId) return;
             if (editor) void readLinks(repoId, path);
-            if (editor && changed.paths.includes(path)) void reader.read(repoId, path);
+            if (editor && !outside && changed.paths.includes(path)) {
+                void reader.read(repoId, path);
+            }
             void editor?.changedOnDisk(changed.paths, changed.source).catch(() => {
                 void warn("a changed note was not read again", { repo_id: repoId });
             });
-        });
+        };
+        const stop = await (outside
+            ? events.onOutsideChanged(changedHere)
+            : events.onRepoChanged(changedHere));
         // A sync can commit the note, and then its dates are other ones.
         const stopSync = await events.onSyncState((changed) => {
             const ended = changed.repo_id === repoId && changed.state.kind !== "Running";
@@ -706,13 +741,18 @@
 
 {#snippet details()}
     <MetaLine>
+        {#if outside}
+            <MetaItem label="Not in a notebook">
+                {#snippet icon()}<Glyph name="folder" color="currentColor" />{/snippet}
+            </MetaItem>
+        {/if}
         {#if changed}
             <MetaItem label={NoteDetails.day(changed, new Date())} />
         {/if}
         <MetaItem label="{NoteCounts.minutes(counts.words)} min read">
             {#snippet icon()}<Glyph name="clock" color="currentColor" />{/snippet}
         </MetaItem>
-        {#if linked}
+        {#if linked && !outside}
             <MetaItem label="{linked} linked {linked === 1 ? 'note' : 'notes'}">
                 {#snippet icon()}<Glyph name="graph" color="currentColor" />{/snippet}
             </MetaItem>
@@ -729,6 +769,7 @@
         {counts}
         selected={selectedCounts}
         dates={$dates}
+        folder={outside ? ($where?.full ?? "") : undefined}
         {links}
         {onclose}
         {more}
@@ -751,7 +792,7 @@
 
 {#snippet panelButton()}
     {#if !graphShown}
-        {#if !$small && opened && !failed}
+        {#if !$small && opened && !failed && !outside}
             <RoundButton
                 aria-label="Add to this note"
                 title="Add to this note"
@@ -787,9 +828,9 @@
 {#snippet note()}
     <NoteText
         title={repeated ? "" : title}
-        onrename={opened && !readOnly ? rename : undefined}
+        onrename={opened && !readOnly && !outside ? rename : undefined}
         ondone={() => editor?.view.focus()}
-        folder={parts.slice(0, -1).join(" / ")}
+        folder={($where ? $where.shown.split("/") : parts.slice(0, -1)).join(" / ")}
         {notebook}
         onnotebook={$small ? undefined : toNotebook}
         overCover={!!coverUrl}
@@ -901,7 +942,7 @@
                 onclose={closePicker}
             />
         {/if}
-        {#if !failed}
+        {#if !failed && !outside}
             <NoteCoverChooser
                 {repoId}
                 {path}

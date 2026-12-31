@@ -5,6 +5,7 @@ pub mod graph;
 pub mod index_store;
 pub mod links;
 pub mod look;
+pub mod outside;
 pub mod relay;
 pub mod remote_images;
 pub mod repos;

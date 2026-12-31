@@ -14,6 +14,7 @@ use tauri_plugin_curia::curia;
 use super::storage_entry::StorageEntry;
 use super::storage_record::StorageRecord;
 use crate::services::files::AtomicFile;
+use crate::services::outside::OutsideBoard;
 
 // The small storage that each artifact has in place of `localStorage`. It is app data, one file for
 // each (repo, path). Writes are grouped: the disk sees at most one write of a file per delay.
@@ -357,6 +358,16 @@ impl ArtifactStorage {
         path: &RepoPath,
         action: impl FnOnce(&mut StorageEntry) -> Result<T, anyhow::Error>,
     ) -> Result<T, anyhow::Error> {
+        // The storage of an outside page is not kept: it starts empty each time.
+        if OutsideBoard::is_outside(repo_id) {
+            return action(&mut StorageEntry {
+                repo: repo_id.to_string(),
+                path: path.to_string(),
+                data: BTreeMap::new(),
+                size: 0,
+                dirty: false,
+            });
+        }
         let name = Self::name(repo_id, path.as_str());
         let mut entries = self.entries.lock();
         if !entries.contains_key(&name) {

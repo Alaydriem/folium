@@ -36,18 +36,36 @@ impl LinkDoor {
         }
     }
 
+    // Whether a start is one link and nothing more. The link package writes any other argument
+    // into the log, and that can be the path of a file.
+    pub fn is_link_start(arguments: &[String]) -> bool {
+        matches!(arguments, [_, link] if link
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("folium:")))
+    }
+
+    // A test copy or a development run would take from the person what the real one has.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn may_register() -> bool {
+        !cfg!(feature = "test-instance") && !tauri::is_dev()
+    }
+
     // Windows and Linux learn of the scheme from the program itself. The other systems have it
-    // from the app file. A test copy or a development run would take the links of the person.
+    // from the app file.
     pub(crate) fn register(app: &AppHandle) {
-        #[cfg(all(any(windows, target_os = "linux"), not(feature = "test-instance")))]
-        if !tauri::is_dev() && app.deep_link().register_all().is_err() {
+        #[cfg(any(windows, target_os = "linux"))]
+        if Self::may_register() && app.deep_link().register_all().is_err() {
             curia::warn!("Folium could not register its links");
         }
-        #[cfg(not(all(any(windows, target_os = "linux"), not(feature = "test-instance"))))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         let _ = app;
     }
 
     fn came(app: &AppHandle, link: String) {
+        // macOS tells of files here too, and those are not links.
+        if link.starts_with("file:") {
+            return;
+        }
         LinkRequest::put(link);
         #[cfg(desktop)]
         Background::show(app);

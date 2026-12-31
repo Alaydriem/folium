@@ -3,6 +3,7 @@ mod camera;
 mod guard;
 mod lens;
 mod listing;
+mod outside_pages;
 mod page_title;
 mod preview;
 mod preview_ahead;

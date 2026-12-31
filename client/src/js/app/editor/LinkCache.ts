@@ -1,5 +1,6 @@
 import type { ResolvedLink } from "../../bindings";
 import type { Api } from "../services/Api";
+import { EmbedLine } from "./EmbedLine";
 
 /** Where the links of one note go. An answer is asked for once and kept until files change. */
 export class LinkCache {
@@ -54,7 +55,7 @@ export class LinkCache {
         this.#shown.add(raw);
         if (this.#held) return this.#kept.has(raw);
         const answer = this.peek(raw);
-        return answer ? !answer.path : this.#gone.has(raw);
+        return answer ? LinkCache.#missing(raw, answer) : this.#gone.has(raw);
     }
 
     resolve(raw: string): Promise<ResolvedLink> {
@@ -69,9 +70,10 @@ export class LinkCache {
                 if (this.#held) this.#asked.delete(raw);
                 else if (generation === this.#generation) {
                     this.#answers.set(raw, answer);
-                    const flipped = !answer.path !== this.#gone.has(raw);
-                    if (answer.path) this.#gone.delete(raw);
-                    else this.#gone.add(raw);
+                    const missing = LinkCache.#missing(raw, answer);
+                    const flipped = missing !== this.#gone.has(raw);
+                    if (missing) this.#gone.add(raw);
+                    else this.#gone.delete(raw);
                     this.#asked.delete(raw);
                     if (flipped) this.#flips += 1;
                     this.changed(flipped);
@@ -107,6 +109,18 @@ export class LinkCache {
         this.#answers.clear();
         this.#asked.clear();
         for (const raw of this.#watched) void this.resolve(raw).catch(() => {});
+    }
+
+    // A note in a notebook is there to open, also for a file that is in none. An embed shows
+    // only a file beside its note.
+    static #missing(raw: string, answer: ResolvedLink): boolean {
+        if (answer.path) return false;
+        if (answer.places.length === 0) return true;
+        const name = raw
+            .replace(/^!?\[\[|\]\]$/g, "")
+            .split(/[|#]/)[0]
+            .trim();
+        return EmbedLine.IMAGE.test(name) || EmbedLine.PAGE.test(name);
     }
 
     // `raw` is a whole link, or a web address of an embed.

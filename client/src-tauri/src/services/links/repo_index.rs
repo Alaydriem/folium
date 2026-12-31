@@ -358,6 +358,7 @@ impl RepoIndex {
             end: link.end,
             sentence: link.sentence.clone(),
             choices: found.choices,
+            place: None,
         }
     }
 
@@ -372,6 +373,7 @@ impl RepoIndex {
             path: found.path,
             heading,
             choices: found.choices,
+            places: Vec::new(),
         }
     }
 

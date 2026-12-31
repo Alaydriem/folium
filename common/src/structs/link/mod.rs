@@ -7,6 +7,8 @@ pub use resolved::ResolvedLink;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::response::LinkPlace;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "./../../client/src/js/bindings/")]
 pub struct Link {
@@ -21,4 +23,9 @@ pub struct Link {
     pub sentence: String,
     // The equal matches, when the operator has to pick one.
     pub choices: Vec<String>,
+    // For a file in no notebook: the note of a notebook that the link goes to. `to_path` is then
+    // None.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub place: Option<LinkPlace>,
 }

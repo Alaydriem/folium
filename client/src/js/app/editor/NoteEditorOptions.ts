@@ -1,5 +1,6 @@
 import type { ViewUpdate } from "@codemirror/view";
 import type { FileImporter } from "../files/FileImporter";
+import type { LoadedPages } from "../outside/LoadedPages";
 import type { Overlays } from "../overlay/Overlays";
 import type { PickerChip } from "../search/PickerManager";
 import type { Api } from "../services/Api";
@@ -16,6 +17,8 @@ export interface NoteEditorOptions {
     parent: HTMLElement;
     layer: HTMLElement;
     remote: RemoteImages;
+    // The pages that a click loaded, for a file whose pages wait for one.
+    pages?: LoadedPages;
     showMarks?: boolean;
     overlays?: Overlays;
     picker?: (state: PickerState | null) => void;
@@ -44,6 +47,8 @@ export interface NoteEditorOptions {
     waiting?: (waiting: boolean) => void;
     // The note was gone, and the edits brought it back.
     restored?: () => void;
+    // A merge put the other text in a second file, at this path.
+    keptBeside?: (path: string) => void;
     // The text of a closed note whose last save failed. Nothing else holds it any more.
     lost?: (text: string) => void;
     failed?: (message: string) => void;

@@ -107,6 +107,7 @@ async fn app_settings_are_kept() {
         sync_paused: false,
         relay_address: None,
         ideas_repo: None,
+        trusted_folders: Vec::new(),
         author_name: Some("A".to_string()),
         author_email: None,
     };

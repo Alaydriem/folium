@@ -68,8 +68,16 @@ export class SelectEmbedFlow {
             boxes[1].y >= boxes[0].y + boxes[0].height - 1,
             "the two pages lie over each other",
         );
-        // A page goes by the handle in its head.
-        const grip = await cards.nth(1).getByRole("button", { name: "Move", exact: true }).boundingBox();
+        // A page goes by the handle in its head. The pages move down by one row when the text of the
+        // picture shows, so the handle is taken only when it stands still.
+        const handle = cards.nth(1).getByRole("button", { name: "Move", exact: true });
+        let grip = await handle.boundingBox();
+        await s.until("a still handle", async () => {
+            await s.page.waitForTimeout(300);
+            const last = grip;
+            grip = await handle.boundingBox();
+            return grip !== null && grip.y === last?.y;
+        });
         const above = await note.getByText("Top.").boundingBox();
         await s.page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
         await s.page.mouse.down();

@@ -14,5 +14,14 @@
         "hiddenTitle": true
       }
     ]
+  },
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["md", "markdown"],
+        "role": "Editor",
+        "mimeType": "text/markdown"
+      }
+    ]
   }
 }

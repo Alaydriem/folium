@@ -1,5 +1,7 @@
 import { getContext, setContext, type Snippet } from "svelte";
 import { writable, type Writable } from "svelte/store";
+import type { LoadedPages } from "../../js/app/outside/LoadedPages";
+import type { OutsideTab } from "../../js/app/outside/OutsideTab";
 import type { FlushScope } from "./FlushScope";
 import type { ShellServices } from "./ShellServices";
 
@@ -10,6 +12,11 @@ export class ScreenContext {
     // True while the screen holds text that is nowhere else. It then stays in sight, also when
     // its file is gone.
     readonly busy: Writable<boolean> = writable(false);
+
+    // Set for the screen of a file that is in no notebook.
+    outside: OutsideTab | null = null;
+    // Set with it: the pages that a click loaded in this tab.
+    pages: LoadedPages | undefined;
 
     private readonly undo: (() => void)[] = [];
 

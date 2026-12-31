@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use common::response::LinkAnswer;
+use common::response::{LinkAnswer, OpenedFile};
 use common::structs::{AppEvent, AppSettings, RepoPath};
 #[cfg(desktop)]
 use tauri::Manager;
@@ -10,12 +10,13 @@ use tauri_plugin_curia::curia;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::EventBus;
-use crate::host::{LinkRequest, OpenRequest, SyncHostType};
+use crate::host::{FileRequest, LinkRequest, OpenRequest, SyncHostType};
 use crate::services::artifacts::{ArtifactService, ArtifactStorage};
 use crate::services::files::FileService;
 use crate::services::graph::GraphService;
 use crate::services::links::{FoliumLinkFinder, LinkService};
 use crate::services::look::LookService;
+use crate::services::outside::{OutsideFinder, OutsideWatcher};
 use crate::services::relay::{RelayService, RelayTimes};
 use crate::services::remote_images::RemoteImageService;
 use crate::services::repos::RepoService;
@@ -36,6 +37,7 @@ pub struct AppState {
     pub search: Arc<SearchService>,
     pub graph: Arc<GraphService>,
     pub look: Arc<LookService>,
+    pub outside: Arc<OutsideWatcher>,
     pub sync: Arc<SyncEngine>,
     pub relay: Arc<RelayService>,
     pub artifacts: Arc<ArtifactService>,
@@ -62,6 +64,7 @@ impl AppState {
         } = &*core;
         OpenRequest::listen(events.clone());
         LinkRequest::listen(events.clone());
+        FileRequest::listen(events.clone());
         // A rename takes the stored data of artifacts along, so links has it too.
         let storage = ArtifactStorage::new_shared(
             paths.data_dir.join("artifact_storage"),
@@ -86,6 +89,8 @@ impl AppState {
             storage,
         );
         let remote_images = RemoteImageService::new_shared();
+        let outside =
+            OutsideWatcher::new_shared(repos.clone(), events.clone(), shutdown.child_token());
 
         let relay = RelayService::new_shared(
             repos.clone(),
@@ -105,6 +110,7 @@ impl AppState {
             search,
             graph,
             look,
+            outside,
             sync: sync.clone(),
             artifacts,
             remote_images,
@@ -180,6 +186,23 @@ impl AppState {
         FoliumLinkFinder::new(self.repos.clone(), self.look.clone())
             .find(link)
             .await
+    }
+
+    // The files that wait, each one once.
+    pub async fn take_open_files(&self) -> Vec<OpenedFile> {
+        let finder = OutsideFinder::new(self.repos.clone());
+        let mut opened = Vec::new();
+        for file in FileRequest::take() {
+            match finder.find(&file).await {
+                Ok(found) => opened.push(found),
+                Err(_) => {
+                    curia::warn!("a file of the system was not opened");
+                    let name = OutsideFinder::name_of(&file);
+                    opened.push(OpenedFile::Failed { name });
+                }
+            }
+        }
+        opened
     }
 
     // None names the repo folder itself.

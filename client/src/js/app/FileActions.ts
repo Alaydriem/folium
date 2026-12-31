@@ -594,6 +594,8 @@ export class FileActions {
             // An empty folder is the top of the repo.
             const made = await this.services.api.createNote(repoId, folder || null, name);
             await this.services.tree.load(repoId);
+            // What is made is seen in the list.
+            void this.services.opened.toggle(repoId, true);
             if (folder) this.services.tree.toggle(repoId, folder, true);
             if (write) WriteRequests.shared.ask(repoId, made.path);
             await this.services.tabs.open(
@@ -608,7 +610,8 @@ export class FileActions {
         if (!name) return;
         await this.attempt("Could not make the folder.", repoId, async () => {
             // An empty folder is the top of the repo.
-            await this.services.api.createFolder(repoId, folder || null, name);
+            const made = await this.services.api.createFolder(repoId, folder || null, name);
+            this.services.tree.forget(repoId, made);
             await this.services.tree.load(repoId);
             if (folder) this.services.tree.toggle(repoId, folder, true);
         });

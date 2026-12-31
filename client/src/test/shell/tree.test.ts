@@ -52,6 +52,26 @@ describe("file tree", () => {
         expect(get(world.services.tree.openFolders)[REPO]).toEqual(["Alpha"]);
     });
 
+    it("keeps no old name of an open folder after a rename", async () => {
+        await show();
+        await fireEvent.click(row("Alpha"));
+
+        await world.services.tree.relocate(REPO, "Alpha", "Beta", []);
+
+        expect(get(world.services.tree.openFolders)[REPO]).toEqual(["Beta"]);
+    });
+
+    it("shows a new folder closed when a folder of that name was open before", async () => {
+        await show();
+        world.services.tree.toggle(REPO, "Alpha", true);
+        world.services.tree.toggle(REPO, "Alpha/Inner", true);
+        world.services.tree.toggle(REPO, "Alpha two", true);
+
+        world.services.tree.forget(REPO, "Alpha");
+
+        expect(get(world.services.tree.openFolders)[REPO]).toEqual(["Alpha two"]);
+    });
+
     it("moves with the arrows and opens a folder with them", async () => {
         await show();
         row("Alpha").focus();

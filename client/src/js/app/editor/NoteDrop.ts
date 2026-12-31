@@ -2,6 +2,7 @@ import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import type { EditorView } from "@codemirror/view";
 import { DroppedFiles } from "../files/DroppedFiles";
 import { TreeDrag } from "../files/TreeDrag";
+import { OutsideFile } from "../outside/OutsideFile";
 import type { Api } from "../services/Api";
 import type { DropHint } from "./DropHint";
 import type { DropPlace } from "./DropPlace";
@@ -75,7 +76,8 @@ export class NoteDrop {
         const place = this.place(event);
         const data = event.dataTransfer;
         if (data && DroppedFiles.has(data)) {
-            if (DroppedFiles.hasFolder(data)) {
+            // A file in no notebook has no file list, and the paste says why it takes nothing.
+            if (DroppedFiles.hasFolder(data) && !OutsideFile.is(this.repoId)) {
                 this.failed("Drop a folder on the file list.");
                 return;
             }

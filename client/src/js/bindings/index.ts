@@ -51,6 +51,8 @@ export type { NoteVersion } from './NoteVersion';
 export type { NoteVersions } from './NoteVersions';
 export type { NotebookPlace } from './NotebookPlace';
 export type { OpenWithOutcome } from './OpenWithOutcome';
+export type { OpenedFile } from './OpenedFile';
+export type { OutsideInfo } from './OutsideInfo';
 export type { PlacedNode } from './PlacedNode';
 export type { PreviewTaken } from './PreviewTaken';
 export type { RelayState } from './RelayState';

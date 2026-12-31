@@ -2,6 +2,8 @@ import type { EditorView } from "@codemirror/view";
 import { mount, unmount } from "svelte";
 import EmbedCard from "../../../components/editor/EmbedCard.svelte";
 import { PageChange } from "../../../components/library/PageChange";
+import type { LoadedPages } from "../outside/LoadedPages";
+import { OutsideFile } from "../outside/OutsideFile";
 import type { EditorHost } from "./EditorHost";
 import type { EmbedFrame } from "./EmbedFrame";
 import type { EmbedCardTools } from "./EmbedCardTools";
@@ -31,6 +33,8 @@ export class EmbedFrames {
         private readonly made: (view: EditorView) => void,
         // What the card of a page offers, or null in a note that is only read.
         private readonly tools: (view: EditorView, card: HTMLElement) => EmbedCardTools | null,
+        // Kept outside of the frames, which are closed and made again.
+        private readonly pages?: LoadedPages,
     ) {}
 
     /** The live pages, with the place of each among those of its file. */
@@ -136,7 +140,11 @@ export class EmbedFrames {
                     repoId: this.repoId,
                     path,
                     height: this.height(target),
-                    onexpand: () => this.host.openFile(path, true),
+                    pages: this.pages,
+                    // A page of a file in no notebook has no tab of its own.
+                    onexpand: OutsideFile.is(this.repoId)
+                        ? undefined
+                        : () => this.host.openFile(path, true),
                     onheight: (height: number) => this.#resize(view, target, height),
                     ...this.tools(view, element),
                 },

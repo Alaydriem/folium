@@ -26,14 +26,19 @@ export class NoteTargets {
         return { media: all.filter(media), files: all.filter((target) => !media(target)) };
     }
 
-    static #target({ raw, to_path: path }: Link): NoteTarget {
+    static #target({ raw, to_path, place: elsewhere }: Link): NoteTarget {
+        // A note of a notebook, for a file that is in none.
+        const path = to_path ?? elsewhere?.path ?? null;
         const place = path ?? NoteTargets.#written(raw);
         const known = NoteTargets.KINDS.find(([, ending]) => ending.test(place))?.[0];
         // A `[[name]]` with no match asks for a note.
         const asks = path === null && /^!?\[\[/.test(raw);
         const short = place.replace(NoteTargets.NOTE, "");
         return {
-            key: path === null ? `missing:${short.toLowerCase()}` : `path:${path}`,
+            key:
+                path === null
+                    ? `missing:${short.toLowerCase()}`
+                    : `path:${elsewhere?.repo_id ?? ""}:${path}`,
             name: short.slice(short.lastIndexOf("/") + 1).trim(),
             path,
             kind: known ?? (asks ? "note" : "other"),

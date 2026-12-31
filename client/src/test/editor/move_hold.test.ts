@@ -100,7 +100,7 @@ describe("an open note while Folium moves a file", () => {
             }
             const path = parts.join("/");
             const there = !out && world.api["repo"](repo).files.has(path);
-            return { path: there ? path : null, heading: null, choices: [] };
+            return { path: there ? path : null, heading: null, choices: [], places: [] };
         };
         await open(PLAN, "[n](North.md) x\n\n![Gate](gate.png)");
 

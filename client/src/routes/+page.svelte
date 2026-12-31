@@ -12,6 +12,7 @@
         mac: platform.isMac(),
         mobile: platform.mobile(),
         openWith: platform.hasOpenWith(),
+        windows: platform.hasWindowsTraits(),
     });
 </script>
 

@@ -27,6 +27,7 @@ import { NotebooksFlow } from "../flows/NotebooksFlow.mjs";
 import { NotebooksSpeedFlow } from "../flows/NotebooksSpeedFlow.mjs";
 import { NoteWidthFlow } from "../flows/NoteWidthFlow.mjs";
 import { OpeningFlow } from "../flows/OpeningFlow.mjs";
+import { OutsideFileFlow } from "../flows/OutsideFileFlow.mjs";
 import { PasteFlow } from "../flows/PasteFlow.mjs";
 import { PhoneBarFlow } from "../flows/PhoneBarFlow.mjs";
 import { PickerFlow } from "../flows/PickerFlow.mjs";
@@ -99,6 +100,7 @@ export class Flows {
             new MoveFlow(),
             new BrokenLinkFlow(),
             new FoliumLinkFlow(),
+            new OutsideFileFlow(),
             new RelationsFlow(),
             new InfoFlow(),
             new FormatFlow(),

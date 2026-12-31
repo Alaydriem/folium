@@ -26,8 +26,26 @@ pub struct SystemOpener {
 }
 
 impl SystemOpener {
+    // The page of Windows for the default programs, at the entry of Folium.
+    #[cfg(windows)]
+    const DEFAULT_APPS: &str = "ms-settings:defaultapps?registeredAppUser=Folium";
+
     pub fn new(handle: AppHandle) -> Self {
         Self { handle }
+    }
+
+    // Windows lets only the person choose the program for a file type.
+    #[cfg(windows)]
+    pub fn choose_markdown_app(&self) -> Result<(), anyhow::Error> {
+        Ok(self
+            .handle
+            .opener()
+            .open_url(Self::DEFAULT_APPS, None::<&str>)?)
+    }
+
+    #[cfg(not(windows))]
+    pub fn choose_markdown_app(&self) -> Result<(), anyhow::Error> {
+        anyhow::bail!("not on this system")
     }
 
     pub fn reveal(&self, path: &Path) -> Result<(), anyhow::Error> {

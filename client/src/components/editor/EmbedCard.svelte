@@ -1,4 +1,5 @@
 <script lang="ts">
+    import type { LoadedPages } from "../../js/app/outside/LoadedPages";
     import ArtifactFrame from "../artifact/ArtifactFrame.svelte";
     import ArtifactEmbed from "../look/groups/ArtifactEmbed.svelte";
 
@@ -7,13 +8,26 @@
         path: string;
         // The height of the whole card.
         height: number;
-        onexpand: () => void;
+        // Not where a page has no tab of its own.
+        onexpand?: () => void;
+        pages?: LoadedPages;
         onheight: (height: number) => void;
         // Not in a note that is only read.
         grip?: (element: HTMLElement) => void;
         onremove?: () => void;
     }
-    let { repoId, path, height: first, onexpand, onheight, grip, onremove }: Props = $props();
+    let {
+        repoId,
+        path,
+        height: first,
+        onexpand,
+        pages,
+        onheight,
+        grip,
+        onremove,
+    }: Props = $props();
+    // True while the page waits for its click.
+    let waits = $state(false);
 
     // The head of the card and the space under the page.
     const AROUND = 48 + 14;
@@ -57,10 +71,19 @@
     <ArtifactEmbed {title} place={folder} onreload={() => loads++} {onexpand} {grip} {onremove}>
         <div class="page">
             {#key loads}
-                <ArtifactFrame {repoId} {path} mode="embed" height={height - AROUND} />
+                <ArtifactFrame
+                    {repoId}
+                    {path}
+                    mode="embed"
+                    height={height - AROUND}
+                    {pages}
+                    onwaits={(now) => (waits = now)}
+                />
             {/key}
             <!-- The page takes the clicks, so this lies over it until it is selected. -->
-            <button type="button" class="cover" aria-label="Select page"></button>
+            {#if !waits}
+                <button type="button" class="cover" aria-label="Select page"></button>
+            {/if}
         </div>
     </ArtifactEmbed>
     <button

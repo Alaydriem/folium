@@ -23,6 +23,7 @@ use crate::credentials::TokenStore;
 use crate::events::EventBus;
 use crate::services::backup::{BackupAddress, BackupService, BackupState};
 use crate::services::files::{AtomicFile, DiskState, OpenRepo, PathGuard, RepoLocks};
+use crate::services::outside::OutsideBoard;
 use crate::services::relay::RelayAddress;
 use crate::services::sync::{
     CloneLogin, RemoteAddress, RepoProvisioner, StateText, SyncBackendType,
@@ -38,6 +39,7 @@ pub struct RepoService {
     locks: RepoLocks,
     clones: CloneBoard,
     backup: BackupService,
+    outside: OutsideBoard,
     // The waiting repos that download now.
     claimed: parking_lot::Mutex<HashSet<String>>,
     // Held while the list or the settings change.
@@ -61,6 +63,7 @@ impl RepoService {
         Self {
             place: RootPlace::new(paths.data_dir.clone()),
             backup: BackupService::new(paths.data_dir.clone(), provisioner.clone()),
+            outside: OutsideBoard::new(paths.data_dir.clone()),
             claimed: parking_lot::Mutex::default(),
             paths,
             tokens,
@@ -922,6 +925,14 @@ impl RepoService {
         )
     }
 
+    // Read on a blocking thread. A file that cannot be read trusts no folder.
+    pub fn trusted_folders(&self) -> Vec<String> {
+        self.load::<AppSettings>(Self::SETTINGS)
+            .ok()
+            .flatten()
+            .map_or_else(Vec::new, |settings| settings.trusted_folders)
+    }
+
     // A file that cannot be read gives the default.
     pub fn keeps_running(&self) -> bool {
         match self.load::<AppSettings>(Self::SETTINGS) {
@@ -967,6 +978,16 @@ impl RepoService {
             .find(|repo| repo.id == repo_id)
             .map(|repo| PathBuf::from(repo.root))
             .ok_or_else(|| anyhow::anyhow!("there is no notebook with that id"))
+    }
+
+    // The folder of a notebook, or else of an outside place. Only for what an outside file may do;
+    // everything else asks `root`.
+    pub fn place(&self, id: &str) -> Result<PathBuf, anyhow::Error> {
+        self.root(id).or_else(|e| self.outside.top(id)?.ok_or(e))
+    }
+
+    pub fn outside(&self) -> &OutsideBoard {
+        &self.outside
     }
 
     pub fn is_own(&self, root: &Path) -> bool {

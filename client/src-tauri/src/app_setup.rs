@@ -8,7 +8,11 @@ use crate::app_paths::AppPaths;
 use crate::app_state::AppState;
 use crate::core_setup::CoreSetup;
 use crate::events::EventForwarder;
+#[cfg(desktop)]
+use crate::host::FileDoor;
 use crate::host::LinkDoor;
+#[cfg(windows)]
+use crate::host::MarkdownFiles;
 #[cfg(windows)]
 use crate::services::artifacts::BrowserArguments;
 use crate::sync_core::SyncCore;
@@ -104,6 +108,10 @@ impl AppSetup {
         // After the window has its place, because a link shows it.
         LinkDoor::open(&self.handle);
         LinkDoor::register(&self.handle);
+        #[cfg(windows)]
+        self.register_markdown_files();
+        #[cfg(desktop)]
+        FileDoor::open(&self.handle);
 
         #[cfg(target_os = "ios")]
         {
@@ -120,6 +128,20 @@ impl AppSetup {
         tauri::async_runtime::spawn(async move { handle.state::<AppState>().start().await });
 
         Ok(())
+    }
+
+    // At each start, so that the type opens with this program also after a new version.
+    #[cfg(windows)]
+    fn register_markdown_files(&self) {
+        if !LinkDoor::may_register() {
+            return;
+        }
+        let registered = std::env::current_exe()
+            .map_err(anyhow::Error::from)
+            .and_then(|program| MarkdownFiles::new("Software").register(&program));
+        if registered.is_err() {
+            curia::warn!("Folium could not register for Markdown files");
+        }
     }
 
     #[cfg(desktop)]

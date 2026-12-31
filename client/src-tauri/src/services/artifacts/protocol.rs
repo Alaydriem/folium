@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use common::response::ArtifactAccess;
 use common::structs::RepoPath;
 use parking_lot::Mutex;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -12,7 +13,8 @@ use tauri::http::{Method, Request, Response, StatusCode, header};
 use uuid::Uuid;
 
 use super::{ArtifactGrant, ArtifactGuard, ArtifactKind};
-use crate::services::files::PathGuard;
+use crate::services::files::{NoteFolder, PathGuard};
+use crate::services::outside::{OutsideBoard, TrustedFolders};
 use crate::services::repos::RepoService;
 
 // Serves the artifact protocol. An address holds a random token in place of the repo and the
@@ -63,6 +65,24 @@ impl ArtifactProtocol {
         self.folder_url(repo_id, path, false)
     }
 
+    // What the app needs to show a page. `restart` is for the window to say. Reads the disk:
+    // call it on a blocking thread.
+    pub fn access(&self, repo_id: &str, path: &RepoPath) -> Result<ArtifactAccess, anyhow::Error> {
+        let url = self.page_url(repo_id, path)?;
+        let page = PathGuard::new(self.repos.place(repo_id)?)?.entry(path)?;
+        if !page.is_file() {
+            anyhow::bail!("the page is not there");
+        }
+        let ask = OutsideBoard::is_outside(repo_id)
+            && !TrustedFolders::holds(&self.repos.trusted_folders(), &page);
+        Ok(ArtifactAccess {
+            url,
+            external: self.repos.external_content(),
+            restart: false,
+            ask,
+        })
+    }
+
     // The address of a page for its library picture, which never loads external content.
     pub fn preview_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
         self.folder_url(repo_id, path, true)
@@ -82,6 +102,12 @@ impl ArtifactProtocol {
             Some((ArtifactKind::Page, _))
         ) {
             anyhow::bail!("the file is not a page");
+        }
+        // A page reads the files below its folder, so it must not reach all of these.
+        if OutsideBoard::is_outside(repo_id)
+            && self.repos.outside().is_wide(&self.repos.place(repo_id)?)
+        {
+            anyhow::bail!("A page cannot load from the home folder or a whole drive");
         }
         let token = self.token(ArtifactGrant::Folder {
             repo_id: repo_id.to_string(),
@@ -218,7 +244,7 @@ impl ArtifactProtocol {
             None => RepoPath::new(&relative),
         }
         .ok()?;
-        let root = self.repos.root(repo_id).ok()?;
+        let root = self.repos.place(repo_id).ok()?;
         let base = match folder {
             Some(folder) => self.absolute(repo_id, folder.clone())?,
             None => root.clone(),
@@ -237,8 +263,29 @@ impl ArtifactProtocol {
 
     fn one(&self, repo_id: &str, path: RepoPath) -> Option<(PathBuf, String)> {
         let file = fs::canonicalize(self.absolute(repo_id, path)?).ok()?;
+        if OutsideBoard::is_outside(repo_id) && !self.shown(repo_id, &file) {
+            return None;
+        }
         let name = file.file_name()?.to_str()?.to_string();
         matches!(ArtifactKind::of(&name), Some((ArtifactKind::Image, _))).then_some((file, name))
+    }
+
+    // Outside a notebook a picture comes from no folder with a dot in front, except the one of
+    // the attachments.
+    fn shown(&self, repo_id: &str, file: &Path) -> bool {
+        let Some(root) = self.repos.place(repo_id).ok() else {
+            return false;
+        };
+        let Ok(root) = fs::canonicalize(root) else {
+            return false;
+        };
+        let Some(folder) = file.strip_prefix(root).ok().and_then(Path::parent) else {
+            return false;
+        };
+        folder.components().all(|part| {
+            let name = part.as_os_str().to_string_lossy();
+            !name.starts_with('.') || name.eq_ignore_ascii_case(NoteFolder::ATTACHMENTS)
+        })
     }
 
     fn hidden(path: &Path) -> bool {
@@ -250,7 +297,7 @@ impl ArtifactProtocol {
     // Refuses a link that leaves the repo. It takes no second thread: a request that waits for
     // one while every thread holds a request never ends.
     fn absolute(&self, repo_id: &str, path: RepoPath) -> Option<PathBuf> {
-        let root = self.repos.root(repo_id).ok()?;
+        let root = self.repos.place(repo_id).ok()?;
         PathGuard::new(root).ok()?.entry(&path).ok()
     }
 

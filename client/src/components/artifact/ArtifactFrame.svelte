@@ -2,6 +2,7 @@
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
     import { untrack } from "svelte";
     import PillButton from "../look/parts/PillButton.svelte";
+    import type { LoadedPages } from "../../js/app/outside/LoadedPages";
     import { PageHosts } from "../../js/app/artifact/PageHosts";
     import { StorageBridge } from "../../js/app/artifact/StorageBridge";
     import type { StorageTicket } from "../../js/app/artifact/StorageTicket";
@@ -18,8 +19,20 @@
         active?: boolean;
         // What the frame shows now, or null while that is not known.
         onaccess?: (access: ArtifactAccess | null) => void;
+        // Where a click that loads a page is kept. Without it each frame asks again.
+        pages?: LoadedPages;
+        onwaits?: (waits: boolean) => void;
     }
-    let { repoId, path, mode, height = 600, active = true, onaccess }: Props = $props();
+    let {
+        repoId,
+        path,
+        mode,
+        height = 600,
+        active = true,
+        onaccess,
+        pages,
+        onwaits,
+    }: Props = $props();
 
     // Inside a note the page is laid out this wide and scaled down to the column, so its own
     // controls stay usable.
@@ -42,6 +55,21 @@
     let latest = 0;
     // The page was dropped while hidden, and loads when it shows.
     let dropped = $state(false);
+
+    // The page that got its click here.
+    let clicked = $state("");
+    // Such a page must not run, so it gets no frame and nothing asks for its address.
+    let waits = $derived(!!access?.ask && clicked !== `${repoId}\n${path}` && !pages?.has(path));
+
+    function run(): void {
+        pages?.add(path);
+        clicked = `${repoId}\n${path}`;
+    }
+
+    $effect(() => {
+        const now = waits;
+        untrack(() => onwaits?.(now));
+    });
 
     async function load(request: () => Promise<ArtifactAccess>): Promise<void> {
         const mine = ++latest;
@@ -147,7 +175,7 @@
     bind:clientWidth={width}
     bind:this={root}
 >
-    {#if access}
+    {#if access && !waits}
         {#if hosts.length > 0}
             <div class="line">
                 <span role="status">{PageHosts.line(access.external, access.restart, hosts)}</span>
@@ -175,7 +203,9 @@
     {:else}
         <div class="closed">
             <span>{name}</span>
-            {#if failed}
+            {#if waits}
+                <PillButton label="Load" onclick={run} />
+            {:else if failed}
                 <p role="alert">This page did not open.</p>
                 <PillButton
                     label="Try again"

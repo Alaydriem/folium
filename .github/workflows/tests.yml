@@ -292,6 +292,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: test-e2e
+          # The build takes 20 minutes, and a flow that fails says nothing about it.
+          cache-on-failure: true
 
       - name: Install unzip
         shell: powershell
@@ -303,6 +305,29 @@ jobs:
           version: 2026.8.2
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+      # The image holds a WebView2 of 2024. A PC updates it by itself, so the flows run on the
+      # version that people have.
+      - name: Update WebView2
+        shell: pwsh
+        run: |
+          $root = 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application'
+          function Get-Found {
+            (Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
+              Where-Object Name -match '^\d+(\.\d+)+$').Name -join ', '
+          }
+          Write-Host "before: $(Get-Found)"
+          $setup = Join-Path $env:RUNNER_TEMP 'webview2-setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $setup
+          $sign = Get-AuthenticodeSignature $setup
+          if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') {
+            Write-Host "::error::The WebView2 setup is not signed by Microsoft: $($sign.Status)"
+            exit 1
+          }
+          $run = Start-Process $setup -ArgumentList '/silent', '/install' -PassThru -Wait
+          Write-Host "setup exit code: $($run.ExitCode)"
+          Write-Host "after: $(Get-Found)"
+          exit 0
 
       - name: Artifact probe and end-to-end suite
         run: mise run test-e2e
@@ -321,14 +346,59 @@ jobs:
             Select-Object -First 40 TimeCreated, ProviderName, Id, Message | Format-List
           exit 0
 
+      # One app alone tells the reasons apart: the hidden desktop, the many apps at once, and the
+      # rights of an administrator, which WebView2 does not support.
+      - name: Start one app alone
+        if: failure()
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'target/release/folium-e2e.exe').Path
+          $quiet = (Resolve-Path 'client/e2e/lib/quiet.ps1').Path
+          $ways = [ordered]@{
+            'screen' = @($exe)
+            'hidden' = @('pwsh', '-NoProfile', '-File', $quiet, $exe)
+            'user' = @('runas', '/trustlevel:0x20000', $exe)
+          }
+          foreach ($way in $ways.Keys) {
+            $env:FOLIUM_TEST_INSTANCE = "alone-$way"
+            $said = Join-Path $env:RUNNER_TEMP "alone-$way.txt"
+            $rest = @($ways[$way] | Select-Object -Skip 1)
+            $about = @{ FilePath = $ways[$way][0]; PassThru = $true; NoNewWindow = $true; RedirectStandardError = $said }
+            if ($rest.Count) { $about.ArgumentList = $rest }
+            $app = Start-Process @about
+            # Without it, the exit code is gone when the program has ended.
+            $null = $app.Handle
+            $ended = $app.WaitForExit(20000)
+            Write-Host "== $way : $(if ($ended) { "ended, exit code $($app.ExitCode)" } else { 'still runs after 20 s' })"
+            # `runas` ends at once, and the app goes on without it.
+            if ($way -eq 'user') {
+              Start-Sleep 20
+              Write-Host "apps that run: $(@(Get-Process folium-e2e -ErrorAction SilentlyContinue).Count)"
+            }
+            Get-Content $said
+            Get-Content "$env:LOCALAPPDATA/com.alaydriem.folium.e2e.alone-$way/logs/folium.log" -ErrorAction SilentlyContinue
+            if (-not $ended) { $app.Kill($true) }
+          }
+          Get-Process folium-e2e -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit 0
+
+      # One folder for all: an upload cannot take files of two drives.
+      - name: Collect the logs of the apps
+        if: failure()
+        shell: pwsh
+        run: |
+          $to = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/folium-e2e-work/shots/logs"
+          Get-ChildItem "$env:LOCALAPPDATA/com.alaydriem.folium.e2e*/logs/*" -File | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $to "$($_.Directory.Parent.Name)-$($_.Name)")
+          }
+          exit 0
+
       # The pictures and the lines of each flow, all from made-up notes.
       - name: Keep what the failed flows show
         if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: e2e-pictures
-          path: |
-            ${{ runner.temp }}/folium-e2e-work/shots
-            ~/AppData/Local/com.alaydriem.folium.e2e*/logs
+          path: ${{ runner.temp }}/folium-e2e-work/shots
           retention-days: 7
           if-no-files-found: ignore

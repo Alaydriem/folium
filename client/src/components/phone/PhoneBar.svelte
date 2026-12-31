@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import { LayoutResets } from "../../js/app/graph/LayoutResets";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
     import PhoneTop from "../look/panels/PhoneTop.svelte";
@@ -52,9 +53,13 @@
         phone.showHeadings(target.repoId, target.path ?? "");
     }
 
-    function more(event: MouseEvent): void {
+    const outside = $derived(OutsideFile.is(target.repoId));
+    // A file in no notebook can have nothing to offer, and then there is no button.
+    const offers = $derived(!outside || menus.entry(target.repoId, noteEntry()).length > 0);
+
+    function noteEntry() {
         const path = target.path ?? "";
-        const entry = {
+        return {
             path,
             name: path.slice(path.lastIndexOf("/") + 1),
             kind: "Note" as const,
@@ -62,8 +67,13 @@
             note_count: 0,
             ignored: false,
         };
+    }
+
+    function more(event: MouseEvent): void {
+        const path = target.path ?? "";
+        const entry = noteEntry();
         // "Copy link" reads the names of the repo.
-        void services.tree.load(target.repoId);
+        if (!outside) void services.tree.load(target.repoId);
         services.overlays.contextMenu.open(
             event,
             TabLook.name(path),
@@ -88,9 +98,11 @@
         >
             {#snippet icon()}<Glyph name="info" color="currentColor" />{/snippet}
         </RoundButton>
-        <RoundButton aria-label="More" aria-haspopup="menu" onclick={more}>
-            {#snippet icon()}<Glyph name="more" color="currentColor" />{/snippet}
-        </RoundButton>
+        {#if offers}
+            <RoundButton aria-label="More" aria-haspopup="menu" onclick={more}>
+                {#snippet icon()}<Glyph name="more" color="currentColor" />{/snippet}
+            </RoundButton>
+        {/if}
     {/if}
 {/snippet}
 

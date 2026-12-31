@@ -5,15 +5,18 @@ import { FakeWindow } from "./window_fake";
 
 /** The shell over a fake api, with nothing left in the store by an earlier test. */
 export class World {
-    readonly api = new FakeApi();
+    readonly api: FakeApi;
     readonly window = new FakeWindow();
     readonly services: ShellServices;
 
-    constructor(mobile = false, mac = false, openWith = !mobile) {
+    // With the `api` of an earlier world, this one is the same machine after a restart.
+    constructor(mobile = false, mac = false, openWith = !mobile, api = new FakeApi()) {
+        this.api = api;
         this.services = new ShellServices(this.api, this.api.events, this.window, {
             mac,
             mobile,
             openWith,
+            windows: !mobile && !mac,
         });
     }
 

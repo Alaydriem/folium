@@ -27,6 +27,8 @@ import type {
     OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
+    OpenedFile,
+    OutsideInfo,
     VersionPlace,
     VersionText,
     RelayStatus,
@@ -334,6 +336,26 @@ export class Api {
     /** The link from another app that waits for the page, one time for each link. */
     takeOpenLink(): Promise<LinkAnswer | null> {
         return invoke("take_open_link");
+    }
+
+    /** The files of the system that wait for the page, one time for each. */
+    takeOpenFiles(): Promise<OpenedFile[]> {
+        return invoke("take_open_files");
+    }
+
+    /** Starts or ends the watch of a file that is in no notebook. */
+    watchOutside(repoId: string, path: string, on: boolean): Promise<void> {
+        return invoke("watch_outside", { repo_id: repoId, path, on });
+    }
+
+    /** Where a file that is in no notebook lies, and whether it is there. */
+    outsideFile(repoId: string, path: string): Promise<OutsideInfo> {
+        return invoke("outside_file", { repo_id: repoId, path });
+    }
+
+    /** Opens the page of the system for default apps. It fails where there is no such page. */
+    chooseMarkdownApp(): Promise<void> {
+        return invoke("choose_markdown_app");
     }
 
     findLink(link: string): Promise<LinkAnswer> {

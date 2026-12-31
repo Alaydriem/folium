@@ -8,6 +8,7 @@
     import Switch from "../look/parts/Switch.svelte";
     import type { ShellServices } from "../shell/ShellServices";
     import BackgroundSetting from "./BackgroundSetting.svelte";
+    import MarkdownSettings from "./MarkdownSettings.svelte";
     import SettingSelect from "./SettingSelect.svelte";
     import NoteWidthSetting from "./NoteWidthSetting.svelte";
     import SyncServerSetting from "./SyncServerSetting.svelte";
@@ -290,6 +291,10 @@
             {/snippet}
         </SettingLine>
     </RowGroup>
+
+    {#if !services.platform.mobile}
+        <MarkdownSettings />
+    {/if}
 
     <div data-part="notebooks">
         {@render notebooks()}

@@ -21,6 +21,7 @@ impl Typed {
             sync_paused: false,
             relay_address: None,
             ideas_repo: None,
+            trusted_folders: Vec::new(),
             author_name: Some("Typed Person".to_string()),
             author_email: Some("typed@example.invalid".to_string()),
         }

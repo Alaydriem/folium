@@ -7,6 +7,8 @@ use tauri_plugin_curia::curia;
 use crate::app_setup::AppSetup;
 use crate::app_state::AppState;
 use crate::commands;
+#[cfg(target_os = "macos")]
+use crate::host::FileDoor;
 use crate::services::artifacts::ArtifactGuard;
 #[cfg(target_os = "ios")]
 use crate::services::artifacts::PreviewApple;
@@ -136,6 +138,10 @@ impl FoliumApp {
             commands::link::link_to,
             commands::link::take_open_link,
             commands::link::find_link,
+            commands::outside::take_open_files,
+            commands::outside::watch_outside,
+            commands::outside::outside_file,
+            commands::outside::choose_markdown_app,
             commands::graph::get_graph,
             commands::graph::get_graph_layout,
             commands::graph::set_graph_layout,
@@ -234,9 +240,11 @@ impl FoliumApp {
                 commands(invoke)
             })
             .setup(|app| {
-                AppSetup::new(app.handle().clone())
-                    .run(app)
-                    .map_err(Into::into)
+                AppSetup::new(app.handle().clone()).run(app).map_err(|e| {
+                    // Tauri ends the process with a panic, which no log holds.
+                    curia::error!("the app did not start", { "error": format!("{e:#}") });
+                    e.into()
+                })
             })
             .build(Self::context());
 
@@ -294,6 +302,8 @@ impl FoliumApp {
                         state.resumed();
                     }
                 }
+                #[cfg(target_os = "macos")]
+                RunEvent::Opened { urls } => FileDoor::opened(handle, &urls),
                 // A click on the icon in the Dock.
                 #[cfg(target_os = "macos")]
                 RunEvent::Reopen { .. } => Background::show(handle),

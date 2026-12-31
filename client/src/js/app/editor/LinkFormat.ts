@@ -12,6 +12,9 @@ export class LinkFormat {
     // What takes the chosen words to the picker instead, as on a phone. It says whether it did.
     static readonly picks = Facet.define<(view: EditorView) => boolean>();
 
+    // Set where no list of notes opens, so an empty link would have nothing to fill it.
+    static readonly wordsOnly = Facet.define<boolean>();
+
     static can(state: EditorState): boolean {
         return !state.readOnly && LinkFormat.#words(state) !== null;
     }
@@ -25,7 +28,7 @@ export class LinkFormat {
     static make(view: EditorView): boolean {
         const { state } = view;
         const words = state.readOnly ? null : LinkFormat.#words(state);
-        if (!words) return false;
+        if (!words || (!words.text && state.facet(LinkFormat.wordsOnly).length > 0)) return false;
         if (state.facet(LinkFormat.picks).some((pick) => pick(view))) return true;
         const { from, to, text } = words;
         view.dispatch({

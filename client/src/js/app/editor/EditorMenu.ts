@@ -1,6 +1,7 @@
 import type { EditorView } from "@codemirror/view";
 import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "../overlay/Menu";
 import { SearchSeeds } from "../../../components/search/SearchSeeds";
+import { OutsideFile } from "../outside/OutsideFile";
 import type { Overlays } from "../overlay/Overlays";
 import type { Api } from "../services/Api";
 import type { PickerChip } from "../search/PickerManager";
@@ -30,6 +31,11 @@ export class EditorMenu {
         // True where the picker takes the place of the `[[` list, as on a phone.
         private readonly atOnce: () => boolean = () => false,
     ) {}
+
+    /** Whether text can move to a new note, which only a notebook can take. */
+    get movable(): boolean {
+        return !OutsideFile.is(this.repoId);
+    }
 
     pressed(event: PointerEvent): void {
         this.#pointer = event.pointerType;
@@ -122,8 +128,9 @@ export class EditorMenu {
                 pick: () => change(link.from, link.to, label),
             },
         ];
-        // The link picker writes into the text of the note, which a table does not show.
-        if (!inTable) return entries;
+        // The link picker writes into the text of the note, which a table does not show. A file
+        // in no notebook has no list of notes, so a change would only take the link away.
+        if (!inTable && !OutsideFile.is(this.repoId)) return entries;
         return entries.filter(
             (entry) => !Menu.isItem(entry) || entry.label !== "Change where it goes",
         );
@@ -162,9 +169,12 @@ export class EditorMenu {
                 pick: () => void PasteHandler.of(view.state)?.fromClipboard(view),
             },
         ];
-        if (!view.state.readOnly) {
+        // Files go into a notebook, and the picker looks in notebooks.
+        if (!view.state.readOnly && !OutsideFile.is(this.repoId)) {
             adding.push(this.#attaching(view));
-            if (this.picker()) adding.push(this.#linking(view), this.#showing(view));
+            if (this.picker()) {
+                adding.push(this.#linking(view), this.#showing(view));
+            }
         }
         if (empty) return adding;
         return [
@@ -179,12 +189,7 @@ export class EditorMenu {
                 disabled: !LinkFormat.can(view.state),
                 pick: () => void LinkFormat.make(view),
             },
-            {
-                label: "Move to a new note",
-                icon: "note",
-                disabled: !text.trim(),
-                pick: () => void this.moveOut(view),
-            },
+            ...(this.movable ? [this.#moving(view, text)] : []),
             {
                 label: "Search for this",
                 icon: "search",
@@ -192,6 +197,15 @@ export class EditorMenu {
                 pick: () => this.searchFor(view),
             },
         ];
+    }
+
+    #moving(view: EditorView, text: string): MenuItem {
+        return {
+            label: "Move to a new note",
+            icon: "note",
+            disabled: !text.trim(),
+            pick: () => void this.moveOut(view),
+        };
     }
 
     /**

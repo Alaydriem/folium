@@ -19,6 +19,7 @@ use super::{
 use crate::events::EventBus;
 use crate::services::artifacts::ArtifactStorage;
 use crate::services::files::{FileRetry, FileService, NoteFolder, SourceText, TreeBuilder};
+use crate::services::outside::{OutsideBoard, OutsideLinks};
 use crate::services::repos::RepoService;
 
 pub struct LinkService {
@@ -129,6 +130,13 @@ impl LinkService {
         repo_id: &str,
         path: RepoPath,
     ) -> Result<NoteLinks, anyhow::Error> {
+        // An outside place has no index, so the links are read from the text of the file.
+        if OutsideBoard::is_outside(repo_id) {
+            let text = self.files.open(repo_id, path.clone()).await?.text;
+            return OutsideLinks::new(self.repos.clone(), self.index.clone())
+                .note_links(repo_id, path, &text)
+                .await;
+        }
         let note = path.to_string();
         self.index
             .ask(repo_id, Some(&note), move |index| {
@@ -143,6 +151,12 @@ impl LinkService {
         raw: String,
         from_path: RepoPath,
     ) -> Result<ResolvedLink, anyhow::Error> {
+        // An outside place has no index.
+        if OutsideBoard::is_outside(repo_id) {
+            return OutsideLinks::new(self.repos.clone(), self.index.clone())
+                .resolve(repo_id, raw, from_path)
+                .await;
+        }
         self.ask(repo_id, move |index| {
             index.resolve(&raw, from_path.as_str())
         })

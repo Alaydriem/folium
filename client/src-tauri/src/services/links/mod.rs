@@ -1,3 +1,4 @@
+pub mod disk_place;
 pub mod file_set;
 pub mod folium_link;
 pub mod folium_link_finder;
@@ -28,6 +29,7 @@ mod text_feed;
 mod text_step;
 pub mod unread;
 
+pub use disk_place::DiskPlace;
 pub use file_set::FileSet;
 pub use folium_link::FoliumLink;
 pub use folium_link_finder::FoliumLinkFinder;

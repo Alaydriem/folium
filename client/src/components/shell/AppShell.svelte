@@ -10,6 +10,7 @@
     import { NoticePrompt } from "../../js/app/NoticePrompt";
     import { LinkArrival } from "../../js/app/links/LinkArrival";
     import { LinkQuestion } from "../../js/app/links/LinkQuestion";
+    import { FileArrival } from "../../js/app/outside/FileArrival";
     import { RestartOffer } from "../../js/app/RestartOffer";
     import { AppStore } from "../../js/app/services/AppStore";
     import { Shortcuts } from "../../js/app/Shortcuts";
@@ -136,25 +137,19 @@
         await store.save();
     }
 
-    // The notebook of the chosen tab is the one used last, and the sidebar opens it.
-    let followed = false;
+    // The notebook of the chosen tab is the one used last.
     const shownRepo = $derived(target?.repoId ?? "");
-    const shownPath = $derived(target?.path ?? "");
     // The artifacts and the graph of all notebooks belong to none of them.
     const ofAll = $derived(
         (target?.kind === "library" || target?.kind === "graph") && !target.path,
     );
     $effect(() => {
-        const [repoId, path, loaded, all] = [shownRepo, shownPath, $ready, ofAll];
+        const [repoId, loaded, all] = [shownRepo, $ready, ofAll];
         if (!loaded) return;
+        // The open notebooks and folders stay as the person left them.
         untrack(() => {
-            // At the start the open notebooks stay as they were saved.
-            const first = !followed;
-            followed = true;
             if (!repoId || (all && get(list).length > 1)) return;
             void repos.select(repoId);
-            if (!first) void shell.opened.toggle(repoId, true);
-            if (path) tree.expandTo(repoId, path);
         });
     });
 
@@ -301,6 +296,7 @@
         linkQuestion,
     );
     shell.arrivals.set(arrivals);
+    const files = new FileArrival(shell.api, shell.events, tabs, overlays.store, overlays.toast);
     const stops: (() => void)[] = [];
     let destroyed = false;
 
@@ -344,6 +340,7 @@
             await notices.start(list, noAsking);
             if (destroyed) notices.stop();
             await arrivals.start();
+            await files.start();
         } catch (error) {
             await warn("the window did not start", { error: String(error) });
         }
@@ -381,6 +378,7 @@
         phoneShell.stop();
         notices.stop();
         arrivals.stop();
+        files.stop();
         shell.arrivals.set(null);
         backButton.take(false);
         stops.forEach((stop) => stop());

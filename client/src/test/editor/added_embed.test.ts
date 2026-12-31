@@ -17,7 +17,12 @@ describe("the link of an added picture", () => {
     const captions = async (text: string) => {
         const api = new FakeApi();
         // The picture is there, at whatever address the link has for it.
-        api.resolveLink = async () => ({ path: "image.png", heading: null, choices: [] });
+        api.resolveLink = async () => ({
+            path: "image.png",
+            heading: null,
+            choices: [],
+            places: [],
+        });
         const note = await OpenNote.with(`one\n${text}\n`, {}, api);
         const content = note.editor.view.dom;
         await waitFor(() => expect(content.querySelector(".cm-embed")).not.toBeNull());

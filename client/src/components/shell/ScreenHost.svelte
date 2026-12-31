@@ -1,5 +1,8 @@
 <script lang="ts">
-    import { onDestroy, type Component } from "svelte";
+    import { onDestroy, untrack, type Component } from "svelte";
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
+    import { OutsideTab } from "../../js/app/outside/OutsideTab";
+    import { PageLoads } from "../../js/app/outside/PageLoads";
     import { readable } from "svelte/store";
     import { PhoneContext } from "../phone/PhoneContext";
     import PhoneTop from "../look/panels/PhoneTop.svelte";
@@ -59,6 +62,20 @@
     );
     onDestroy(() => context.destroy());
 
+    // A file in no notebook has no tree. It is asked for itself.
+    const outside = untrack(() =>
+        OutsideFile.is(target.repoId)
+            ? new OutsideTab(services.api, services.events, target.repoId, target.path ?? "")
+            : null,
+    );
+    context.outside = outside;
+    context.pages = untrack(() =>
+        outside ? PageLoads.of(services.tabs).forTab(tabId, target.repoId) : undefined,
+    );
+    const info = outside?.info ?? readable(null);
+    void outside?.start();
+    onDestroy(() => outside?.stop());
+
     const { busy } = context;
     const { repos } = services.repos;
     const { trees } = services.tree;
@@ -70,9 +87,18 @@
     // is gone.
     const listed = $derived(!(target.path ?? "").split("/").some((part) => part.startsWith(".")));
     const gone = $derived(
-        file && listed && !!tree && !tree.failed && !tree.paths.has(target.path ?? "") && !$busy,
+        outside
+            ? !!$info?.gone && !$busy
+            : file &&
+                  listed &&
+                  !!tree &&
+                  !tree.failed &&
+                  !tree.paths.has(target.path ?? "") &&
+                  !$busy,
     );
-    const waiting = $derived(file && !tree);
+    // Folium has no folder for such a file, which says nothing about the file.
+    const unknown = $derived(!!outside && !!$info?.unknown && !$busy);
+    const waiting = $derived(outside ? !$info : file && !tree);
     const phone = PhoneContext.find();
     const small = phone?.small ?? readable(false);
     // The library and the graph of several notebooks name a missing folder themselves, and
@@ -89,7 +115,7 @@
     // A screen that was shown stays, hidden, so that unsaved work is not lost with the file.
     let mounted = $state(false);
     $effect(() => {
-        if (!waiting && !gone && !missing) mounted = true;
+        if (!waiting && !gone && !unknown && !missing) mounted = true;
     });
 </script>
 
@@ -113,9 +139,16 @@
             </PillButton>
             <PillButton label="Close tab" kind="quiet" onclick={() => services.tabs.close(tabId)} />
         </StateView>
+    {:else if unknown}
+        <StateView
+            title={TabLook.name(target.path ?? "")}
+            message="Folium does not know the folder of this file any more. Open it again from its folder."
+        >
+            <PillButton label="Close tab" kind="quiet" onclick={() => services.tabs.close(tabId)} />
+        </StateView>
     {/if}
     {#if mounted}
-        <div class="body" hidden={gone || missing}>
+        <div class="body" hidden={gone || unknown || missing}>
             <Screen repoId={target.repoId} path={target.path ?? ""} set={target.set} {active} />
         </div>
     {/if}

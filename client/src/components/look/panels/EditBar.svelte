@@ -13,6 +13,8 @@
         onundo?: () => void;
         // True where only bold and undo can work.
         textOnly?: boolean;
+        // False for a file in no notebook, where nothing can be linked or added.
+        notebook?: boolean;
         // Takes the place of the usual tools.
         children?: Snippet;
     }
@@ -25,10 +27,11 @@
         onattach,
         onundo,
         textOnly = false,
+        notebook = true,
         children,
     }: Props = $props();
 
-    const tools = [
+    const all = [
         { label: "Link", glyph: "link", run: () => onlink?.() },
         { label: "List", glyph: "bullets", run: () => onlist?.() },
         { label: "Check box", glyph: "task", run: () => oncheck?.() },
@@ -37,6 +40,8 @@
         { label: "Attach file", glyph: "attach", run: () => onattach?.() },
         { label: "Undo", glyph: "undo", run: () => onundo?.() },
     ] as const;
+    const added: string[] = ["Link", "Artifact", "Attach file"];
+    const tools = $derived(all.filter((tool) => notebook || !added.includes(tool.label)));
 </script>
 
 <!-- A press keeps the focus in the text, so the keyboard stays up. -->

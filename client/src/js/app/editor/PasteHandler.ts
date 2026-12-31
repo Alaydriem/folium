@@ -2,6 +2,7 @@ import { Facet, Prec, type EditorState, type Extension } from "@codemirror/state
 import { EditorView } from "@codemirror/view";
 import type { AddedLink } from "../files/AddedLink";
 import type { FileImporter } from "../files/FileImporter";
+import { OutsideFile } from "../outside/OutsideFile";
 import { FilePicker } from "../files/FilePicker";
 import type { DropPlace } from "./DropPlace";
 import { EmbedBlocks } from "./EmbedBlocks";
@@ -15,6 +16,8 @@ export class PasteHandler {
     static readonly #handler = Facet.define<PasteHandler>();
     // What the Markdown language takes for an address.
     private static readonly ADDRESS = /^(https?:\/\/|mailto:|xmpp:|www\.)/;
+    // A file would put a new folder beside the note, in a folder of someone else.
+    private static readonly NO_FILES = "Pictures can be added only in a notebook.";
 
     readonly #waiting = new Set<WaitingPlace>();
     #inserting = false;
@@ -65,7 +68,12 @@ export class PasteHandler {
         const data = event.clipboardData;
         if (!data || view.state.readOnly) return false;
         const files = Array.from(data.files);
-        if (files.length > 0) {
+        // Where no file is taken, the text that came with one is what gets pasted.
+        const html = data.getData("text/html");
+        const beside =
+            OutsideFile.is(this.repoId) &&
+            !!(data.getData("text/plain") || (html && HtmlToMarkdown.convert(html)));
+        if (files.length > 0 && !beside) {
             event.preventDefault();
             void this.attach(view, files, view.state.selection.main);
             return true;
@@ -74,7 +82,6 @@ export class PasteHandler {
             event.preventDefault();
             return true;
         }
-        const html = data.getData("text/html");
         const markdown = html ? HtmlToMarkdown.convert(html) : null;
         if (markdown === null) return false;
         event.preventDefault();
@@ -88,7 +95,7 @@ export class PasteHandler {
         const { doc, selection } = view.state;
         const waiting = new WaitingPlace(selection.main);
         this.#waiting.add(waiting);
-        const found = await PasteHandler.#clipboard();
+        const found = await PasteHandler.#clipboard(!OutsideFile.is(this.repoId));
         this.#waiting.delete(waiting);
         if (found instanceof File) {
             await this.attach(view, [found], waiting.place);
@@ -103,7 +110,7 @@ export class PasteHandler {
 
     /** Asks for files and puts them where the cursor is now. Chosen words stay, before the link. */
     async choose(view: EditorView, at?: "end"): Promise<void> {
-        if (view.state.readOnly) return;
+        if (view.state.readOnly || OutsideFile.is(this.repoId)) return;
         const { from, to } = view.state.selection.main;
         // A line that was chosen with its end reaches to the start of the next line.
         const wholeLine = to > from && view.state.doc.lineAt(to).from === to;
@@ -122,6 +129,7 @@ export class PasteHandler {
         files: File[] | Promise<File[]>,
         place: DropPlace,
     ): Promise<void> {
+        if (OutsideFile.is(this.repoId)) return this.failed(PasteHandler.NO_FILES);
         const links = await this.insertWhen(view, this.#save(files), place);
         if (links.length === 0 || !this.#closed) return;
         const added = links.length === 1 ? "The file was" : "The files were";
@@ -176,23 +184,30 @@ export class PasteHandler {
         return [];
     }
 
-    // A picture, or text as Markdown. `null` when there is nothing that a page can read.
-    static async #clipboard(): Promise<File | string | null> {
+    // A picture, or text as Markdown. `null` when there is nothing that a page can read. Without
+    // `pictures`, a picture is taken only where no text came with it.
+    static async #clipboard(pictures: boolean): Promise<File | string | null> {
         try {
             const items = await navigator.clipboard.read();
-            for (const item of items) {
-                const type = item.types.find((one) => one.startsWith("image/"));
-                if (!type) continue;
-                const ending = type.slice("image/".length).replace(/\+.*$/, "");
-                return new File([await item.getType(type)], `image.${ending}`, { type });
-            }
+            const picture = async () => {
+                for (const item of items) {
+                    const type = item.types.find((one) => one.startsWith("image/"));
+                    if (!type) continue;
+                    const ending = type.slice("image/".length).replace(/\+.*$/, "");
+                    return new File([await item.getType(type)], `image.${ending}`, { type });
+                }
+                return null;
+            };
+            const first = pictures ? await picture() : null;
+            if (first) return first;
             const read = async (type: string) => {
                 const item = items.find((one) => one.types.includes(type));
                 return item ? await (await item.getType(type)).text() : "";
             };
             const html = await read("text/html");
             const markdown = html ? HtmlToMarkdown.convert(html) : null;
-            return markdown ?? ((await read("text/plain")) || null);
+            const text = markdown ?? ((await read("text/plain")) || null);
+            return text ?? (await picture());
         } catch {
             // Refused, or not known here. Plain text has a way of its own.
             return (await navigator.clipboard.readText().catch(() => "")) || null;

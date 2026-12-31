@@ -154,8 +154,9 @@ export class NotebookMenu {
         const before = get(this.services.tree.trees)[repoId]?.entries;
         await action;
         const changed = get(this.services.tree.trees)[repoId]?.entries !== before;
+        if (!changed) return;
         await this.services.opened.toggle(repoId, true);
-        if (changed) this.made?.(repoId);
+        this.made?.(repoId);
     }
 
     private async only(repoId: string): Promise<void> {

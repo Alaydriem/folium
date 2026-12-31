@@ -1,4 +1,5 @@
 import type { EditorView } from "@codemirror/view";
+import { OutsideFile } from "../outside/OutsideFile";
 import type { Overlays } from "../overlay/Overlays";
 import type { Api } from "../services/Api";
 import type { EditorHost } from "./EditorHost";
@@ -62,6 +63,8 @@ export class LinkOpener {
             );
         } else if (answer.path) {
             this.#open(answer.path, newTab, answer.heading);
+        } else if (answer.places.length > 0) {
+            this.host.openPlaces?.(LinkOpener.#name(raw), answer.places, newTab);
         } else {
             await this.#make(raw, newTab);
         }
@@ -70,21 +73,29 @@ export class LinkOpener {
     #open(path: string, newTab: boolean, heading: string | null): void {
         if (path === this.notePath && heading) {
             this.here(heading);
-        } else if (path.endsWith(".md")) {
+        } else if (
+            path.endsWith(".md") ||
+            (OutsideFile.is(this.repoId) && /\.(md|markdown)$/i.test(path))
+        ) {
             this.host.openNote(path, { newTab, heading: heading ?? undefined });
         } else {
             this.host.openFile(path, newTab);
         }
     }
 
-    async #make(raw: string, newTab: boolean): Promise<void> {
-        // Only a `[[name]]` says which note to make.
-        if (!raw.startsWith("[[")) return;
+    // The name that a `[[name]]` asks for, with no folder.
+    static #name(raw: string): string {
         const target = raw
             .replace(/^\[\[|\]\]$/g, "")
             .split("|")[0]
             .split("#")[0];
-        const name = target.slice(target.lastIndexOf("/") + 1).trim();
+        return target.slice(target.lastIndexOf("/") + 1).trim();
+    }
+
+    async #make(raw: string, newTab: boolean): Promise<void> {
+        // Only a `[[name]]` says which note to make, and only a notebook gets a new one.
+        if (OutsideFile.is(this.repoId) || !raw.startsWith("[[")) return;
+        const name = LinkOpener.#name(raw);
         if (!name) return;
         const slash = this.notePath.lastIndexOf("/");
         const folder = slash < 0 ? null : this.notePath.slice(0, slash);

@@ -74,6 +74,16 @@ export class ApiEvents {
         return listen("open-sync", () => handler());
     }
 
+    /** A file of the system waits for the page. */
+    onOpenFile(handler: () => void): Promise<UnlistenFn> {
+        return listen("open-file", () => handler());
+    }
+
+    /** Another program changed a watched file that is in no notebook. */
+    onOutsideChanged(handler: (changed: RepoChanged) => void): Promise<UnlistenFn> {
+        return listen<RepoChanged>("outside-changed", (event) => handler(event.payload));
+    }
+
     /** A link from another app waits for the page. */
     onOpenLink(handler: () => void): Promise<UnlistenFn> {
         return listen("open-link", () => handler());

@@ -110,6 +110,13 @@ export class TreeManager {
         this.markStore.set(null);
     }
 
+    // Closes the folder and all below it, for a path that names no folder any more or a new one.
+    forget(repoId: string, path: string): void {
+        const open = get(this.openStore)[repoId] ?? [];
+        const kept = open.filter((folder) => folder !== path && !folder.startsWith(`${path}/`));
+        if (kept.length < open.length) this.keep(repoId, kept);
+    }
+
     // Opens every folder above the path.
     expandTo(repoId: string, path: string): void {
         const parts = path.split("/").slice(0, -1);
@@ -201,6 +208,7 @@ export class TreeManager {
             this.others.rename(repoId, from, to);
             await this.load(repoId);
             await this.tabs.rename(repoId, from, to);
+            this.forget(repoId, from);
         } finally {
             for (const end of ends) end?.();
         }

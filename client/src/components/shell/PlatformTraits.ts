@@ -6,4 +6,6 @@ export interface PlatformTraits {
     mobile: boolean;
     // Windows and macOS let the person choose the program for a file.
     openWith: boolean;
+    // Windows has a page for its default programs, and takes no note of letter case in a path.
+    windows: boolean;
 }

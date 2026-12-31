@@ -24,6 +24,7 @@ import { LostTextFlow } from "../flows/LostTextFlow.mjs";
 import { MoveFlow } from "../flows/MoveFlow.mjs";
 import { NotebooksFlow } from "../flows/NotebooksFlow.mjs";
 import { NoteWidthFlow } from "../flows/NoteWidthFlow.mjs";
+import { OutsideFileFlow } from "../flows/OutsideFileFlow.mjs";
 import { PasteFlow } from "../flows/PasteFlow.mjs";
 import { PhoneBarFlow } from "../flows/PhoneBarFlow.mjs";
 import { PickerFlow } from "../flows/PickerFlow.mjs";
@@ -61,7 +62,7 @@ export class Groups {
         // Takes a notebook off the list and adds many, so it runs alone.
         notebooks: [NotebooksFlow],
         // Adds notebooks of its own to an app with none, so it runs alone.
-        move: [MoveFlow, BrokenLinkFlow, FoliumLinkFlow],
+        move: [MoveFlow, BrokenLinkFlow, FoliumLinkFlow, OutsideFileFlow],
         // The flows after the sync flow use its clones.
         sync: [CloneFlow, AddressFlow, SyncFlow, DeletionFlow, ScreensFlow, TroubleFlow],
         // The sync server holds a second ring for a minute, so its flow is long. It makes its own

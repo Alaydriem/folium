@@ -20,6 +20,7 @@ use super::{
 use crate::events::EventBus;
 use crate::services::links::RepoIndex;
 use crate::services::look::LookFile;
+use crate::services::outside::OutsideBoard;
 use crate::services::repos::RepoService;
 use crate::services::trash::TrashService;
 
@@ -82,9 +83,13 @@ impl FileService {
         .await
     }
 
+    // As `save` and `merge`, also for an outside place.
     pub async fn open(&self, repo_id: &str, path: RepoPath) -> Result<Document, anyhow::Error> {
-        self.run(repo_id, move |repo| DocumentStore::new(repo).open(&path))
-            .await
+        self.run_in_place(repo_id, move |repo| {
+            Self::refuse_outside_other(&repo, &path)?;
+            DocumentStore::new(repo).open(&path)
+        })
+        .await
     }
 
     // As `open`, with no limit of size. Not for the page.
@@ -106,7 +111,10 @@ impl FileService {
     ) -> Result<SaveOutcome, anyhow::Error> {
         let path = request.path.to_string();
         let (outcome, wrote) = self
-            .write(repo_id, move |repo| DocumentStore::new(repo).save(&request))
+            .write_in_place(repo_id, move |repo| {
+                Self::refuse_outside_other(&repo, &request.path)?;
+                DocumentStore::new(repo).save(&request)
+            })
             .await?;
         if wrote {
             self.publish(repo_id, vec![path], ChangeSource::Saved);
@@ -121,7 +129,8 @@ impl FileService {
     ) -> Result<MergeOutcome, anyhow::Error> {
         let path = request.path.to_string();
         let (outcome, wrote) = self
-            .write(repo_id, move |repo| {
+            .write_in_place(repo_id, move |repo| {
+                Self::refuse_outside_other(&repo, &request.path)?;
                 DocumentStore::new(repo).merge(&request)
             })
             .await?;
@@ -322,13 +331,13 @@ impl FileService {
     }
 
     // The path to give to a program that the person picks. None for a program or a shortcut,
-    // which is never given to one.
+    // which is never given to one. Also for an outside place.
     pub async fn chosen_path(
         &self,
         repo_id: &str,
         path: RepoPath,
     ) -> Result<Option<PathBuf>, anyhow::Error> {
-        self.run(repo_id, move |repo| {
+        self.run_in_place(repo_id, move |repo| {
             // The name of the file itself, so a link with another name hides nothing.
             let file = repo.guard.target(&path)?;
             let program = file
@@ -384,7 +393,25 @@ impl FileService {
         self.publish(repo_id, paths, ChangeSource::Action);
     }
 
+    // Outside a notebook only a Markdown file is opened or written, also through a link.
+    fn refuse_outside_other(repo: &OpenRepo, path: &RepoPath) -> Result<(), anyhow::Error> {
+        if !OutsideBoard::is_outside(&repo.id) {
+            return Ok(());
+        }
+        let is_note = |name: &str| TreeBuilder::kind(name) == EntryKind::Note;
+        let target = repo.guard.target(path)?;
+        let real = target.file_name().and_then(|name| name.to_str());
+        if !is_note(path.file_name()) || !real.is_some_and(is_note) {
+            anyhow::bail!("Folium opens only Markdown files outside a notebook");
+        }
+        Ok(())
+    }
+
     fn publish(&self, repo_id: &str, paths: Vec<String>, source: ChangeSource) {
+        // An outside place is in no list, so nothing may hear of it as a notebook.
+        if OutsideBoard::is_outside(repo_id) {
+            return;
+        }
         self.events.publish(AppEvent::RepoChanged(RepoChanged {
             repo_id: repo_id.to_string(),
             paths,
@@ -407,16 +434,53 @@ impl FileService {
         .await
     }
 
-    // Disk work runs on a blocking thread, because a held file makes it wait.
+    // As `write`, also for an outside place.
+    async fn write_in_place<T: Send + 'static>(
+        &self,
+        repo_id: &str,
+        action: impl FnOnce(OpenRepo) -> Result<T, anyhow::Error> + Send + 'static,
+    ) -> Result<T, anyhow::Error> {
+        let held = self.repos.write_lock(repo_id).lock_owned().await;
+        self.run_in_place(repo_id, move |repo| {
+            let _held = held;
+            action(repo)
+        })
+        .await
+    }
+
     async fn run<T: Send + 'static>(
         &self,
         repo_id: &str,
         action: impl FnOnce(OpenRepo) -> Result<T, anyhow::Error> + Send + 'static,
     ) -> Result<T, anyhow::Error> {
         let root = self.repos.root(repo_id)?;
+        self.run_below(move || Ok(root), repo_id, action).await
+    }
+
+    // As `run`, also for an outside place.
+    async fn run_in_place<T: Send + 'static>(
+        &self,
+        repo_id: &str,
+        action: impl FnOnce(OpenRepo) -> Result<T, anyhow::Error> + Send + 'static,
+    ) -> Result<T, anyhow::Error> {
+        let repos = self.repos.clone();
+        let id = repo_id.to_string();
+        self.run_below(move || repos.place(&id), repo_id, action)
+            .await
+    }
+
+    // Disk work runs on a blocking thread, because a held file makes it wait.
+    async fn run_below<T: Send + 'static>(
+        &self,
+        root: impl FnOnce() -> Result<PathBuf, anyhow::Error> + Send + 'static,
+        repo_id: &str,
+        action: impl FnOnce(OpenRepo) -> Result<T, anyhow::Error> + Send + 'static,
+    ) -> Result<T, anyhow::Error> {
         let disk = self.repos.disk();
         let id = repo_id.to_string();
-        tokio::task::spawn_blocking(move || action(OpenRepo::new(id, PathGuard::new(root)?, disk)))
-            .await?
+        tokio::task::spawn_blocking(move || {
+            action(OpenRepo::new(id, PathGuard::new(root()?)?, disk))
+        })
+        .await?
     }
 }

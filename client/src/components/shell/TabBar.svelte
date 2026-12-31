@@ -1,5 +1,6 @@
 <script lang="ts">
     import { MenuBuilder } from "../../js/app/MenuBuilder";
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import Glyph from "../look/parts/Glyph.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
     import TabStrip from "../look/panels/TabStrip.svelte";
@@ -87,7 +88,9 @@
                 title={notebook
                     ? `${TabLook.label(target)} \u00b7 ${notebook.name}`
                     : TabLook.label(target)}
-                dot={notebook && RepoDye.of(notebook.settings)}
+                dot={target && OutsideFile.is(target.repoId)
+                    ? "var(--color-quiet)"
+                    : notebook && RepoDye.of(notebook.settings)}
                 onselect={() => tabs.select(tab.id)}
                 onclose={() => tabs.close(tab.id)}
                 onauxclick={(event) => event.button === 1 && void tabs.close(tab.id)}

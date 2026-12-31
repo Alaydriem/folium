@@ -62,14 +62,19 @@ impl<'a> LinkResolver<'a> {
         Resolution::default()
     }
 
-    // A relative address: from the folder of the note, else from the repo root.
-    pub fn markdown(&self, from: &str, target: &str) -> Resolution {
+    // Where a relative address can start: the folder of the note, then the repo root, which an
+    // address that starts with a dot does not mean.
+    pub fn bases(from: &str, target: &str) -> [Option<String>; 2] {
         let near = Self::join(FileSet::folder_of(from), target);
         let dotted = target.starts_with("./") || target.starts_with("../");
-        let root = Self::join("", target).filter(|_| !dotted);
+        [near, Self::join("", target).filter(|_| !dotted)]
+    }
+
+    pub fn markdown(&self, from: &str, target: &str) -> Resolution {
+        let bases = Self::bases(from, target);
 
         for loose in [false, true] {
-            for base in [&near, &root].into_iter().flatten() {
+            for base in bases.iter().flatten() {
                 for form in [base.clone(), format!("{base}.md")] {
                     let wanted = Self::key(&form, loose);
                     let found = self

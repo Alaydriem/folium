@@ -4,6 +4,7 @@ import type { FlushRegistry } from "../../components/shell/FlushRegistry";
 import { TabState } from "../../components/shell/TabState";
 import type { TabsState } from "../../components/shell/TabsState";
 import type { TabTarget } from "../../components/shell/TabTarget";
+import { OutsideFile } from "./outside/OutsideFile";
 import { AppStore } from "./services/AppStore";
 
 /**
@@ -242,8 +243,11 @@ export class TabManager {
     // Drops every place of a repo that is no longer in the list.
     keepRepos(repoIds: string[]): Promise<void> {
         return this.run(async () => {
+            // A file in no notebook is in no list, and stays.
             const kept = (target: TabTarget) =>
-                target.repoId === "" || repoIds.includes(target.repoId);
+                target.repoId === "" ||
+                OutsideFile.is(target.repoId) ||
+                repoIds.includes(target.repoId);
             const trimmed = (tab: TabState): TabState[] => {
                 if (tab.history.every(kept)) return [tab];
                 const history = tab.history.filter(kept);

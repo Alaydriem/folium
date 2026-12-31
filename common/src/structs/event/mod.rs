@@ -36,6 +36,10 @@ pub enum AppEvent {
     OpenSync,
     // Another app handed Folium a link.
     OpenLink,
+    // The system handed Folium a file.
+    OpenFile,
+    // Another program changed a watched file outside the notebooks.
+    OutsideChanged(RepoChanged),
     // The operator came back to the app.
     Resumed,
     // The person left a note of one repo, or with None all of them.

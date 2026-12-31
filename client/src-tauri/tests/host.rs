@@ -1,3 +1,7 @@
+mod file_door;
+#[cfg(windows)]
+mod markdown_files;
+
 use common::structs::AppEvent;
 use folium_lib::events::EventBus;
 use folium_lib::host::{IosTaskId, JobRuns, LinkRequest};

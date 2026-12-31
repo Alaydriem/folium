@@ -9,4 +9,6 @@ pub struct ArtifactAccess {
     pub external: bool,
     // The window must be made again to follow that setting: its network block is as before.
     pub restart: bool,
+    // The page loads only after the person asks for it.
+    pub ask: bool,
 }

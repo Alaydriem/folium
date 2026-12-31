@@ -16,9 +16,13 @@
     }
     let { question, repos, onchoose, oncancel }: Props = $props();
 
+    // With no notebook name the places are notes of one name, maybe two in one notebook.
+    const notes = $derived(question.notebook === "");
     const text = $derived(
-        `${question.places.length} notebooks have this name, and ` +
-            `${question.places.length === 2 ? "both" : "all"} have ${question.name}.`,
+        notes
+            ? `${question.places.length} notes have the name ${question.name}.`
+            : `${question.places.length} notebooks have this name, and ` +
+                  `${question.places.length === 2 ? "both" : "all"} have ${question.name}.`,
     );
 
     function changed(ms: number): string {
@@ -41,9 +45,9 @@
 
 <div class="notebook-question">
     <div class="handle" aria-hidden="true"></div>
-    <AskCard title="Which {question.notebook}?" {text} role="none">
+    <AskCard title="Which {question.notebook || 'note'}?" {text} role="none">
         <div class="rows">
-            {#each question.places as place (place.repo_id)}
+            {#each question.places as place (`${place.repo_id}\n${place.path}`)}
                 {const repo = $derived(repos.find((entry) => entry.id === place.repo_id))}
                 <button type="button" class="row" onclick={() => onchoose(place)} onkeydown={keys}>
                     <span class="sign">
@@ -52,7 +56,13 @@
                             icon={repo ? RepoDye.shownIcon(repo.settings) : null}
                         />
                     </span>
-                    <span class="name">{repo?.name ?? question.notebook}</span>
+                    <span class="name">
+                        {#if notes}
+                            {repo?.name} / {place.path.replace(/\.md$/i, "")}
+                        {:else}
+                            {repo?.name ?? question.notebook}
+                        {/if}
+                    </span>
                     <span class="when">{changed(place.modified_ms)}</span>
                 </button>
             {/each}

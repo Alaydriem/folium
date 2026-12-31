@@ -46,7 +46,7 @@ export class LinkQuestion {
     private open(answer: Several, resolve: (place: LinkPlace | null) => void): void {
         this.store.set(answer);
         this.panel.open({
-            label: `Which ${answer.notebook}?`,
+            label: `Which ${answer.notebook || "note"}?`,
             content: this.content(),
             ask: true,
             onclose: () => this.end(null),

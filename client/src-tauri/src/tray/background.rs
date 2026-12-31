@@ -15,7 +15,7 @@ use super::{QuitWatch, SessionSave};
 #[cfg(desktop)]
 use crate::app_state::AppState;
 #[cfg(desktop)]
-use crate::host::OpenRequest;
+use crate::host::{FileDoor, LinkDoor, OpenRequest};
 
 // Folium with its window away: the icon by the clock, the window it hides and shows, and Quit.
 #[derive(Default)]
@@ -255,8 +255,10 @@ impl Background {
     // The window is shown, and the page tells the person about the other program.
     pub(crate) fn started_again(app: &AppHandle, arguments: &[String], folder: &str) {
         Self::show(app);
-        // The package takes a link from them, when a link is all that they are.
-        app.deep_link().handle_cli_arguments(arguments.iter());
+        if LinkDoor::is_link_start(arguments) {
+            app.deep_link().handle_cli_arguments(arguments.iter());
+        }
+        FileDoor::came(app, FileDoor::files(arguments, folder.as_ref()));
         let other = arguments
             .first()
             .zip(std::env::current_exe().ok())

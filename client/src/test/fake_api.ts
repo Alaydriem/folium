@@ -30,6 +30,8 @@ import type {
     OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
+    OpenedFile,
+    OutsideInfo,
     VersionPlace,
     VersionText,
     RelayStatus,
@@ -67,6 +69,14 @@ export class FakeApi implements Api {
     private readonly repos = new Map<string, FakeRepo>();
     private readonly storage = new Map<string, string>();
     noticesAsked = 0;
+    // The places of files that are in no notebook, by id. No list of notebooks holds them.
+    private readonly outsidePlaces = new Map<string, { top: string; place: FakeRepo }>();
+    // The files of the system that wait for the page.
+    private openedFiles: OpenedFile[] = [];
+    // The version that a removed file had, so that no later file has it again.
+    private readonly removed = new Map<string, number>();
+    // Each watch of an outside file that was asked for.
+    readonly watchCalls: [string, string, boolean][] = [];
     // The answer to the link that waits for the page, and how often the page asked for it.
     openLink: LinkAnswer | null = null;
     linkTakes = 0;
@@ -81,6 +91,7 @@ export class FakeApi implements Api {
         sync_paused: false,
         relay_address: null,
         ideas_repo: null,
+        trusted_folders: [],
         author_name: null,
         author_email: null,
     };
@@ -166,6 +177,8 @@ export class FakeApi implements Api {
         return "NEXT-CODE-0002";
     }
 
+    async chooseMarkdownApp(): Promise<void> {}
+
     async windowStays(): Promise<boolean> {
         return this.settings.keep_running && this.trayIcon;
     }
@@ -196,6 +209,51 @@ export class FakeApi implements Api {
 
     async listensForQuit(): Promise<void> {
         this.pageListens = true;
+    }
+
+    /** A top folder that is no notebook, with its files. */
+    addOutside(id: string, top: string, files: Record<string, string>): void {
+        const place = this.emptyRepo(id, top, `C:/samples/${top}`);
+        for (const [path, text] of Object.entries(files)) place.files.set(path, this.file(text));
+        this.outsidePlaces.set(id, { top, place });
+    }
+
+    /** As the system hands files to Folium. */
+    arrive(...files: OpenedFile[]): void {
+        this.openedFiles.push(...files);
+        this.events.emitOpenFile();
+    }
+
+    /** Stands for another program that takes the file away. */
+    removeOnDisk(repoId: string, path: string): void {
+        const files = this.repo(repoId).files;
+        this.removed.set(`${repoId}\n${path}`, files.get(path)?.version ?? 0);
+        files.delete(path);
+        this.tellChange(repoId, path, "Outside");
+    }
+
+    async takeOpenFiles(): Promise<OpenedFile[]> {
+        return this.openedFiles.splice(0);
+    }
+
+    async watchOutside(repoId: string, path: string, on: boolean): Promise<void> {
+        this.watchCalls.push([repoId, path, on]);
+    }
+
+    async outsideFile(repoId: string, path: string): Promise<OutsideInfo> {
+        if (!repoId.startsWith("outside:")) throw "only a file outside a notebook";
+        const found = this.outsidePlaces.get(repoId);
+        const none = { shown: "", full: "" };
+        if (!found) return { ...none, gone: false, unknown: true };
+        if (!found.place.files.has(path)) return { ...none, gone: true, unknown: false };
+        const folders = FakeLinks.folder(path);
+        const below = folders ? `/${folders}` : "";
+        return {
+            shown: `${found.top}${below}`,
+            full: `${found.place.repo.root}${below}`,
+            gone: false,
+            unknown: false,
+        };
     }
 
     /** Stands for another program that writes the file. */
@@ -440,6 +498,7 @@ export class FakeApi implements Api {
     }
 
     async listTree(repoId: string): Promise<TreeEntry[]> {
+        if (this.outsidePlaces.has(repoId)) throw "there is no such notebook";
         const entry = this.repo(repoId);
         const folders = new Set(entry.folders);
         for (const path of entry.files.keys()) {
@@ -668,7 +727,10 @@ export class FakeApi implements Api {
         const all = this.links(repoId);
         return {
             outgoing: all.filter((link) => link.from_path === path),
-            incoming: all.filter((link) => link.to_path === path),
+            // A file in no notebook has no index, so nothing is known to link to it.
+            incoming: repoId.startsWith("outside:")
+                ? []
+                : all.filter((link) => link.to_path === path),
         };
     }
 
@@ -1101,7 +1163,7 @@ export class FakeApi implements Api {
 
     async artifactAccess(repoId: string, path: string): Promise<ArtifactAccess> {
         const url = this.dataUrl(path, this.existing(repoId, path).text);
-        return { url, external: this.settings.external_content, restart: false };
+        return { url, external: this.settings.external_content, restart: false, ask: false };
     }
 
     async textHead(repoId: string, path: string): Promise<string | null> {
@@ -1186,7 +1248,7 @@ export class FakeApi implements Api {
     }
 
     private repo(repoId: string): FakeRepo {
-        const entry = this.repos.get(repoId);
+        const entry = this.repos.get(repoId) ?? this.outsidePlaces.get(repoId)?.place;
         if (!entry) throw "there is no such notebook";
         return entry;
     }
@@ -1259,10 +1321,18 @@ export class FakeApi implements Api {
 
     private write(repoId: string, path: string, text: string, source: ChangeSource): FakeFile {
         const files = this.repo(repoId).files;
-        const file = this.file(text, (files.get(path)?.version ?? 0) + 1);
+        const before = files.get(path)?.version ?? this.removed.get(`${repoId}\n${path}`) ?? 0;
+        const file = this.file(text, before + 1);
         files.set(path, file);
-        this.events.emitRepoChanged({ repo_id: repoId, paths: [path], source });
+        this.tellChange(repoId, path, source);
         return file;
+    }
+
+    // As Rust: an outside file has its own event, and the writes of Folium are silent.
+    private tellChange(repoId: string, path: string, source: ChangeSource): void {
+        const changed = { repo_id: repoId, paths: [path], source };
+        if (!this.outsidePlaces.has(repoId)) this.events.emitRepoChanged(changed);
+        else if (source === "Outside") this.events.emitOutsideChanged(changed);
     }
 
     private tick(): number {

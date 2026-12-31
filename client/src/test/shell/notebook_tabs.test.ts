@@ -94,6 +94,66 @@ describe("tabs and notes of several notebooks", () => {
         get(world.services.overlays.store.question)!.answer(false, "");
     });
 
+    describe("the open notebooks and folders", () => {
+        const foldersOf = (repoId: string) => get(world.services.tree.openFolders)[repoId] ?? [];
+        const closeAll = async () => {
+            for (const repoId of openOf()) await world.services.opened.toggle(repoId, false);
+        };
+        const answer = async (title: string, name: string | null) => {
+            await waitFor(() =>
+                expect(get(world.services.overlays.store.question)?.title).toBe(title),
+            );
+            get(world.services.overlays.store.question)!.answer(name !== null, name ?? "");
+        };
+        const pick = (label: string) => {
+            for (const entry of new NotebookMenu(world.services).entries(shed)) {
+                if (typeof entry === "object" && "label" in entry && entry.label === label) {
+                    entry.pick?.(null as never);
+                }
+            }
+        };
+
+        it("stay as they are when a note opens and when its tab closes", async () => {
+            await show();
+            await closeAll();
+            await note(GARDEN, "Plan.md");
+            await waitFor(() => expect(current()).toBe(GARDEN));
+            await note(shed, "Beds/Saw.md");
+            await waitFor(() => expect(current()).toBe(shed));
+
+            world.services.tabs.close(world.services.tabs.activeTab()!.id);
+            await waitFor(() => expect(current()).toBe(GARDEN));
+
+            expect(openOf()).toEqual([]);
+            expect(foldersOf(shed)).toEqual([]);
+        });
+
+        it("show a new note", async () => {
+            await show();
+            await closeAll();
+
+            void new NotebookMenu(world.services).newNote(shed);
+            await answer("New note in Shed", "Rake");
+
+            await waitFor(() => expect(target()?.path).toBe("Rake.md"));
+            expect(openOf()).toEqual([shed]);
+        });
+
+        it("show a new folder, and stay as they are when it is cancelled", async () => {
+            await show();
+            await closeAll();
+
+            pick("New folder");
+            await answer("New folder in Shed", null);
+            await new Promise((done) => setTimeout(done));
+            expect(openOf()).toEqual([]);
+
+            pick("New folder");
+            await answer("New folder in Shed", "Tools");
+            await waitFor(() => expect(openOf()).toEqual([shed]));
+        });
+    });
+
     it("tells the notebook of a tab and of a note", async () => {
         await show();
         await note(shed, "Beds/Saw.md");

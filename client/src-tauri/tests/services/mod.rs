@@ -3,6 +3,7 @@ mod files;
 mod graph;
 mod links;
 mod look;
+mod outside;
 mod relay;
 mod remote_images;
 mod repos;

@@ -20,7 +20,12 @@ export class FakeLinks {
         if (address !== undefined) {
             const folder = FakeLinks.folder(fromPath);
             const path = `${folder ? `${folder}/` : ""}${decodeURIComponent(address.replace(/^<|>$/g, ""))}`;
-            return { path: paths.includes(path) ? path : null, heading: null, choices: [] };
+            return {
+                path: paths.includes(path) ? path : null,
+                heading: null,
+                choices: [],
+                places: [],
+            };
         }
         const [target, heading] = raw
             .replace(/^!?\[\[|\]\]$/g, "")
@@ -35,6 +40,7 @@ export class FakeLinks {
             path: choices[0] ?? null,
             heading: heading ?? null,
             choices: choices.length > 1 ? choices : [],
+            places: [],
         };
     }
 

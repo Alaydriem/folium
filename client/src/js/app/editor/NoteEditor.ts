@@ -15,6 +15,7 @@ import {
     type ViewUpdate,
 } from "@codemirror/view";
 import type { Document } from "../../bindings";
+import { OutsideFile } from "../outside/OutsideFile";
 import type { PickerChip } from "../search/PickerManager";
 import { CodeBlock } from "./CodeBlock";
 import { CodeKeys } from "./CodeKeys";
@@ -115,6 +116,7 @@ export class NoteEditor {
             (view, target, at) => blocks.pages(view.state, target).indexOf(at),
             (view) => view === this.#view && this.#selector?.show(view),
             (view, card) => this.#selector?.cardTools(view, card) ?? null,
+            this.options.pages,
         );
         const overlays = () => this.options.overlays;
         const opener = new LinkOpener(api, repoId, document.path, links, host, overlays, (name) =>
@@ -186,8 +188,11 @@ export class NoteEditor {
                         autocapitalize: "sentences",
                         spellcheck: "true",
                     }),
-                    picker.extension(),
-                    LinkFormat.picks.of(() => this.#pickWords()),
+                    // The list looks in notebooks, so a file in none has no list.
+                    OutsideFile.is(repoId) ? [] : picker.extension(),
+                    OutsideFile.is(repoId)
+                        ? LinkFormat.wordsOnly.of(true)
+                        : LinkFormat.picks.of(() => this.#pickWords()),
                     ParsedState.ahead,
                     PasteHandler.inCode,
                     // Before the pictures, so that an arrow beside a table goes into it.
@@ -250,6 +255,7 @@ export class NoteEditor {
             saved: (ok) => this.options.saved?.(ok),
             waiting: (waiting) => this.options.waiting?.(waiting),
             restored: () => this.options.restored?.(),
+            keptBeside: (path) => this.options.keptBeside?.(path),
         };
         this.#target = target;
         this.#queue = queue ?? new SaveQueue(api, repoId, document, target);

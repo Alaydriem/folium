@@ -61,6 +61,14 @@ export default class PlatformDetector {
         }
     }
 
+    hasWindowsTraits(): boolean {
+        try {
+            return platform() === "windows";
+        } catch (error) {
+            return false;
+        }
+    }
+
     reset(): void {
         this.isMobile = null;
     }

@@ -20,6 +20,8 @@
         selected: CountedText | null;
         dates: NoteDates | null | "failed";
         links: NoteLinks;
+        // The full folder of a file in no notebook. Its panel has no relations.
+        folder?: string;
         onclose?: () => void;
         onexpand: () => void;
         onopen: (path: string) => void;
@@ -37,6 +39,7 @@
         selected,
         dates,
         links,
+        folder,
         onclose,
         onexpand,
         onopen,
@@ -62,7 +65,15 @@
 </script>
 
 {#snippet info()}
-    <NoteInfo {counts} {selected} {dates} media={targets.media} files={targets.files} {onfollow} />
+    <NoteInfo
+        {counts}
+        {selected}
+        {dates}
+        {folder}
+        media={targets.media}
+        files={targets.files}
+        {onfollow}
+    />
 {/snippet}
 
 {#snippet relations()}
@@ -79,4 +90,11 @@
     {@render more?.()}
 {/snippet}
 
-<NotePanel tab={$tab} ontab={(chosen) => void choice.setTab(chosen)} {onclose} {info} {relations} />
+<NotePanel
+    tab={$tab}
+    ontab={(chosen) => void choice.setTab(chosen)}
+    {onclose}
+    {info}
+    {relations}
+    infoOnly={folder !== undefined}
+/>

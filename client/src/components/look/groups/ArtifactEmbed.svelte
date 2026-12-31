@@ -33,9 +33,11 @@
         <RoundButton aria-label="Reload" onclick={onreload}>
             {#snippet icon()}<Glyph name="sync" />{/snippet}
         </RoundButton>
-        <RoundButton aria-label="Expand" onclick={onexpand}>
-            {#snippet icon()}<Glyph name="expand" />{/snippet}
-        </RoundButton>
+        {#if onexpand}
+            <RoundButton aria-label="Expand" onclick={onexpand}>
+                {#snippet icon()}<Glyph name="expand" />{/snippet}
+            </RoundButton>
+        {/if}
         {#if onremove}
             <RoundButton aria-label="Remove from note" title="Remove from note" onclick={onremove}>
                 {#snippet icon()}<Glyph name="trash" />{/snippet}

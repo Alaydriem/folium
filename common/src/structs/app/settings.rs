@@ -25,6 +25,9 @@ pub struct AppSettings {
     // The notebook whose Inbox takes the ideas of this device, or the one used last.
     #[serde(default)]
     pub ideas_repo: Option<String>,
+    // Pages in outside files below these folders load by themselves.
+    #[serde(default)]
+    pub trusted_folders: Vec<String>,
     // Used for commits when git config has no name.
     pub author_name: Option<String>,
     pub author_email: Option<String>,
@@ -47,6 +50,7 @@ impl Default for AppSettings {
             sync_paused: false,
             relay_address: None,
             ideas_repo: None,
+            trusted_folders: Vec::new(),
             author_name: None,
             author_email: None,
         }

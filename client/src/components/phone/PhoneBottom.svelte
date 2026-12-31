@@ -2,6 +2,7 @@
     import { CodeKeysState } from "../../js/app/code/CodeKeysState";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
+    import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import { FormatBarState } from "../../js/app/editor/FormatBarState";
     import CodeKeys from "../look/panels/CodeKeys.svelte";
     import EditBar from "../look/panels/EditBar.svelte";
@@ -79,6 +80,7 @@
         <div class={["edit", { raised }]} data-bar="edit">
             <EditBar
                 textOnly={inCell}
+                notebook={!OutsideFile.is(target.repoId)}
                 onlink={() => phone.showPicker(target.repoId, target.path ?? "", "notes")}
                 onlist={() => edit(PhoneEdit.list)}
                 oncheck={() => edit(PhoneEdit.check)}
@@ -90,7 +92,10 @@
             />
         </div>
     {:else if !covered}
-        <PhoneFoot repoId={target.repoId} path={target.path ?? ""} />
+        <!-- The foot listens to the changes of one kind of repo, so each repo has its own. -->
+        {#key target.repoId}
+            <PhoneFoot repoId={target.repoId} path={target.path ?? ""} />
+        {/key}
     {/if}
 {:else if target?.kind === "code"}
     {#if editing && $keys}

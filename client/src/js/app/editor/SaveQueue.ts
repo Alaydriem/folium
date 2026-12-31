@@ -136,6 +136,7 @@ export class SaveQueue {
             line_end: this.document.line_end,
             bom: this.document.bom,
         });
+        if (outcome.kept_beside) this.#target.keptBeside?.(outcome.kept_beside);
         const placed = MergePlace.of(mine, outcome.document.text, this.#pending);
         if (!placed) {
             // The merged text stays on disk, and the text on the screen stays as typed. The next

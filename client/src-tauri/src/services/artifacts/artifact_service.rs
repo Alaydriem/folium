@@ -189,21 +189,11 @@ impl ArtifactService {
         repo_id: &str,
         path: RepoPath,
     ) -> Result<ArtifactAccess, anyhow::Error> {
-        let url = self.protocol.page_url(repo_id, &path)?;
-        let page = self.files.absolute(repo_id, path.clone()).await?;
-        let repos = self.repos.clone();
-        let external = tokio::task::spawn_blocking(move || {
-            if !page.is_file() {
-                anyhow::bail!("the page is not there");
-            }
-            Ok(repos.external_content())
-        })
-        .await??;
-        Ok(ArtifactAccess {
-            url,
-            external,
-            restart: self.window_differs(external),
-        })
+        let protocol = self.protocol.clone();
+        let id = repo_id.to_string();
+        let mut access = tokio::task::spawn_blocking(move || protocol.access(&id, &path)).await??;
+        access.restart = self.window_differs(access.external);
+        Ok(access)
     }
 
     pub async fn storage_get(

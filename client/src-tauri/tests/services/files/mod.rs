@@ -5,6 +5,7 @@ mod entry_mover;
 mod file_service;
 pub mod fixture;
 mod outside;
+mod outside_place;
 mod program_name;
 mod repo_recovery;
 mod repo_watcher;

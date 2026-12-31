@@ -155,6 +155,15 @@ export class FoliumLinkFlow {
         await s.page.evaluate(() => {
             navigator.clipboard.writeText = async (text) => void (window.copiedLink = text);
         });
+        // A link opens no folder in the list. Both notebooks have one name, so all of them open.
+        for (const kind of ["[data-notebook]", '[data-path="Beds"]']) {
+            const closed = s.sidebar().locator(`${kind}[aria-expanded="false"]`);
+            await s.until(`open: ${kind}`, async () => {
+                if ((await closed.count()) === 0) return true;
+                await closed.first().click();
+                return false;
+            });
+        }
         const row = s.sidebar().locator('[data-path="Beds/Tomatoes.md"]').first();
         await row.click({ button: "right" });
         const line = s.page.getByRole("menuitem", { name: "Copy link for other apps" });

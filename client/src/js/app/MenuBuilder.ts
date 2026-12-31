@@ -7,6 +7,7 @@ import type { TreeEntry } from "../bindings";
 import { FileActions } from "./FileActions";
 import { MoveRequests } from "./files/MoveRequests";
 import { OutsideActions } from "./files/OutsideActions";
+import { OutsideFile } from "./outside/OutsideFile";
 import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
 
 /**
@@ -69,6 +70,8 @@ export class MenuBuilder {
     }
 
     private note(repoId: string, entry: TreeEntry): MenuEntry[] {
+        // All else needs a notebook.
+        if (OutsideFile.is(repoId)) return this.openWith(repoId, entry);
         return [
             this.newTab(repoId, entry),
             this.pin(repoId, entry),
@@ -279,7 +282,7 @@ export class MenuBuilder {
             {
                 label: "Show in sidebar",
                 icon: "folder",
-                disabled: !target?.path,
+                disabled: !target?.path || OutsideFile.is(target.repoId),
                 pick: () => void this.actions.showInSidebar(tabId),
             },
         ];

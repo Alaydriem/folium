@@ -10,6 +10,8 @@ import { Successor } from "./Successor.mjs";
 // The built app as one process of this run, with its page over CDP.
 export class App {
     static LOG_LINES = 15;
+    // What the app says on its error output.
+    static SAID = path.join(Paths.work, "said", `${Paths.IDENTIFIER}.txt`);
 
     constructor() {
         this.child = null;
@@ -33,8 +35,11 @@ export class App {
             await new Promise((done) => setTimeout(done, 200));
         }
         this.startedAt = Date.now();
+        // A panic at the start is written only here, not in the log.
+        fs.mkdirSync(path.dirname(App.SAID), { recursive: true });
+        const said = fs.openSync(App.SAID, "w");
         this.child = spawn(Paths.exe, args, {
-            stdio: "ignore",
+            stdio: ["ignore", "ignore", said],
             env: {
                 ...process.env,
                 // A window that another one covers still draws.
@@ -43,6 +48,7 @@ export class App {
                     "--disable-backgrounding-occluded-windows",
             },
         });
+        fs.closeSync(said);
         const child = this.child;
         this.record(this.startedAt, { held: true });
         child.once("exit", () => new Owned().ended(child.pid));
@@ -60,12 +66,18 @@ export class App {
         const { exitCode, signalCode } = this.child;
         const alive = exitCode === null && signalCode === null;
         const seconds = ((Date.now() - this.startedAt) / 1000).toFixed(1);
-        const log = path.join(Paths.local, "logs", "folium.log");
-        const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
+        const log = App.lines(path.join(Paths.local, "logs", "folium.log"));
+        const said = App.lines(App.SAID);
         return [
             `after ${seconds} s, ${alive ? "it still runs" : `exit code ${exitCode ?? signalCode}`}`,
-            ...(lines.length ? lines.slice(-App.LOG_LINES) : ["no log"]),
+            ...(log.length ? log : ["no log"]),
+            ...(said.length ? ["error output:", ...said] : ["no error output"]),
         ].join("\n");
+    }
+
+    static lines(file) {
+        const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim() : "";
+        return text ? text.split("\n").slice(-App.LOG_LINES) : [];
     }
 
     // Takes the process that the app of this object started to take its place, on the same port.

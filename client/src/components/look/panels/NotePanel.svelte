@@ -11,14 +11,26 @@
         onclose?: () => void;
         info?: Snippet;
         relations?: Snippet;
+        // Leaves out the tab of the relations.
+        infoOnly?: boolean;
     }
-    let { tab = "info", ontab, onclose, info, relations }: Props = $props();
+    let {
+        tab: chosen = "info",
+        ontab,
+        onclose,
+        info,
+        relations,
+        infoOnly = false,
+    }: Props = $props();
 
     const id = $props.id();
-    const tabs: { name: NotePanelTab; label: string }[] = [
+    const both: { name: NotePanelTab; label: string }[] = [
         { name: "info", label: "Info" },
         { name: "relations", label: "Relations" },
     ];
+    const tabs = $derived(infoOnly ? both.slice(0, 1) : both);
+    // The kept choice can name a tab that is not here.
+    const tab = $derived(infoOnly ? "info" : chosen);
     let list: HTMLDivElement;
 
     function keys(event: KeyboardEvent): void {

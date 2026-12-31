@@ -15,11 +15,13 @@
         // Null while no text is selected.
         selected: CountedText | null;
         dates: NoteDates | null | "failed";
+        // Takes the place of the dates, which only a notebook has.
+        folder?: string;
         media: NoteTarget[];
         files: NoteTarget[];
         onfollow: (target: NoteTarget, event: MouseEvent) => void;
     }
-    let { counts, selected, dates, media, files, onfollow }: Props = $props();
+    let { counts, selected, dates, folder, media, files, onfollow }: Props = $props();
 
     // How often an age such as "2 min ago" is worked out again.
     const STEP = 30_000;
@@ -68,7 +70,7 @@
             <button
                 type="button"
                 class={["target", { missing: target.path === null }]}
-                title={target.path ?? "Not in this notebook"}
+                title={target.path ?? (folder === undefined ? "Not in this notebook" : "Not found")}
                 aria-label={target.name}
                 aria-disabled={!leads(target)}
                 onclick={(event) => leads(target) && onfollow(target, event)}
@@ -84,16 +86,24 @@
 
 <div class="info">
     <dl>
-        <FactRow
-            label="Created"
-            value={NoteDatesText.created(dates, now)}
-            detail={known?.created_ms != null ? NoteDatesText.full(known.created_ms) : undefined}
-        />
-        <FactRow
-            label="Updated"
-            value={NoteDatesText.updated(dates, now)}
-            detail={known ? NoteDatesText.full(known.updated_ms) : undefined}
-        />
+        {#if folder === undefined}
+            <FactRow
+                label="Created"
+                value={NoteDatesText.created(dates, now)}
+                detail={known?.created_ms != null
+                    ? NoteDatesText.full(known.created_ms)
+                    : undefined}
+            />
+            <FactRow
+                label="Updated"
+                value={NoteDatesText.updated(dates, now)}
+                detail={known ? NoteDatesText.full(known.updated_ms) : undefined}
+            />
+        {:else}
+            <div class="place">
+                <FactRow label="Folder" value={folder} />
+            </div>
+        {/if}
         {#each facts as { label, of } (of)}
             <FactRow
                 {label}
@@ -119,6 +129,12 @@
         flex-direction: column;
         gap: var(--size-6);
         margin: 0;
+    }
+
+    /* A folder is long and has no spaces to break at. */
+    .place :global(dd) {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .group {
