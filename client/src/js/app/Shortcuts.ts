@@ -1,7 +1,12 @@
 import type { ShortcutActions } from "../../components/shell/ShortcutActions";
 
-/** The keys of the window. Cmd takes the place of Ctrl on macOS. */
+/**
+ * The keys of the window, and the side buttons of the mouse. Cmd takes the place of Ctrl on macOS.
+ */
 export class Shortcuts {
+    private static readonly BACK = 3;
+    private static readonly FORWARD = 4;
+
     constructor(
         private readonly mac: boolean,
         private readonly actions: ShortcutActions,
@@ -9,8 +14,13 @@ export class Shortcuts {
 
     attach(target: Window): () => void {
         const listener = (event: KeyboardEvent) => this.handle(event);
+        const release = (event: MouseEvent) => this.release(event);
         target.addEventListener("keydown", listener);
-        return () => target.removeEventListener("keydown", listener);
+        target.addEventListener("mouseup", release);
+        return () => {
+            target.removeEventListener("keydown", listener);
+            target.removeEventListener("mouseup", release);
+        };
     }
 
     handle(event: KeyboardEvent): void {
@@ -19,6 +29,14 @@ export class Shortcuts {
         if (!action) return;
         event.preventDefault();
         action.call(this.actions);
+    }
+
+    // The browser takes its own step on the release, unless the page takes it.
+    private release(event: MouseEvent): void {
+        if (event.button !== Shortcuts.BACK && event.button !== Shortcuts.FORWARD) return;
+        event.preventDefault();
+        if (event.button === Shortcuts.BACK) this.actions.back();
+        else this.actions.forward();
     }
 
     private actionFor(event: KeyboardEvent): (() => void) | null {

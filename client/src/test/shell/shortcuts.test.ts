@@ -44,4 +44,23 @@ describe("shortcuts", () => {
         new Shortcuts(false, done).handle(event);
         expect(done.back).not.toHaveBeenCalled();
     });
+
+    it("goes back and forward with the side buttons of the mouse, in place of the browser", () => {
+        const done = actions();
+        const detach = new Shortcuts(false, done).attach(window);
+        const release = (button: number) => {
+            const event = new MouseEvent("mouseup", { button, bubbles: true, cancelable: true });
+            document.body.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        expect(release(3)).toBe(true);
+        expect(done.back).toHaveBeenCalledOnce();
+        expect(done.forward).not.toHaveBeenCalled();
+        expect(release(4)).toBe(true);
+        expect(done.forward).toHaveBeenCalledOnce();
+        expect(release(0)).toBe(false);
+        detach();
+        release(3);
+        expect(done.back).toHaveBeenCalledOnce();
+    });
 });

@@ -334,6 +334,9 @@ jobs:
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
           FOLIUM_E2E_WORK: ${{ runner.temp }}/folium-e2e-work
+          # Stay on the screen of the server, where nobody works. WebView2 finds no window on a
+          # hidden desktop there: "Invalid window handle".
+          FOLIUM_E2E_QUIET: '1'
 
       # A browser part that ends is not in the log of the app, but Windows writes it down.
       - name: Show the crashes that Windows recorded
@@ -344,42 +347,6 @@ jobs:
           Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -Directory | Select-Object Name
           Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2, 3; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue |
             Select-Object -First 40 TimeCreated, ProviderName, Id, Message | Format-List
-          exit 0
-
-      # One app alone tells the reasons apart: the hidden desktop, the many apps at once, and the
-      # rights of an administrator, which WebView2 does not support.
-      - name: Start one app alone
-        if: failure()
-        shell: pwsh
-        run: |
-          $exe = (Resolve-Path 'target/release/folium-e2e.exe').Path
-          $quiet = (Resolve-Path 'client/e2e/lib/quiet.ps1').Path
-          $ways = [ordered]@{
-            'screen' = @($exe)
-            'hidden' = @('pwsh', '-NoProfile', '-File', $quiet, $exe)
-            'user' = @('runas', '/trustlevel:0x20000', $exe)
-          }
-          foreach ($way in $ways.Keys) {
-            $env:FOLIUM_TEST_INSTANCE = "alone-$way"
-            $said = Join-Path $env:RUNNER_TEMP "alone-$way.txt"
-            $rest = @($ways[$way] | Select-Object -Skip 1)
-            $about = @{ FilePath = $ways[$way][0]; PassThru = $true; NoNewWindow = $true; RedirectStandardError = $said }
-            if ($rest.Count) { $about.ArgumentList = $rest }
-            $app = Start-Process @about
-            # Without it, the exit code is gone when the program has ended.
-            $null = $app.Handle
-            $ended = $app.WaitForExit(20000)
-            Write-Host "== $way : $(if ($ended) { "ended, exit code $($app.ExitCode)" } else { 'still runs after 20 s' })"
-            # `runas` ends at once, and the app goes on without it.
-            if ($way -eq 'user') {
-              Start-Sleep 20
-              Write-Host "apps that run: $(@(Get-Process folium-e2e -ErrorAction SilentlyContinue).Count)"
-            }
-            Get-Content $said
-            Get-Content "$env:LOCALAPPDATA/com.alaydriem.folium.e2e.alone-$way/logs/folium.log" -ErrorAction SilentlyContinue
-            if (-not $ended) { $app.Kill($true) }
-          }
-          Get-Process folium-e2e -ErrorAction SilentlyContinue | Stop-Process -Force
           exit 0
 
       # One folder for all: an upload cannot take files of two drives.
