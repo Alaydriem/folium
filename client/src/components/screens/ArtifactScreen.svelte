@@ -15,9 +15,10 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
         set?: string;
     }
-    let { repoId, path, set, active }: Props = $props();
+    let { repoId, path, set, active, shown: onScreen = active }: Props = $props();
 
     const services = ShellContext.use();
     // The frame loads again when one of its props is set. These pass on only a new value.
@@ -32,10 +33,12 @@
     let version = $state(0);
     let stale = $state(false);
     let full = $state(false);
+    // It covers the window, so it shows only while its side is in use.
+    const whole = $derived(full && active);
     const phone = PhoneContext.find();
     // The way back of a phone leaves the full screen first.
     $effect(() => {
-        if (full && active) return phone?.over(() => (full = false));
+        if (whole) return phone?.over(() => (full = false));
     });
 
     function reload(): void {
@@ -45,7 +48,7 @@
 
     // A page that is hidden has no size, so it loads again when it shows.
     $effect(() => {
-        if (active && stale) reload();
+        if (onScreen && stale) reload();
     });
 
     let unlisten: (() => void) | null = null;
@@ -68,16 +71,19 @@
 
 <svelte:window
     onkeydown={(event) => {
-        if (event.key === "Escape" && active && full) full = false;
+        if (event.key === "Escape" && whole) full = false;
     }}
 />
 
-<div class={["artifact-screen", { full }]}>
-    {#if !full}
+<div class={["artifact-screen", { full: whole }]}>
+    {#if !whole}
         <ScreenBar {repoId} {path}>
             {#snippet status()}
                 {#if proven && sealed}
-                    <span class="closed"><Glyph name="lock" />No internet access</span>
+                    <span class="closed" title="No internet access">
+                        <Glyph name="lock" />
+                        <span class="said">No internet access</span>
+                    </span>
                 {/if}
             {/snippet}
             <RoundButton aria-label="Reload" onclick={reload}>
@@ -94,13 +100,13 @@
                 repoId={repo}
                 path={page}
                 mode="tab"
-                {active}
+                active={onScreen}
                 onaccess={(access) => (sealed = !!access && !access.external && !access.restart)}
             />
         {/key}
     </div>
-    {#if set && !full}<SetSteps {repoId} {path} {set} {active} />{/if}
-    {#if full}
+    {#if set && !whole}<SetSteps {repoId} {path} {set} {active} />{/if}
+    {#if whole}
         <div class="leave">
             <PillButton label="Exit full screen" kind="quiet" onclick={() => (full = false)} />
         </div>
@@ -129,6 +135,7 @@
 
     .closed {
         --glyph-size: var(--size-16);
+        position: relative;
         display: flex;
         flex: none;
         align-items: center;
@@ -147,6 +154,17 @@
         position: absolute;
         top: calc(var(--size-12) + var(--inset-top));
         left: calc(var(--size-12) + var(--inset-left));
+    }
+
+    /* A narrow bar keeps its room for the name: the lock stands alone. */
+    @container screen-bar (max-width: 639.98px) {
+        .said {
+            position: absolute;
+            width: var(--size-1);
+            height: var(--size-1);
+            overflow: hidden;
+            clip-path: inset(50%);
+        }
     }
 
     @container folium (max-width: 559.98px) {

@@ -152,13 +152,18 @@ if ((location.hostname === "artifact.localhost" || location.protocol === "artifa
     ])
         Object.defineProperty(window, property, { value: storage, enumerable: true, configurable: false });
 })();
-// Tells the app which hosts the page asks for, so that the app can say it beside the page. A host
-// that was blocked comes from the policy, and one that was loaded from the resource timing.
+// Tells the app of presses, and which hosts the page asks for, so that the app can say it beside
+// the page. A host that was blocked comes from the policy, and one that was loaded from the
+// resource timing.
 if ((location.hostname === "artifact.localhost" || location.protocol === "artifact:")
         && window !== window.top && window.parent === window.top)
 (() => {
     const app = window.parent;
     const post = app.postMessage.bind(app);
+    // A press in the page does not reach the app, so it is told. Only the fact of it.
+    window.addEventListener("pointerdown", (e) => {
+        if (e.isTrusted) post({ folium: "press" }, "*");
+    }, true);
     const Address = URL;
     const told = new Set();
     const tell = (kind, address) => {

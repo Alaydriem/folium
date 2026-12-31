@@ -21,21 +21,30 @@ export class ShellHost implements EditorHost {
         private readonly arrivals: Readable<Pick<LinkArrival, "follow"> | null>,
     ) {}
 
-    openNote(path: string, options: { newTab: boolean; heading?: string }): void {
+    openNote(path: string, options: { newTab: boolean; heading?: string; beside?: boolean }): void {
         if (options.heading) this.headings.ask(this.repoId, path, options.heading);
-        void this.tabs.open(
-            { kind: "note", repoId: this.repoId, path },
-            { newTab: options.newTab },
-        );
+        const target = { kind: "note" as const, repoId: this.repoId, path };
+        if (options.beside) void this.tabs.beside(target);
+        else void this.tabs.open(target, { newTab: options.newTab });
     }
 
-    openFile(path: string, newTab: boolean): void {
+    openFile(path: string, newTab: boolean, beside = false): void {
+        const kind = this.#kind(path);
+        if (!kind) void this.api.openExternal(this.repoId, path).catch(() => this.#failed());
+        else if (beside) void this.tabs.beside({ kind, repoId: this.repoId, path });
+        else void this.tabs.open({ kind, repoId: this.repoId, path }, { newTab });
+    }
+
+    // Not a file that Folium cannot show.
+    standsBeside(path: string): boolean {
+        return path.endsWith(".md") || this.#kind(path) !== null;
+    }
+
+    #kind(path: string) {
         const entries = get(this.tree.trees)[this.repoId]?.entries;
         // The list knows by its content whether a file is text. The ending is a guess.
         const entry = entries?.find((one) => one.path === path) ?? UnreadEntry.of(path);
-        const kind = TargetKinds.of(entry.kind);
-        if (kind) void this.tabs.open({ kind, repoId: this.repoId, path }, { newTab });
-        else void this.api.openExternal(this.repoId, path).catch(() => this.#failed());
+        return TargetKinds.of(entry.kind);
     }
 
     openWeb(address: string): void {

@@ -2,6 +2,7 @@ import { FileActions } from "../../js/app/FileActions";
 import { DroppedFiles } from "../../js/app/files/DroppedFiles";
 import { PastedName } from "../../js/app/files/PastedName";
 import { TreeDrag } from "../../js/app/files/TreeDrag";
+import { TreePickActions } from "../../js/app/files/TreePickActions";
 import type { ShellServices } from "./ShellServices";
 
 /**
@@ -37,7 +38,7 @@ export class NotebookDrop {
             void this.add(data);
         } else if (from) {
             event.preventDefault();
-            void new FileActions(this.services).move(this.repoId, from, null);
+            void new TreePickActions(this.services).drop(this.repoId, from, null);
         }
     }
 

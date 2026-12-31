@@ -102,6 +102,8 @@ export class EditorMenu {
                 icon: "tab",
                 pick: () => void this.opener.follow(link, true),
             },
+            // A phone-size window has no split.
+            ...(!this.atOnce() && this.opener.canBeside(link) ? [this.#beside(link)] : []),
             {
                 label: "Copy link",
                 icon: "link",
@@ -134,6 +136,15 @@ export class EditorMenu {
         return entries.filter(
             (entry) => !Menu.isItem(entry) || entry.label !== "Change where it goes",
         );
+    }
+
+    #beside(link: LinkAt): MenuItem {
+        return {
+            label: "Open beside",
+            icon: "sidebar",
+            glyph: "split",
+            pick: () => void this.opener.beside(link),
+        };
     }
 
     // The old link stays until another is chosen. It is selected, so that the choice finds it

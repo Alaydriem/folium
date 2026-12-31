@@ -7,6 +7,7 @@
     import PillButton from "../look/parts/PillButton.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
     import { PhoneContext } from "../phone/PhoneContext";
+    import { ScreenContext } from "../shell/ScreenContext";
     import { ShellContext } from "../shell/ShellContext";
     import { TabLook } from "../shell/TabLook";
     import { TabState } from "../shell/TabState";
@@ -19,14 +20,16 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
     // The window keys this by repo and path.
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     // Below this width there is no room for the list beside the version.
     const WIDE = 900;
 
     const services = ShellContext.use();
+    const context = ScreenContext.use();
     const { api, events, tabs, overlays } = services;
     const phone = PhoneContext.find();
     const { mobile } = services.platform;
@@ -60,7 +63,7 @@
     onDestroy(() => manager.cleanup());
 
     $effect(() => {
-        if (!active) return;
+        if (!onScreen) return;
         now = Date.now();
         untrack(() => void manager.load());
     });
@@ -82,6 +85,11 @@
     // that Back from the note does not lead to History again.
     async function showNote(): Promise<void> {
         const tab = tabs.activeTab();
+        // The person went to the other side meanwhile, which keeps what it shows.
+        if (tab && tab.id !== context.tabId) {
+            await tabs.exchange(context.tabId, note);
+            return;
+        }
         const here: TabTarget = { kind: "versions", repoId: repo, path: note.path };
         const from = tab?.history[tab.index - 1] ?? null;
         if (!TabState.same(TabState.target(tab), here) || !TabState.same(from, note)) {

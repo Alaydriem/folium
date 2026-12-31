@@ -16,21 +16,25 @@
     import { EdgeScroll } from "../../js/app/files/EdgeScroll";
     import { FingerDrag } from "../../js/app/files/FingerDrag";
     import type { FingerList } from "../../js/app/files/FingerList";
+    import { FileOrder } from "../../js/app/files/FileOrder";
     import { FolderCut } from "../../js/app/files/FolderCut";
     import { FolderInView } from "../../js/app/files/FolderInView";
     import type { FolderRow } from "../../js/app/files/FolderRow";
     import { FolderWait } from "../../js/app/files/FolderWait";
+    import { HiddenFolders } from "../../js/app/files/HiddenFolders";
     import { OtherFiles } from "../../js/app/files/OtherFiles";
     import { PastedName } from "../../js/app/files/PastedName";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
+    import { TreePickActions } from "../../js/app/files/TreePickActions";
+    import { TreePicks } from "../../js/app/files/TreePicks";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
-    import type { MenuEntry } from "../../js/app/overlay/Menu";
+    import { Menu, MENU_DIVIDER, type MenuEntry } from "../../js/app/overlay/Menu";
     import { TreeManager } from "../../js/app/TreeManager";
     import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import { EntryLook } from "../look/parts/EntryLook";
     import { PhoneContext } from "../phone/PhoneContext";
     import FileRow from "../look/rows/FileRow.svelte";
-    import OtherFilesRow from "./OtherFilesRow.svelte";
+    import LeftOutRow from "./LeftOutRow.svelte";
     import { RowMark } from "./RowMark";
     import type { ShellServices } from "./ShellServices";
     import { TabLook } from "./TabLook";
@@ -94,15 +98,27 @@
     const trees = $derived(tree.trees);
     const openFolders = $derived(tree.openFolders);
     const othersShown = $derived(tree.others.folders);
+    const picked = $derived(tree.picks.state);
+    const picking = $derived($picked.repoId === repoId);
+    const pickActions = $derived(new TreePickActions(services));
+    const revealedFolders = $derived(tree.hidden.revealed);
     const looks = $derived(services.looks.looks);
     const added = $derived(tree.brought);
     const look = $derived($looks[repoId]);
     const tabState = $derived(tabs.state);
     const marked = $derived(tree.marked);
+    const { value: order } = FileOrder;
 
     const entries = $derived($trees[repoId]?.entries ?? []);
     const lines = $derived(
-        TreeManager.lines(entries, $openFolders[repoId] ?? [], $othersShown[repoId]),
+        TreeManager.lines(
+            entries,
+            $openFolders[repoId] ?? [],
+            $othersShown[repoId],
+            look?.hidden,
+            $revealedFolders[repoId],
+            $order,
+        ),
     );
     const selected = $derived.by(() => {
         if ($marked?.repoId === repoId) return $marked.path;
@@ -133,7 +149,12 @@
 
     const rows: FolderRow[] = $derived(
         OtherFiles.rows(
-            short ? FolderCut.rows(lines, whole, selected) : lines.map((line) => ({ line })),
+            HiddenFolders.rows(
+                short ? FolderCut.rows(lines, whole, selected) : lines.map((line) => ({ line })),
+                entries,
+                look?.hidden ?? new Set(),
+                $revealedFolders[repoId] ?? new Set(),
+            ),
             entries,
             $othersShown[repoId] ?? [],
         ),
@@ -145,19 +166,36 @@
         if (folder !== null) untrack(() => whole.add(folder));
     });
 
-    // What a row is known by. A row for more files ends in "/", which no path does, and the row
-    // for the files that Folium cannot open has two of them.
-    function keyOf(row: FolderRow): string {
-        if ("line" in row) return row.line.entry.path;
-        return "more" in row ? `${row.folder}/` : `${row.folder}//others`;
+    const filePaths = () => rows.flatMap((row) => ("line" in row ? [row.line.entry.path] : []));
+
+    // A closed folder or a sync takes rows out of the list, and they are no longer picked.
+    $effect(() => {
+        if (!picking) return;
+        const paths = filePaths();
+        untrack(() => tree.picks.keep(repoId, paths));
+    });
+    onDestroy(() => {
+        if (picking) tree.picks.clear();
+    });
+
+    function isPicked(path: string): boolean {
+        return picking && TreePicks.has($picked.paths, path);
     }
 
-    // The key of the next row that takes the focus, from `from` on. The keys pass the row for
-    // the files that Folium cannot open.
+    // What a row is known by. A row for more files ends in "/", which no path does, and the row
+    // for the files that Folium cannot open and the one for hidden folders have two of them.
+    function keyOf(row: FolderRow): string {
+        if ("line" in row) return row.line.entry.path;
+        if ("more" in row) return `${row.folder}/`;
+        return "others" in row ? `${row.folder}//others` : `${row.folder}//hidden`;
+    }
+
+    // The key of the next row that takes the focus, from `from` on. The keys pass the rows for
+    // what the list leaves out.
     function rowFrom(from: number, step: 1 | -1): string | undefined {
         for (let at = from; at >= 0 && at < rows.length; at += step) {
             const row = rows[at];
-            if (!("others" in row)) return keyOf(row);
+            if ("line" in row || "more" in row) return keyOf(row);
         }
     }
 
@@ -252,7 +290,7 @@
     // The height of a row follows the pointer and the width, so it is read from one.
     $effect(() => {
         void [drawn.length, height];
-        const row = scroller?.querySelector<HTMLElement>("[role=treeitem], .other-files");
+        const row = scroller?.querySelector<HTMLElement>("[role=treeitem], .left-out");
         if (row?.offsetHeight) rowHeight = row.offsetHeight;
     });
 
@@ -301,6 +339,8 @@
 
     function markOf(line: TreeLine): RowMark | null {
         const { path, kind } = line.entry;
+        // With arrows each row has an icon, so the sign takes its place and no name moves.
+        if (arrows && isPicked(path)) return new RowMark("check", "var(--color-accent)");
         // With arrows, a note has its icon too, so that all names stand in one line.
         if (arrows && kind === "Note") return new RowMark("note", "var(--color-soft)");
         // Without arrows a text file has no icon, as a note.
@@ -377,6 +417,39 @@
         scroller.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
     }
 
+    // The arrow of a folder and the room before it. A tap there opens the folder while rows are
+    // picked.
+    function onArrow(event: MouseEvent): boolean {
+        if ((event.target as Element).closest(".arrow")) return true;
+        const arrow = (event.currentTarget as Element).querySelector(".arrow");
+        const right = arrow?.getBoundingClientRect().right ?? 0;
+        return right > 0 && event.clientX <= right;
+    }
+
+    // A pointer picks with Shift and with Ctrl, and a finger once something is picked. A key
+    // that works a row opens it.
+    function press(event: MouseEvent, line: TreeLine): void {
+        const { path, kind } = line.entry;
+        const { picks } = tree;
+        const command = event.ctrlKey || event.metaKey;
+        const finger = services.platform.mobile || (event as PointerEvent).pointerType === "touch";
+        if (event.detail > 0 && (event.shiftKey || command)) {
+            focused = path;
+            if (event.shiftKey) picks.extend(repoId, filePaths(), path);
+            else picks.toggle(repoId, path);
+            return;
+        }
+        if (finger && $picked.repoId !== null && !(kind === "Folder" && onArrow(event))) {
+            if (picking) picks.toggle(repoId, path);
+            else overlays.toast.show("Select files of one notebook at a time.");
+            return;
+        }
+        // A folder that is opened to pick more leaves the picked rows as they are.
+        if (kind !== "Folder") picks.clear();
+        picks.start(repoId, path);
+        activate(line, command);
+    }
+
     function activate(line: TreeLine, newTab: boolean): void {
         const { entry } = line;
         focused = entry.path;
@@ -421,6 +494,8 @@
     }
 
     function keys(event: KeyboardEvent, line: TreeLine, at: number): void {
+        // The bar of the picked rows takes these keys.
+        if (picking && (event.key === "Delete" || event.key === "Escape")) return;
         if (new MenuBuilder(services).key(event, repoId, line.entry)) return;
         if (event.altKey || event.ctrlKey || event.metaKey) return;
         const { entry, depth, open } = line;
@@ -476,18 +551,26 @@
 
     // The part of the list below its rows. An event of a row comes here too.
     function isEmptyPart(event: Event): boolean {
-        return !(event.target as Element).closest("[role=treeitem], .other-files");
+        return !(event.target as Element).closest("[role=treeitem], .left-out");
+    }
+
+    // In a list that scrolls the browser takes the middle button for a scroll of its own, and
+    // the row would hear no press.
+    function still(event: MouseEvent): void {
+        if (event.button === 1) event.preventDefault();
     }
 
     // A finger lifts a row itself, so the browser starts no drag of its own for it.
-    function press(event: PointerEvent): void {
+    function grab(event: PointerEvent): void {
         (event.currentTarget as HTMLElement).draggable = event.pointerType === "mouse";
     }
 
     function drag(event: DragEvent, line: TreeLine): void {
         event.dataTransfer?.setData(TreeDrag.TYPE, line.entry.path);
         event.dataTransfer?.setDragImage?.(blank, 0, 0);
-        TreeDrag.shared.start(repoId, line.entry);
+        const { path } = line.entry;
+        const count = pickActions.isOneOf(repoId, path) ? pickActions.entries().length : 1;
+        TreeDrag.shared.start(repoId, line.entry, "mouse", count);
         held = line.entry.path;
     }
 
@@ -512,7 +595,9 @@
         get repoId() {
             return repoId;
         },
-        entry: (path) => lines.find((one) => one.entry.path === path)?.entry,
+        // A finger that picks rows drags none.
+        entry: (path) =>
+            picking ? undefined : lines.find((one) => one.entry.path === path)?.entry,
         folderAt,
         lift: (path, drag) => {
             finger = drag;
@@ -621,7 +706,7 @@
             void add(data, folder);
         } else if (from) {
             event.preventDefault();
-            void new FileActions(services).move(repoId, from, into);
+            void pickActions.drop(repoId, from, into);
         }
     }
 
@@ -642,6 +727,36 @@
         await actions.addIncoming(repo, folder, named);
     }
 
+    // The menu of one of several picked rows is for all of them.
+    function pickedMenu(): MenuEntry[] {
+        const items = `${pickActions.entries().length} items`;
+        return [
+            { label: `Move ${items}...`, icon: "folder", pick: () => void pickActions.move() },
+            { label: "Clear selection", icon: "close", pick: () => tree.picks.clear() },
+            MENU_DIVIDER,
+            {
+                label: `Delete ${items}`,
+                icon: "trash",
+                hint: "Del",
+                danger: true,
+                pick: () => void pickActions.delete(),
+            },
+        ];
+    }
+
+    // The menu of a row, with the line that picks it before "Move to...".
+    function rowMenu(entry: TreeLine["entry"]): MenuEntry[] {
+        const lines = MenuBuilder.inFiles(new MenuBuilder(services).entry(repoId, entry));
+        const at = lines.findIndex((one) => Menu.isItem(one) && one.label === "Move to...");
+        const select: MenuEntry = {
+            label: isPicked(entry.path) ? "Deselect" : "Select",
+            icon: "select",
+            hint: `${services.platform.mac ? "Cmd" : "Ctrl"}+click`,
+            pick: () => tree.picks.toggle(repoId, entry.path),
+        };
+        return at < 0 ? [...lines, select] : lines.toSpliced(at, 0, select);
+    }
+
     // One attachment for each path: a new one would close the open menu on every refresh.
     const menuTargets = new Map<string, Attachment<HTMLElement>>();
 
@@ -650,15 +765,22 @@
         const kept = menuTargets.get(path);
         if (kept) return kept;
         const attach = MenuTarget.attach({
-            title: EntryLook.label(name),
-            detail: TabLook.folders(path),
+            get title() {
+                return pickActions.isOneOf(repoId, path)
+                    ? `${pickActions.entries().length} selected`
+                    : EntryLook.label(name);
+            },
+            get detail() {
+                return pickActions.isOneOf(repoId, path) ? undefined : TabLook.folders(path);
+            },
             kind: EntryLook.icon(kind),
             entries: () => {
                 const now = lines.find((other) => other.entry.path === path);
                 if (!now) return [];
                 menuPath = path;
-                const all = new MenuBuilder(services).entry(repoId, now.entry);
-                return arrange(MenuBuilder.inFiles(all));
+                return arrange(
+                    pickActions.isOneOf(repoId, path) ? pickedMenu() : rowMenu(now.entry),
+                );
             },
             overlays,
             onclose: () => (menuPath = null),
@@ -675,6 +797,7 @@
     class={["tree", { flat, empty: rows.length === 0 }]}
     role="tree"
     aria-label={label}
+    aria-multiselectable="true"
     tabindex="-1"
     data-repo={repoId}
     bind:this={scroller}
@@ -700,7 +823,9 @@
                         mark={markOf(line)}
                         depth={line.depth}
                         open={line.open}
-                        selected={line.entry.path === selected}
+                        selected={picking
+                            ? isPicked(line.entry.path)
+                            : line.entry.path === selected}
                         dropTarget={line.entry.path === dropOn || line.entry.path === taking}
                         takes={line.entry.path === taking}
                         tabindex={line.entry.path === stop ? 0 : -1}
@@ -709,29 +834,48 @@
                         aria-setsize={line.size}
                         class={[
                             line.entry.kind === "Other" && "quiet",
+                            look?.isHidden(line.entry.path) && "veiled",
                             line.entry.path === lifted
                                 ? "lifted"
                                 : line.entry.path === held && "moving",
                         ]}
-                        onpointerdown={press}
+                        onpointerdown={grab}
+                        onmousedown={still}
                         ondragstart={(event) => drag(event, line)}
                         ondragend={dragEnd}
                         ondragover={(event) => over(event, folderOf(line))}
                         ondrop={(event) => drop(event, folderOf(line))}
                         onfocus={() => (focused = line.entry.path)}
-                        onclick={(event) => activate(line, event.ctrlKey || event.metaKey)}
+                        onclick={(event) => press(event, line)}
                         onauxclick={(event) => event.button === 1 && activate(line, true)}
                         onkeydown={(event) => keys(event, line, at)}
                     />
                 {:else if "others" in row}
                     {const folder = $derived(row.folder || null)}
-                    <OtherFilesRow
+                    <LeftOutRow
                         {arrows}
+                        kind="file"
                         count={row.others}
                         shown={row.shown}
                         depth={row.depth}
                         data-path={key}
                         ontoggle={() => tree.others.toggle(repoId, row.folder)}
+                        ondragover={(event) => over(event, folder)}
+                        ondrop={(event) => drop(event, folder)}
+                    />
+                {:else if "hidden" in row}
+                    {const folder = $derived(row.folder || null)}
+                    <LeftOutRow
+                        {arrows}
+                        kind="folder"
+                        count={row.hidden.length}
+                        shown={row.shown}
+                        depth={row.depth}
+                        data-path={key}
+                        ontoggle={() =>
+                            row.shown
+                                ? tree.hidden.conceal(repoId, row.hidden)
+                                : tree.hidden.reveal(repoId, row.hidden)}
                         ondragover={(event) => over(event, folder)}
                         ondrop={(event) => drop(event, folder)}
                     />

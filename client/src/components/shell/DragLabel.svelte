@@ -59,7 +59,9 @@
     >
         <Glyph name={glyph} color="var(--color-accent)" />
         <span class="words">
-            <span class="name">{EntryLook.label($view.entry.name)}</span>
+            <span class="name">
+                {$view.count > 1 ? `${$view.count} items` : EntryLook.label($view.entry.name)}
+            </span>
             {#if where}<span class="to">{where}</span>{/if}
         </span>
     </div>

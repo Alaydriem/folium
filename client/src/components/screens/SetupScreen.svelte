@@ -19,8 +19,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, active }: Props = $props();
+    let { repoId, active, shown: onScreen = active }: Props = $props();
 
     const services = ShellContext.use();
     const phone = PhoneContext.find();
@@ -38,7 +39,7 @@
     const outcome = $derived(job?.outcome);
     // A phone covers the screen of a tab without leaving the tab.
     const seen = $derived.by(() => {
-        if (!active) return false;
+        if (!onScreen) return false;
         const top = $places?.place;
         if (!$small || !top) return true;
         return top.view === "screen" && top.target.kind === "setup" && top.target.repoId === repo;
@@ -98,7 +99,7 @@
     // Only the page that saw the setup end goes on. One that is opened later says how it ended.
     let watched = false;
     $effect(() => {
-        const [now, here] = [outcome, seen];
+        const [now, here] = [outcome, seen && active];
         const waits = running;
         untrack(() => {
             if (waits) watched = here;
@@ -112,7 +113,9 @@
     // With no setup to tell of, the page says whether there is anything to set up.
     $effect(() => {
         if (job) linked = null;
-        else if (active) {
+        else if (onScreen) {
+            // Read again when the side comes into use: the other side can change the address.
+            void active;
             untrack(() => {
                 void services.repos.address(repo).then(
                     (found) => (linked = !!found),

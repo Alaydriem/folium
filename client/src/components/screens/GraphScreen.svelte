@@ -23,8 +23,9 @@
         // The note in the middle. Without it, the whole repo shows.
         path?: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     const shell = ShellContext.use();
     const own = untrack(() => repoId);
@@ -204,6 +205,7 @@
             {path}
             name={nameOf(id)}
             {active}
+            shown={onScreen}
             legend
             onopen={(of) => open(id, of)}
             onfocus={(of) => focus(id, of)}
@@ -239,6 +241,7 @@
             makeView={() => new AtlasView(picture)}
             overlays={shell.overlays}
             {active}
+            shown={onScreen}
             legend
             onopen={(key) => open(AtlasKey.split(key).id, AtlasKey.split(key).path)}
             onfocus={(key) => focus(AtlasKey.split(key).id, AtlasKey.split(key).path)}

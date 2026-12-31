@@ -268,7 +268,8 @@ class ProbeRun {
             stdio: "ignore",
             env: {
                 ...process.env,
-                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} ${args}`,
+                FOLIUM_TEST_PORT: String(port),
+                FOLIUM_TEST_ALSO: args,
             },
         });
         this.log(`app started, pid ${child.pid}`);

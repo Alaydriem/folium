@@ -47,6 +47,7 @@ describe("menus of board 17", () => {
     it("lists a note", () => {
         expect(labels(builder.entry(REPO, entry("Pots/Clay.md", "Note")))).toEqual([
             "Open in a new tab",
+            "Open beside",
             "Pin",
             "Rename",
             "Copy link",
@@ -118,6 +119,7 @@ describe("menus of board 17", () => {
             "New folder",
             "Add files...",
             "Icon and color",
+            "Hide from the list",
             "Show as one artifact",
             "Search in this folder",
             "Show on map",
@@ -188,6 +190,7 @@ describe("menus of board 17", () => {
             "Open",
             "Edit code",
             "Open in a new tab",
+            "Open beside",
             "Pin",
             "Open in browser",
             "Copy link",
@@ -325,6 +328,7 @@ describe("menus of board 17", () => {
         expect(labels(builder.for({ kind: "tab", tabId }))).toEqual([
             "Close",
             "Close the others",
+            "Open beside",
             "Pin",
             "Show in sidebar",
         ]);

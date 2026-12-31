@@ -104,7 +104,7 @@ describe("window", () => {
         await world.services.tabs.open(world.note("Plan.md"));
         await world.services.tabs.open({ kind: "graph", repoId: REPO }, { newTab: true });
         await waitFor(() => expect(tabs()).toHaveLength(2));
-        const slot = (at: number) => tabs()[at].closest<HTMLElement>('[draggable="true"]')!;
+        const slot = (at: number) => tabs()[at].closest<HTMLElement>(".slot")!;
         const names = () => tabs().map((tab) => tab.textContent?.trim());
         const [first, second] = names();
 

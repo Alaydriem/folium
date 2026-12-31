@@ -30,13 +30,23 @@
     interface Props {
         tabId: string;
         target: TabTarget;
+        // In use: it takes keys and requests.
         active: boolean;
+        // On screen: it draws, loads, and does not count as left. Without it, the same as
+        // `active`.
+        shown?: boolean;
     }
     // The window keys this by tab, kind, repo and path, so none of these changes while it lives.
     // The `set` of the target can change.
-    let { tabId, target, active }: Props = $props();
+    let { tabId, target, active, shown: onScreen = active }: Props = $props();
 
-    type ScreenProps = { repoId: string; path: string; active: boolean; set?: string };
+    type ScreenProps = {
+        repoId: string;
+        path: string;
+        active: boolean;
+        shown: boolean;
+        set?: string;
+    };
     const screens: Record<TabKind, Component<ScreenProps>> = {
         note: NoteScreen,
         code: CodeScreen,
@@ -117,9 +127,19 @@
     $effect(() => {
         if (!waiting && !gone && !unknown && !missing) mounted = true;
     });
+
+    let host = $state<HTMLDivElement>();
+    // A side that is no longer in use stays on screen, so the browser leaves the keys in it.
+    $effect(() => {
+        if (active) return;
+        untrack(() => {
+            const focused = document.activeElement;
+            if (focused instanceof HTMLElement && host?.contains(focused)) focused.blur();
+        });
+    });
 </script>
 
-<div class={["screen", { lost }]} hidden={!active}>
+<div class={["screen", { lost }]} hidden={!onScreen} bind:this={host}>
     {#if lost}
         <div class="way-back" {@attach services.drag?.bar}>
             <PhoneTop title={TabLook.name(target.path ?? "")} onback={() => void phone?.back()} />
@@ -149,7 +169,13 @@
     {/if}
     {#if mounted}
         <div class="body" hidden={gone || unknown || missing}>
-            <Screen repoId={target.repoId} path={target.path ?? ""} set={target.set} {active} />
+            <Screen
+                repoId={target.repoId}
+                path={target.path ?? ""}
+                set={target.set}
+                {active}
+                shown={onScreen}
+            />
         </div>
     {/if}
 </div>

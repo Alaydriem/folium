@@ -54,6 +54,7 @@ impl LookService {
         let set = match &change {
             FolderLookChange::Icon { path, icon } => icon.map(|_| path.clone()),
             FolderLookChange::Color { path, color } => color.map(|_| path.clone()),
+            FolderLookChange::Hidden { path, hidden } => hidden.then(|| path.clone()),
         };
         self.change(repo_id, set.into_iter().collect(), move |items| {
             items.set_folder(change)

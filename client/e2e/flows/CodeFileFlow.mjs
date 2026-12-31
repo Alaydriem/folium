@@ -156,7 +156,7 @@ export class CodeFileFlow {
         await s.page.waitForTimeout(800);
         await s.openNote("garden", "Notes/With a plan.md");
         await this.shows(s, "Now with sage");
-        await (await s.row("Scripts/Bed plan.html")).click({ modifiers: ["Control"] });
+        await (await s.row("Scripts/Bed plan.html")).click({ button: "middle" });
         await this.selected(s, "Bed plan");
         await s.menu(await s.row("Scripts/Bed plan.html"), "Edit code");
         const line = s.editor().locator(".cm-line", { hasText: "Four beds" });

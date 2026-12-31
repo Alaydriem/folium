@@ -9,4 +9,6 @@ use super::{LookColor, LookIcon};
 pub struct FolderLook {
     pub icon: Option<LookIcon>,
     pub color: Option<LookColor>,
+    // The list of files leaves the folder out. All else still has it.
+    pub hidden: bool,
 }

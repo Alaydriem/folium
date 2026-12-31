@@ -800,10 +800,11 @@ export class FakeApi implements Api {
     async setFolderLook(repoId: string, change: FolderLookChange): Promise<void> {
         const look = this.repo(repoId).look;
         const folders = { ...look.folders };
-        const folder = { ...(folders[change.path] ?? { icon: null, color: null }) };
+        const folder = { ...(folders[change.path] ?? { icon: null, color: null, hidden: false }) };
         if (change.kind === "Icon") folder.icon = change.icon;
-        else folder.color = change.color;
-        if (folder.icon || folder.color) folders[change.path] = folder;
+        else if (change.kind === "Color") folder.color = change.color;
+        else folder.hidden = change.hidden;
+        if (folder.icon || folder.color || folder.hidden) folders[change.path] = folder;
         else delete folders[change.path];
         this.changeLook(repoId, { ...look, folders });
     }

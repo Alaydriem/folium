@@ -3,24 +3,29 @@
 
     interface Props {
         count: number;
+        label?: string;
         // The sets among the picked cards, and their files.
-        sets: number;
-        files: number;
+        sets?: number;
+        files?: number;
         // Why the picked files cannot move. Empty when they can.
         blocked?: string;
-        // False while its tab is hidden.
+        // False while its tab is not in use, so that no message moves for it.
         shown?: boolean;
-        onall: () => void;
+        // For a narrow place in a wide window, such as the sidebar.
+        compact?: boolean;
+        onall?: () => void;
         onmove: (event: MouseEvent) => void;
         ondelete: () => void;
         onclose: () => void;
     }
     let {
         count,
-        sets,
-        files,
+        label = "Selected artifacts",
+        sets = 0,
+        files = 0,
         blocked = "",
         shown = true,
+        compact = false,
         onall,
         onmove,
         ondelete,
@@ -33,10 +38,10 @@
 </script>
 
 <div
-    class="selection"
+    class={["selection", { compact }]}
     data-bar={shown ? "selection" : undefined}
     role="toolbar"
-    aria-label="Selected artifacts"
+    aria-label={label}
 >
     <div class="counts" role="status">
         <span class="count">{count} selected</span>
@@ -44,10 +49,12 @@
         {#if blocked}<span class="sets" id="move-blocked">{blocked}</span>{/if}
     </div>
     <div class="acts">
-        <button type="button" class="all" onclick={onall}>
-            <span class="icon"><Glyph name="task" color="currentColor" /></span>
-            <span>Select all</span>
-        </button>
+        {#if onall}
+            <button type="button" class="all" onclick={onall}>
+                <span class="icon"><Glyph name="task" color="currentColor" /></span>
+                <span>Select all</span>
+            </button>
+        {/if}
         <button
             type="button"
             class="move"
@@ -172,6 +179,41 @@
     @media (pointer: coarse) {
         button {
             min-height: var(--size-touch);
+        }
+    }
+
+    /* The words say enough where there is no room for the icons too. */
+    .compact {
+        gap: var(--size-2);
+        height: var(--size-38);
+        margin-block: 0;
+        padding: 0 var(--size-4) 0 var(--size-12);
+        font-size: var(--type-12);
+    }
+
+    .compact button {
+        height: var(--size-30);
+        padding: 0 var(--size-4);
+        background: transparent;
+    }
+
+    .compact .count {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .compact .close {
+        width: var(--size-24);
+        padding: 0;
+    }
+
+    .compact :is(.move, .delete) > :global(svg) {
+        display: none;
+    }
+
+    @media (pointer: coarse) {
+        .compact {
+            height: auto;
         }
     }
 

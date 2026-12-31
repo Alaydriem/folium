@@ -36,6 +36,11 @@ import { ScreensFlow } from "../flows/ScreensFlow.mjs";
 import { SearchFlow } from "../flows/SearchFlow.mjs";
 import { SelectEmbedFlow } from "../flows/SelectEmbedFlow.mjs";
 import { SelectionFlow } from "../flows/SelectionFlow.mjs";
+import { SplitDragFlow } from "../flows/SplitDragFlow.mjs";
+import { FileOrderFlow } from "../flows/FileOrderFlow.mjs";
+import { SplitFlow } from "../flows/SplitFlow.mjs";
+import { SplitTouchFlow } from "../flows/SplitTouchFlow.mjs";
+import { TreePicksFlow } from "../flows/TreePicksFlow.mjs";
 import { SetFlow } from "../flows/SetFlow.mjs";
 import { SetupFlow } from "../flows/SetupFlow.mjs";
 import { SignOutFlow } from "../flows/SignOutFlow.mjs";
@@ -92,6 +97,11 @@ export class Groups {
             CoverFlow,
             SetFlow,
             SelectionFlow,
+            TreePicksFlow,
+            SplitDragFlow,
+            FileOrderFlow,
+            SplitFlow,
+            SplitTouchFlow,
         ],
         text: [
             VersionsFlow,

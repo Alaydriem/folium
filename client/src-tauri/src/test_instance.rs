@@ -6,7 +6,10 @@ pub struct TestInstance;
 impl TestInstance {
     pub const VARIABLE: &str = "FOLIUM_TEST_INSTANCE";
     pub const PORT: &str = "FOLIUM_TEST_PORT";
+    pub const ALSO: &str = "FOLIUM_TEST_ALSO";
     const TEST: &str = ".e2e";
+    // The probe takes one layer away at a time, to see that the others hold.
+    const ALLOWED: [&str; 2] = ["--no-proxy-server", "--ignore-certificate-errors"];
 
     // Only the identifier of the test program takes a name, so that no name reaches the data of
     // an installed Folium.
@@ -21,11 +24,16 @@ impl TestInstance {
 
     // The arguments of the window, with the port that a run drives the page over. WebView2 takes
     // no arguments from the environment of an administrator, as on a build server.
-    pub fn browser_arguments(written: &str, port: &OsStr) -> Option<String> {
+    pub fn browser_arguments(written: &str, port: &OsStr, also: &OsStr) -> Option<String> {
         let port: u16 = port.to_str()?.parse().ok()?;
+        let also = also.to_str()?;
+        if !also.is_empty() && !Self::ALLOWED.contains(&also) {
+            return None;
+        }
         // A window that another one covers still draws.
-        Some(format!(
-            "{written} --remote-debugging-port={port} --disable-backgrounding-occluded-windows"
-        ))
+        let made = format!(
+            "{written} --remote-debugging-port={port} --disable-backgrounding-occluded-windows {also}"
+        );
+        Some(made.trim_end().to_string())
     }
 }

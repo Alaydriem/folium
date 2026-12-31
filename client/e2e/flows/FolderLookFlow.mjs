@@ -47,6 +47,25 @@ export class FolderLookFlow {
         return picker.getByRole("button", { name, exact: true });
     }
 
+    // Hidden also after a restart, and back at the end.
+    async hide(s) {
+        // The page is another one after the restart.
+        const list = () => s.page.getByRole("tree", { name: "Files" });
+        const folder = () => list().locator('[data-path="Tools"]');
+        await s.menu(await s.row("Tools"), "Hide from the list");
+        await list().getByText("1 folder hidden").waitFor();
+        s.check((await folder().count()) === 0, "a hidden folder is in the list");
+        await s.shot("folder-hidden");
+        await s.restart();
+        await s.reset();
+        await s.useRepo("shed");
+        await list().getByRole("button", { name: "Show 1 folder", exact: true }).click();
+        await folder().waitFor();
+        await s.shot("folder-hidden-shown");
+        await s.menu(folder(), "Show in the list");
+        await list().getByText("1 hidden folder").waitFor({ state: "detached" });
+    }
+
     async run(s) {
         const root = s.repos.shed.root;
         // There are five colors for folders. With a sixth folder two of them share one.
@@ -86,6 +105,8 @@ export class FolderLookFlow {
         s.check(kept === "true", "the picker does not show the color after a restart");
         await s.shot("folder-look");
         await s.page.keyboard.press("Escape");
+
+        await this.hide(s);
 
         const after = await this.dots(s);
         await s.shot("folder-look-graph");

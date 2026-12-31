@@ -84,6 +84,15 @@ export class LookManager {
         return this.api.setFolderLook(repoId, { kind: "Color", path, color });
     }
 
+    // Whether the folder itself is hidden, not one above it.
+    isFolderHidden(repoId: string, path: string): boolean {
+        return get(this.lookStore)[repoId]?.hidden.has(path) ?? false;
+    }
+
+    setHidden(repoId: string, path: string, hidden: boolean): Promise<void> {
+        return this.api.setFolderLook(repoId, { kind: "Hidden", path, hidden });
+    }
+
     setPin(repoId: string, path: string, pinned: boolean): Promise<void> {
         return this.api.setPin(repoId, path, pinned);
     }

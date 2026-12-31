@@ -13,9 +13,10 @@
         // The note in the middle of the graph.
         path: string;
         active?: boolean;
+        shown?: boolean;
         onClose: () => void;
     }
-    let { repo, path, active = true, onClose }: Props = $props();
+    let { repo, path, active = true, shown = true, onClose }: Props = $props();
 
     const shell = ShellContext.use();
     const id = untrack(() => repo);
@@ -40,6 +41,7 @@
     overlays={shell.overlays}
     {path}
     {active}
+    {shown}
     onopen={(of) => void open(of)}
     onfocus={(of) => void open(of)}
     onclose={onClose}

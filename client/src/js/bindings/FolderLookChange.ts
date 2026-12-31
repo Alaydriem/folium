@@ -3,4 +3,4 @@ import type { LookColor } from "./LookColor";
 import type { LookIcon } from "./LookIcon";
 import type { RepoPath } from "./RepoPath";
 
-export type FolderLookChange = { "kind": "Icon", path: RepoPath, icon: LookIcon | null, } | { "kind": "Color", path: RepoPath, color: LookColor | null, };
+export type FolderLookChange = { "kind": "Icon", path: RepoPath, icon: LookIcon | null, } | { "kind": "Color", path: RepoPath, color: LookColor | null, } | { "kind": "Hidden", path: RepoPath, hidden: boolean, };

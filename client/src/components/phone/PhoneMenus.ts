@@ -5,7 +5,12 @@ import type { ShellServices } from "../shell/ShellServices";
 
 /** The menus of a phone: there are no tabs and no keys to name. */
 export class PhoneMenus {
-    private static readonly LEFT_OUT = ["Open in a new tab", "Duplicate"];
+    private static readonly LEFT_OUT = [
+        "Open in a new tab",
+        "Open beside",
+        "End split",
+        "Duplicate",
+    ];
 
     constructor(private readonly services: ShellServices) {}
 

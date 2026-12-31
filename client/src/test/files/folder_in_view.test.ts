@@ -14,11 +14,9 @@ describe("the folder at the top of the view", () => {
         "Projects/Shed/",
         "top.md",
     ];
-    const rows = FolderCut.rows(
-        TreeManager.lines(PlantedEntries.of(paths), ["Projects", "Projects/Photos"]),
-        new Set(),
-        null,
-    );
+    const entries = PlantedEntries.of(paths);
+    const lines = TreeManager.lines(entries, ["Projects", "Projects/Photos"]);
+    const rows = FolderCut.rows(PlantedEntries.asPlanted(entries, lines), new Set(), null);
     const at = (path: string) =>
         rows.findIndex((row) => "line" in row && row.line.entry.path === path);
 

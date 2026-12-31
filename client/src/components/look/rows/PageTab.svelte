@@ -10,6 +10,8 @@
         pinned?: boolean;
         // The color of the notebook of the file, shown before the name.
         dot?: string;
+        // The side of a split that the tab is on.
+        side?: "left" | "right";
         onunpin?: () => void;
         onselect?: () => void;
         onclose?: () => void;
@@ -19,6 +21,7 @@
         selected = true,
         pinned = false,
         dot,
+        side,
         onunpin,
         onselect,
         onclose,
@@ -36,8 +39,10 @@
         aria-selected={selected}
         onclick={onselect}
     >
+        {#if side}<span class={["half", side]} aria-hidden="true"></span>{/if}
         {#if dot}<span class="dot" style:background={dot}></span>{/if}
         {label}
+        {#if side}<span class="said">{side} side</span>{/if}
     </button>
     {#if pinned}
         <button type="button" class="close" aria-label="Unpin {label}" onclick={onunpin}>
@@ -62,6 +67,7 @@
     }
 
     .select {
+        position: relative;
         height: 100%;
         min-width: 0;
         max-width: var(--width-tab);
@@ -81,6 +87,34 @@
         height: var(--size-8);
         margin-right: var(--size-6);
         border-radius: var(--radius-round);
+    }
+
+    /* A box with the half of its side filled. */
+    .half {
+        display: inline-block;
+        box-sizing: border-box;
+        width: var(--size-12);
+        height: var(--size-10);
+        margin-right: var(--size-6);
+        border: var(--size-1) solid var(--color-quiet);
+        border-radius: var(--size-2);
+    }
+
+    .half.left {
+        background: linear-gradient(to right, var(--color-quiet) 50%, transparent 50%);
+    }
+
+    .half.right {
+        background: linear-gradient(to left, var(--color-quiet) 50%, transparent 50%);
+    }
+
+    /* For a screen reader only. */
+    .said {
+        position: absolute;
+        width: var(--size-1);
+        height: var(--size-1);
+        overflow: hidden;
+        clip-path: inset(50%);
     }
 
     .selected .select {

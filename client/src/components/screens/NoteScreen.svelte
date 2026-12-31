@@ -76,8 +76,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     const shell = ShellContext.use();
     const { api, events, overlays, tabs } = shell;
@@ -198,7 +199,7 @@
     const small = phone?.small;
     const phoneState = phone?.state;
     // The pages of a phone lie over the note, which stays the active one.
-    let away = $derived(!active || (!!$small && $phoneState?.place.view !== "screen"));
+    let away = $derived(!onScreen || (!!$small && $phoneState?.place.view !== "screen"));
     $effect(() => {
         // No browser tells for sure that a field was left when its screen goes out of sight.
         if (away) untrack(() => inTitle() && (document.activeElement as HTMLElement).blur());
@@ -664,12 +665,11 @@
     });
 
     $effect(() => {
-        if (active) {
-            untrack(() => {
-                editor?.measure();
-                showHeading();
-            });
-        }
+        if (onScreen) untrack(() => editor?.measure());
+    });
+
+    $effect(() => {
+        if (active) untrack(showHeading);
     });
 
     $effect(() => {
@@ -876,7 +876,7 @@
     ></div>
 {/snippet}
 
-<NoteGraphDock {repoId} {path} {active}>
+<NoteGraphDock {repoId} {path} {active} shown={onScreen}>
     <div
         class={[
             "page",
@@ -896,7 +896,7 @@
             withCover={!!coverUrl}
             cover={coverPicture}
             {note}
-            relations={active && !graphShown && $panelOpen ? beside : undefined}
+            relations={onScreen && !graphShown && $panelOpen ? beside : undefined}
             onfit={(now) => (fits = now)}
             bind:scroller
         />
@@ -904,6 +904,7 @@
             <LengthMarks
                 {outline}
                 {scroller}
+                {active}
                 lines={(top, bottom) => editor?.linesAt(top, bottom) ?? null}
                 onheading={(heading) => goTo(heading)}
             />

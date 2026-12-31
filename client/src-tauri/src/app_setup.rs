@@ -192,10 +192,17 @@ impl AppSetup {
             #[cfg(feature = "test-instance")]
             if let Some(port) = std::env::var_os(crate::test_instance::TestInstance::PORT) {
                 let written = config.additional_browser_args.unwrap_or_default();
-                config.additional_browser_args = Some(
-                    crate::test_instance::TestInstance::browser_arguments(&written, &port)
-                        .ok_or_else(|| anyhow::anyhow!("the test port is not usable"))?,
-                );
+                let also =
+                    std::env::var_os(crate::test_instance::TestInstance::ALSO).unwrap_or_default();
+                config.additional_browser_args =
+                    Some(
+                        crate::test_instance::TestInstance::browser_arguments(
+                            &written, &port, &also,
+                        )
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("the arguments of the test are not usable")
+                        })?,
+                    );
             }
             tauri::WebviewWindowBuilder::from_config(app, &config)?.build()?;
         }

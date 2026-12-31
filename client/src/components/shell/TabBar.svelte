@@ -1,5 +1,8 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
+    import type { Attachment } from "svelte/attachments";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
+    import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import Glyph from "../look/parts/Glyph.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
@@ -7,6 +10,8 @@
     import PageTab from "../look/rows/PageTab.svelte";
     import { RepoDye } from "../repos/RepoDye";
     import { ShellContext } from "./ShellContext";
+    import { TabDrag } from "./TabDrag";
+    import { TabLift } from "./TabLift";
     import { TabLook } from "./TabLook";
     import { TabState } from "./TabState";
 
@@ -28,11 +33,48 @@
     const canBack = $derived(!!active && active.index > 0);
     const canForward = $derived(!!active && active.index < active.history.length - 1);
 
-    const DRAG = "application/x-folium-tab";
+    const DRAG = TabDrag.TYPE;
+
+    // Tabs are draggable only once a mouse is on one: a held finger or pen on a draggable tab
+    // starts a drag of the system, which takes the pointer away.
+    let mouse = $state(false);
+    let lifted = $state<string | null>(null);
+
+    function pointed(event: PointerEvent): void {
+        mouse = event.pointerType === "mouse";
+    }
+
+    // One attachment for each tab: a new one would drop a lifted tab when the tab changes.
+    const menuTargets = new Map<string, Attachment<HTMLElement>>();
+
+    function menu(tabId: string): Attachment<HTMLElement> {
+        const kept = menuTargets.get(tabId);
+        if (kept) return kept;
+        const label = () =>
+            TabLook.label(TabState.target($tabState.tabs.find((tab) => tab.id === tabId)));
+        const target = MenuTarget.attach({
+            get title() {
+                return label();
+            },
+            entries: () => new MenuBuilder(services).for({ kind: "tab", tabId }),
+            overlays: services.overlays,
+            lift: new TabLift(tabId, tabs, (id) => (lifted = id)),
+        });
+        // Not on the close button. And not as an attachment of the tab itself, which a change
+        // of the tab would set up again, and so drop a lifted tab.
+        const attach: Attachment<HTMLElement> = (slot) =>
+            target(slot.querySelector<HTMLElement>('[role="tab"]')!);
+        menuTargets.set(tabId, attach);
+        return attach;
+    }
 
     function drag(event: DragEvent, id: string): void {
         event.dataTransfer?.setData(DRAG, id);
+        TabDrag.shared.start(id);
     }
+
+    // The row can go away in the middle of a drag, and then hears nothing of its end.
+    onDestroy(() => TabDrag.shared.end());
 
     function dragOver(event: DragEvent): void {
         if (event.dataTransfer?.types.includes(DRAG)) event.preventDefault();
@@ -42,6 +84,7 @@
         const from = event.dataTransfer?.getData(DRAG);
         if (!from) return;
         event.preventDefault();
+        TabDrag.shared.end();
         void tabs.move(from, id);
     }
 </script>
@@ -71,10 +114,15 @@
                 : undefined,
         )}
         <div
-            class="slot"
+            class={["slot", { lifted: lifted === tab.id }]}
             role="presentation"
-            draggable="true"
+            data-tab-slot={tab.id}
+            draggable={mouse ? "true" : "false"}
+            {@attach menu(tab.id)}
+            onpointerenter={pointed}
+            onpointerdown={pointed}
             ondragstart={(event) => drag(event, tab.id)}
+            ondragend={() => TabDrag.shared.end()}
             ondragover={dragOver}
             ondrop={(event) => drop(event, tab.id)}
         >
@@ -83,6 +131,11 @@
                 label={TabLook.label(target)}
                 selected={tab.id === $tabState.activeId}
                 pinned={tab.pinned}
+                side={tab.id === $tabState.split?.left
+                    ? "left"
+                    : tab.id === $tabState.split?.right
+                      ? "right"
+                      : undefined}
                 onunpin={() => tabs.pin(tab.id, false)}
                 tabindex={tab.id === $tabState.activeId ? 0 : -1}
                 title={notebook
@@ -94,12 +147,6 @@
                 onselect={() => tabs.select(tab.id)}
                 onclose={() => tabs.close(tab.id)}
                 onauxclick={(event) => event.button === 1 && void tabs.close(tab.id)}
-                oncontextmenu={(event) =>
-                    services.overlays.contextMenu.open(
-                        event,
-                        TabLook.label(target),
-                        new MenuBuilder(services).for({ kind: "tab", tabId: tab.id }),
-                    )}
             />
         </div>
     {/each}
@@ -118,5 +165,12 @@
         display: flex;
         flex: none;
         min-width: 0;
+        /* An iPad would show its own menu for a held finger. */
+        -webkit-touch-callout: none;
+    }
+
+    .lifted {
+        border-radius: var(--radius-row);
+        background: var(--color-hair);
     }
 </style>

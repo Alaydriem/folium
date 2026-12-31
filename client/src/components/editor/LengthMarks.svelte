@@ -11,8 +11,10 @@
         // The lines of the note at two heights of the window.
         lines: (top: number, bottom: number) => [number, number] | null;
         onheading: (heading: NoteHeadingLine) => void;
+        // False while the note is beside the one in use, which then has the keys.
+        active?: boolean;
     }
-    let { outline, scroller, lines, onheading }: Props = $props();
+    let { outline, scroller, lines, onheading, active = true }: Props = $props();
 
     // How long the pointer rests before the list opens, and may be away before it closes.
     const REST = 120;
@@ -116,7 +118,7 @@
 
     // A list that the pointer opened has no focus, so the key is taken on its way down.
     function escape(event: KeyboardEvent): void {
-        if (event.key !== "Escape" || !open || !outline.headings.length) return;
+        if (event.key !== "Escape" || !active || !open || !outline.headings.length) return;
         event.preventDefault();
         event.stopPropagation();
         const held = root?.contains(document.activeElement);

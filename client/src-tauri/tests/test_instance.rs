@@ -30,7 +30,8 @@ fn a_name_that_could_leave_its_folder_is_refused() {
 
 #[test]
 fn the_port_stands_after_the_arguments_of_the_window() {
-    let made = TestInstance::browser_arguments("--proxy-server=a", OsStr::new("9341"));
+    let made =
+        TestInstance::browser_arguments("--proxy-server=a", OsStr::new("9341"), OsStr::new(""));
     assert_eq!(
         made.as_deref(),
         Some(
@@ -41,6 +42,18 @@ fn the_port_stands_after_the_arguments_of_the_window() {
 
 #[test]
 fn a_port_that_holds_another_argument_is_refused() {
-    let made = TestInstance::browser_arguments("", OsStr::new("9341 --no-sandbox"));
+    let made = TestInstance::browser_arguments("", OsStr::new("9341 --no-sandbox"), OsStr::new(""));
     assert_eq!(made, None);
+}
+
+#[test]
+fn only_the_switches_of_the_probe_can_come_along() {
+    let made = |also| TestInstance::browser_arguments("", OsStr::new("9341"), OsStr::new(also));
+    assert!(
+        made("--no-proxy-server")
+            .unwrap()
+            .ends_with(" --no-proxy-server")
+    );
+    assert_eq!(made("--no-sandbox"), None);
+    assert_eq!(made("--no-proxy-server --no-sandbox"), None);
 }

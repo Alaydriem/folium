@@ -34,6 +34,7 @@
         // The note in the middle. Without it, the whole repo shows.
         path?: string;
         active?: boolean;
+        shown?: boolean;
         // The name of the repo, for the path of the map.
         name?: string;
         // Shows the folder colors and the notes with no links. For the graph of the whole repo.
@@ -76,6 +77,7 @@
         overlays,
         path,
         active = true,
+        shown: onScreen = true,
         name = "All folders",
         legend = false,
         onopen,
@@ -606,7 +608,7 @@
         canvas?.draw();
     });
 
-    $effect(() => canvas?.setActive(active));
+    $effect(() => canvas?.setActive(onScreen));
 
     $effect(() => {
         void shown;

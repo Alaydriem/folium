@@ -307,7 +307,7 @@ export class AddFilesFlow {
         await s.view("Graph");
         await refused("a drop on the graph", s.page.locator("div.pane canvas:visible").first());
 
-        await (await s.row("Artifacts/Home/Colour mixer.html")).click({ modifiers: ["Control"] });
+        await (await s.row("Artifacts/Home/Colour mixer.html")).click({ button: "middle" });
         const frame = s.page.locator("iframe:visible").last();
         await frame.waitFor();
         await s.page.waitForTimeout(800);

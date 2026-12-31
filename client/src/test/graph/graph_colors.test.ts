@@ -74,8 +74,8 @@ describe("graph colors", () => {
         const notes = [node("Beds", "North"), node("Notes", "Soup"), node("Seasons", "Autumn")];
         const look = new RepoLook({
             folders: {
-                Beds: { icon: null, color: "Leaf" },
-                Seasons: { icon: null, color: "Sun" },
+                Beds: { icon: null, color: "Leaf", hidden: false },
+                Seasons: { icon: null, color: "Sun", hidden: false },
             },
             pins: [],
             covers: {},

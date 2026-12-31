@@ -1,3 +1,4 @@
+import type { TreeLine } from "../../components/shell/TreeLine";
 import type { TreeEntry } from "../../js/bindings/TreeEntry";
 
 /** Made-up entries of a garden notebook. */
@@ -8,6 +9,12 @@ export class PlantedEntries {
             const name = `bed ${String(at + 1).padStart(2, "0")}.md`;
             return folder ? `${folder}/${name}` : name;
         });
+    }
+
+    // The rows in the order of the entries, so that a folder can stand between two files, which
+    // the list itself never does.
+    static asPlanted(entries: TreeEntry[], lines: TreeLine[]): TreeLine[] {
+        return entries.map((entry) => lines.find((line) => line.entry.path === entry.path)!);
     }
 
     // Entries in the order of the paths. A path that ends in "/" is a folder, and a folder

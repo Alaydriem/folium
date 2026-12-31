@@ -1,6 +1,7 @@
 import { warn } from "@charlesportwoodii/tauri-plugin-curia";
 import { get, writable, type Readable, type Writable } from "svelte/store";
 import type { FlushRegistry } from "../../components/shell/FlushRegistry";
+import type { TabSplit } from "../../components/shell/TabSplit";
 import { TabState } from "../../components/shell/TabState";
 import type { TabsState } from "../../components/shell/TabsState";
 import type { TabTarget } from "../../components/shell/TabTarget";
@@ -16,11 +17,14 @@ export class TabManager {
     static readonly ALIVE = 8;
 
     private static readonly KEY = "tabs";
+    // Neither side gets narrower than this part of the width.
+    private static readonly LEAST_SHARE = 0.25;
 
     private readonly store: Writable<TabsState> = writable({
         tabs: [],
         activeId: null,
         alive: [],
+        split: null,
     });
     public readonly state: Readable<TabsState> = { subscribe: this.store.subscribe };
 
@@ -35,6 +39,20 @@ export class TabManager {
         private readonly onSaveFailed: () => void,
     ) {}
 
+    // The tabs on screen, from left to right.
+    static shownIds({ split, activeId }: TabsState): string[] {
+        if (split) return [split.left, split.right];
+        return activeId ? [activeId] : [];
+    }
+
+    // False for the tab in use, and for a second tab of its file, while there is no split.
+    static canStandBeside({ tabs, activeId, split }: TabsState, id: string): boolean {
+        if (split) return true;
+        const target = (of: string | null) => TabState.target(tabs.find((tab) => tab.id === of));
+        const used = target(activeId);
+        return id !== activeId && !(used && TabState.same(used, target(id)));
+    }
+
     activeTab(): TabState | null {
         const { tabs, activeId } = get(this.store);
         return tabs.find((tab) => tab.id === activeId) ?? null;
@@ -48,7 +66,9 @@ export class TabManager {
                 (tab) => new TabState(tab.id, tab.history, tab.index, tab.pinned),
             );
             const active = kept.activeId;
-            this.store.set({ tabs, activeId: active, alive: active ? [active] : [] });
+            const split = this.restored(tabs, active, kept.split);
+            const alive = this.onScreen(active, split);
+            this.store.set({ tabs, activeId: active, alive, split });
         });
     }
 
@@ -91,6 +111,67 @@ export class TabManager {
             const history = [...active.history.slice(0, kept), target];
             await this.replace(new TabState(active.id, history, history.length - 1, active.pinned));
         });
+    }
+
+    // Puts the target on screen next to the active tab, and uses it. It takes the named side, or
+    // else the one that is not in use.
+    beside(target: TabTarget, side?: "left" | "right"): Promise<void> {
+        this.opened.forEach((listener) => listener(target));
+        this.told();
+        return this.run(async () => {
+            const { tabs } = get(this.store);
+            const open = tabs.find((tab) => TabState.same(TabState.target(tab), target));
+            const tab = open ?? new TabState(this.newId(), [target]);
+            await this.pair(open ? tabs : [...tabs, tab], tab.id, side);
+        });
+    }
+
+    besideTab(tabId: string, side?: "left" | "right"): Promise<void> {
+        this.told();
+        return this.run(async () => {
+            const { tabs } = get(this.store);
+            if (tabs.some((tab) => tab.id === tabId)) await this.pair(tabs, tabId, side);
+        });
+    }
+
+    // A drag puts any tab on a side, also the one in use, which the menu does not.
+    dragBeside(tabId: string, side: "left" | "right"): Promise<void> {
+        this.told();
+        return this.run(async () => {
+            const { tabs } = get(this.store);
+            if (tabs.some((tab) => tab.id === tabId)) await this.dropped(tabs, tabId, side);
+        });
+    }
+
+    // As `dragBeside`, for a dragged file. The tab in use comes before another one of the file.
+    dragFileBeside(target: TabTarget, side: "left" | "right"): Promise<void> {
+        this.opened.forEach((listener) => listener(target));
+        this.told();
+        return this.run(async () => {
+            const { tabs } = get(this.store);
+            const shows = (tab: TabState) => TabState.same(TabState.target(tab), target);
+            const active = this.activeTab();
+            const open = active && shows(active) ? active : tabs.find(shows);
+            const tab = open ?? new TabState(this.newId(), [target]);
+            await this.dropped(open ? tabs : [...tabs, tab], tab.id, side);
+        });
+    }
+
+    // Both tabs stay open, and the one in use stays on screen.
+    endSplit(): Promise<void> {
+        return this.run(async () => {
+            const { tabs, activeId } = get(this.store);
+            await this.apply(tabs, activeId, null);
+        });
+    }
+
+    // Moves the line between the sides. `done` says that it came to rest, so it is kept.
+    share(share: number, done: boolean): void {
+        const { split } = get(this.store);
+        if (!split) return;
+        const next = { ...split, share: this.held(share) };
+        this.store.update((state) => ({ ...state, split: next }));
+        if (done) this.persist();
     }
 
     // Puts a target where the tab is now, and keeps the places before and after it. The chosen
@@ -188,13 +269,15 @@ export class TabManager {
 
     close(id: string): Promise<boolean> {
         return this.run(async () => {
-            const { tabs, activeId } = get(this.store);
+            const { tabs, activeId, split } = get(this.store);
             const at = tabs.findIndex((tab) => tab.id === id);
             if (at < 0 || tabs[at].pinned || !(await this.saveScreen(id))) return false;
             if (TabState.target(tabs[at])) this.closed.push({ tab: tabs[at], at });
             const rest = tabs.filter((tab) => tab.id !== id);
             const neighbor = rest[Math.min(at, rest.length - 1)]?.id ?? null;
-            await this.apply(rest, activeId === id ? neighbor : activeId);
+            // The other side of a pair is on screen already, so it comes before the neighbor.
+            const other = split && (split.left === id ? split.right : split.left);
+            await this.apply(rest, activeId === id ? (other ?? neighbor) : activeId);
             return true;
         });
     }
@@ -255,15 +338,21 @@ export class TabManager {
                     ? [new TabState(tab.id, history, history.length - 1, tab.pinned)]
                     : [];
             };
-            const { tabs, activeId } = get(this.store);
+            const { tabs, activeId, split } = get(this.store);
             this.closed = this.closed.flatMap(({ tab, at }) =>
                 trimmed(tab).map((left) => ({ tab: left, at })),
             );
             const rest = tabs.flatMap(trimmed);
-            const active = rest.some((tab) => tab.id === activeId)
-                ? activeId
-                : (rest[0]?.id ?? null);
-            await this.apply(rest, active);
+            const sides = split ? [split.left, split.right] : [];
+            // A side that loses the screen it shows ends the pair, also when its tab stays.
+            const lost = tabs.some((tab) => {
+                const at = TabState.target(tab);
+                return sides.includes(tab.id) && !!at && !kept(at);
+            });
+            const stays = (id: string | null | undefined) => rest.some((tab) => tab.id === id);
+            const other = sides.find((id) => id !== activeId && stays(id));
+            const active = stays(activeId) ? activeId : (other ?? rest[0]?.id ?? null);
+            await this.apply(rest, active, lost ? null : undefined);
         });
     }
 
@@ -293,20 +382,114 @@ export class TabManager {
         );
     }
 
-    private async apply(tabs: TabState[], activeId: string | null): Promise<void> {
+    // Puts the tab in a side of the pair, or makes a pair of it and the active tab.
+    private async pair(tabs: TabState[], id: string, side?: "left" | "right"): Promise<void> {
+        const { activeId, split } = get(this.store);
+        if (!activeId) return this.apply(tabs, id);
+        // A tab of a file that is on screen already stands for that side.
+        const wanted =
+            [split?.left, split?.right, activeId].find(
+                (shown) => shown && this.sameScreen(tabs, shown, id),
+            ) ?? id;
+        // The tab in use moves only between the sides of a split.
+        if (wanted === activeId && !(split && side && split[side] !== wanted)) return;
+        const free = split && activeId === split.right ? "left" : "right";
+        const at = side ?? free;
+        const over = at === "left" ? "right" : "left";
+        const next: TabSplit = split
+            ? { ...split, [at]: wanted }
+            : { left: activeId, right: activeId, share: 0.5, [at]: wanted };
+        // A tab that changes its side leaves its old one to the tab that it takes the place of.
+        if (split?.[over] === wanted) next[over] = split[at];
+        await this.apply(tabs, wanted, next);
+    }
+
+    // Without a split, what is in use has no tab to stand beside, so its neighbor in the row
+    // takes the other side, or else a new empty tab, which is then in use. The same with no tab
+    // open.
+    private async dropped(tabs: TabState[], id: string, side: "left" | "right"): Promise<void> {
+        const { activeId, split } = get(this.store);
+        const used = !activeId || id === activeId || this.sameScreen(tabs, id, activeId);
+        if (split || !used) return this.pair(tabs, id, side);
+        const at = tabs.findIndex((tab) => tab.id === id);
+        const near = [...tabs.slice(0, at).reverse(), ...tabs.slice(at + 1)];
+        const beside = near.find((tab) => !this.sameScreen(tabs, tab.id, id));
+        const other = beside ?? new TabState(this.newId());
+        const next: TabSplit =
+            side === "left"
+                ? { left: id, right: other.id, share: 0.5 }
+                : { left: other.id, right: id, share: 0.5 };
+        await this.apply(beside ? tabs : [...tabs, other], beside ? id : other.id, next);
+    }
+
+    // The pair after `activeId` comes into use. A tab outside the pair takes the side in use.
+    private fit(tabs: TabState[], activeId: string | null): TabSplit | null {
+        const { split, activeId: used } = get(this.store);
         const exists = (id: string) => tabs.some((tab) => tab.id === id);
-        const used = activeId ? [activeId] : [];
+        if (!split || !activeId || !exists(split.left) || !exists(split.right)) return null;
+        if (activeId === split.left || activeId === split.right) return split;
+        let side: "left" | "right" = used === split.right ? "right" : "left";
+        const over = side === "left" ? "right" : "left";
+        // A second tab of the file in the other side goes there, not beside it.
+        if (this.sameScreen(tabs, split[over], activeId)) side = over;
+        return { ...split, [side]: activeId };
+    }
+
+    private restored(
+        tabs: TabState[],
+        activeId: string | null,
+        split: TabSplit | null | undefined,
+    ): TabSplit | null {
+        if (!split || split.left === split.right) return null;
+        const { left, right } = split;
+        const there = [left, right].every((id) => tabs.some((tab) => tab.id === id));
+        if (!there || (activeId !== left && activeId !== right)) return null;
+        return { left, right, share: this.held(split.share) };
+    }
+
+    private held(share: number): number {
+        return Math.min(1 - TabManager.LEAST_SHARE, Math.max(TabManager.LEAST_SHARE, share));
+    }
+
+    private sameScreen(tabs: TabState[], a: string, b: string): boolean {
+        const target = (id: string) => TabState.target(tabs.find((tab) => tab.id === id));
+        const first = target(a);
+        return !!first && TabState.same(first, target(b));
+    }
+
+    // `wanted` is the pair to have. Without it the pair of now is made to fit the active tab.
+    private async apply(
+        tabs: TabState[],
+        activeId: string | null,
+        wanted?: TabSplit | null,
+    ): Promise<void> {
+        const exists = (id: string) => tabs.some((tab) => tab.id === id);
+        let split = wanted === undefined ? this.fit(tabs, activeId) : wanted;
+        // One file never stands on both sides: that would be two editors of it.
+        if (split && this.sameScreen(tabs, split.left, split.right)) split = null;
+        const used = this.onScreen(activeId, split);
         const alive = [
             ...used,
-            ...get(this.store).alive.filter((id) => id !== activeId && exists(id)),
+            ...get(this.store).alive.filter((id) => !used.includes(id) && exists(id)),
         ];
-        for (let at = alive.length - 1; at > 0 && alive.length > TabManager.ALIVE; at -= 1) {
+        const first = Math.max(used.length, 1);
+        for (let at = alive.length - 1; at >= first && alive.length > TabManager.ALIVE; at -= 1) {
             if (await this.saveScreen(alive[at])) alive.splice(at, 1);
         }
         // Pinned tabs stand first, each group in its own order.
         const ordered = [...tabs.filter((tab) => tab.pinned), ...tabs.filter((tab) => !tab.pinned)];
-        this.store.set({ tabs: ordered, activeId, alive });
+        // The line can move while a screen saves.
+        const share = get(this.store).split?.share;
+        if (split && share !== undefined) split = { ...split, share };
+        this.store.set({ tabs: ordered, activeId, alive, split });
         this.persist();
+    }
+
+    // The tabs on screen, the one in use first, as the order of use has them.
+    private onScreen(activeId: string | null, split: TabSplit | null): string[] {
+        if (!activeId) return [];
+        if (!split) return [activeId];
+        return [activeId, activeId === split.left ? split.right : split.left];
     }
 
     private async saveScreen(tabId: string): Promise<boolean> {
@@ -320,11 +503,11 @@ export class TabManager {
     }
 
     private persist(): void {
-        const { tabs, activeId } = get(this.store);
+        const { tabs, activeId, split } = get(this.store);
         this.writes = this.writes.then(async () => {
             try {
                 const store = await AppStore.load();
-                await store.set(TabManager.KEY, { tabs, activeId });
+                await store.set(TabManager.KEY, { tabs, activeId, split });
                 await store.save();
             } catch (error) {
                 await warn("the open tabs were not saved", { error: String(error) });

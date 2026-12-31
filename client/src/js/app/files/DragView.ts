@@ -4,6 +4,8 @@ import type { TreeEntry } from "../../bindings";
 export interface DragView {
     repoId: string;
     entry: TreeEntry;
+    // How many rows go with it, this one too.
+    count: number;
     // The folder that a drop moves into: null for the top, undefined where a drop does nothing.
     to: string | null | undefined;
     x: number;

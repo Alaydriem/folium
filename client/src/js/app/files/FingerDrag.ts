@@ -46,7 +46,9 @@ export class FingerDrag implements Lift {
         if (!this.lifted || !this.point) return this.cancel();
         this.lifted = false;
         const entry = this.list.entry(this.path);
-        if (this.over === "bar" && entry) {
+        if (TreeDrag.shared.put(this.point.x, this.point.y)) {
+            this.list.put();
+        } else if (this.over === "bar" && entry) {
             this.list.put();
             MoveRequests.shared.ask({ repoId: this.list.repoId, entries: [entry] });
         } else {

@@ -38,8 +38,7 @@ export class QuickFlow {
         }
         let opens = 0;
         const open = async (relative, newTab) => {
-            const modifiers = newTab ? ["Control"] : [];
-            await (await s.row(relative)).click({ modifiers });
+            await (await s.row(relative)).click({ button: newTab ? "middle" : "left" });
         };
         const check = async (after) => {
             let fault = "";

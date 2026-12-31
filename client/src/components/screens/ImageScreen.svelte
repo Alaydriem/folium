@@ -10,6 +10,7 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
         set?: string;
     }
     let { repoId, path, set, active }: Props = $props();

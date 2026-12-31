@@ -106,7 +106,7 @@ export class ExternalContentFlow {
         await s.editor().click();
         await s.page.keyboard.press("Control+End");
         await s.page.keyboard.type(`\n${TYPED}`);
-        await (await s.row(PAGE)).click({ modifiers: ["Control"] });
+        await (await s.row(PAGE)).click({ button: "middle" });
         await this.openPage(s);
         const size = await this.size(s);
 

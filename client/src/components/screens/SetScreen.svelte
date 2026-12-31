@@ -32,8 +32,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     const services = ShellContext.use();
     const phone = PhoneContext.find();
@@ -87,14 +88,14 @@
     $effect(() => {
         void coverChanged;
         const wanted = coverWanted;
-        if (active && wanted) untrack(() => manager.wanted(wanted));
+        if (onScreen && wanted) untrack(() => manager.wanted(wanted));
     });
 
     // A new number makes the frame of the cover load again.
     let version = $state(0);
     let stale = $state(false);
     $effect(() => {
-        if (active && stale) {
+        if (onScreen && stale) {
             stale = false;
             version += 1;
         }
@@ -136,7 +137,7 @@
 
     // Back to where the person was, or for a new search to the first file that it found.
     $effect(() => {
-        if (!active || !body || $listState !== "ready" || !set) return;
+        if (!onScreen || !body || $listState !== "ready" || !set) return;
         void $found;
         void tick().then(() => {
             const kept = SetPlaces.scroll(key);
@@ -293,7 +294,12 @@
                 <div class="cover">
                     {#if cover.kind === "Artifact"}
                         {#key `${cover.path}\n${version}`}
-                            <ArtifactFrame repoId={repo} path={cover.path} mode="tab" {active} />
+                            <ArtifactFrame
+                                repoId={repo}
+                                path={cover.path}
+                                mode="tab"
+                                active={onScreen}
+                            />
                         {/key}
                     {:else if cover.kind === "Image" && cover.preview}
                         <img src={cover.preview} alt={TabLook.name(cover.path)} />

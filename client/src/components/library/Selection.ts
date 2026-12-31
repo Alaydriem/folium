@@ -17,6 +17,19 @@ export class Selection {
         });
     }
 
+    // A row of cards starts here, though this one is not picked.
+    start(path: string): void {
+        this.last = path;
+    }
+
+    drop(paths: Iterable<string>): void {
+        this.store.update((picked) => {
+            const next = new Set(picked);
+            for (const path of paths) next.delete(path);
+            return next;
+        });
+    }
+
     // Picks every card from the last one to this one.
     extend(shown: string[], path: string): void {
         const from = this.last === null ? -1 : shown.indexOf(this.last);

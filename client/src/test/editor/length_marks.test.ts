@@ -110,6 +110,20 @@ describe("the list of the length marks", () => {
         await fireEvent.keyDown(text, { key: "Escape" });
         expect(other).toHaveBeenCalledOnce();
     });
+
+    it("leaves Escape to the other side while its note is not in use", async () => {
+        const lines = () => [1, 2] as [number, number];
+        const props = { outline, scroller: page(96).scroller, lines, onheading: () => {} };
+        render(LengthMarks, { ...props, active: false });
+        await waitFor(() => expect(marks()).not.toBeNull());
+        await fireEvent.pointerEnter(document.querySelector(".length-marks")!);
+        await screen.findByRole("menu", { name: "Headings" });
+
+        const unused = await fireEvent.keyDown(document.body, { key: "Escape" });
+
+        expect(unused).toBe(true);
+        expect(screen.getByRole("menu", { name: "Headings" })).toBeInTheDocument();
+    });
 });
 
 describe("the present heading of the length marks", () => {

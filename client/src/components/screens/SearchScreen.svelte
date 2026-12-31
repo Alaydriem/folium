@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
-    import { derived, get, writable } from "svelte/store";
+    import { derived, get, readable, writable } from "svelte/store";
     import { FileActions } from "../../js/app/FileActions";
     import { MenuBuilder } from "../../js/app/MenuBuilder";
     import { SearchManager } from "../../js/app/SearchManager";
@@ -19,6 +19,8 @@
     import RepoTile from "../look/parts/RepoTile.svelte";
     import RoundButton from "../look/parts/RoundButton.svelte";
     import { RepoDye } from "../repos/RepoDye";
+    import { PhoneContext } from "../phone/PhoneContext";
+    import { PhoneMenus } from "../phone/PhoneMenus";
     import { HitEntry } from "../search/HitEntry";
     import { PlainHit } from "../search/PlainHit";
     import { SearchJumps } from "../search/SearchJumps";
@@ -36,6 +38,7 @@
     let { repoId, onclose }: Props = $props();
 
     const services = ShellContext.use();
+    const small = PhoneContext.find()?.small ?? readable(false);
     const { repos } = services.repos;
     const { shown: visible } = services.shown;
     const seed = SearchSeeds.take();
@@ -193,10 +196,11 @@
         onclose();
         const entry = entryOf(hit, get(trees));
         void services.tree.load(hit.repo_id);
+        const lines = new MenuBuilder(services).entry(hit.repo_id, entry);
         services.overlays.contextMenu.open(
             new MouseEvent("contextmenu", at),
             EntryLook.label(entry.name),
-            new MenuBuilder(services).entry(hit.repo_id, entry),
+            $small ? PhoneMenus.trim(lines) : lines,
         );
     }
 

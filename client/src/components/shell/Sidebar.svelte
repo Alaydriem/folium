@@ -10,6 +10,7 @@
     import { SetupText } from "../sync/SetupText";
     import { SyncReason } from "./SyncReason";
     import { TabState } from "./TabState";
+    import TreePickBar from "./TreePickBar.svelte";
 
     interface Props {
         // Called after a file was opened, so that a panel over the page can close.
@@ -184,6 +185,7 @@
         <p class="note">Add a notebook to see its files.</p>
     {:else}
         <NotebookList {services} inbox={inbox && several} {bring} {onopened} />
+        <TreePickBar compact />
     {/if}
 </SidePanel>
 

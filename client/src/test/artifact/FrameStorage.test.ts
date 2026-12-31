@@ -28,14 +28,18 @@ const ticketOf = (data: Record<string, string>) =>
 function load(name: string, path = PAGE, nested = false) {
     const post = vi.fn();
     const events = new EventTarget();
+    // What the script listens for, with the phase of each listener.
+    const heard: { type: string; listener: (event: unknown) => void; capture: unknown }[] = [];
     const top = {};
     const parent = { postMessage: post };
     const frame = {
         name,
         parent,
         top: nested ? top : parent,
-        addEventListener: (type: string, listener: () => void) =>
-            events.addEventListener(type, listener),
+        addEventListener: (type: string, listener: () => void, capture?: unknown) => {
+            heard.push({ type, listener, capture });
+            events.addEventListener(type, listener);
+        },
     } as unknown as Frame;
     new Function("window", "self", "location", script)(
         frame,
@@ -43,7 +47,7 @@ function load(name: string, path = PAGE, nested = false) {
         { hostname: "artifact.localhost", protocol: "http:", pathname: path },
     );
     const leave = () => events.dispatchEvent(new Event("beforeunload"));
-    return { frame, post, storage: frame.localStorage, leave };
+    return { frame, post, storage: frame.localStorage, leave, heard };
 }
 
 describe("the storage of an artifact frame", () => {
@@ -200,5 +204,34 @@ describe("the storage of an artifact frame", () => {
             expect.objectContaining({ page: "/token/other.html" }),
             "*",
         );
+    });
+});
+
+describe("a press in an artifact frame", () => {
+    const listener = (heard: ReturnType<typeof load>["heard"]) =>
+        heard.filter((one) => one.type === "pointerdown");
+
+    it("tells the app of it, before the page can stop it, and of nothing else", () => {
+        const { heard, post } = load("");
+        const [press] = listener(heard);
+
+        expect(press.capture).toBe(true);
+        press.listener({ isTrusted: true, clientX: 4, key: "secret" });
+
+        expect(post.mock.calls).toEqual([[{ folium: "press" }, "*"]]);
+    });
+
+    it("says nothing of a press that a script made", () => {
+        const { heard, post } = load("");
+
+        listener(heard)[0].listener({ isTrusted: false });
+
+        expect(post).not.toHaveBeenCalled();
+    });
+
+    it("says nothing from a frame inside a frame", () => {
+        const { heard } = load("", PAGE, true);
+
+        expect(listener(heard)).toHaveLength(0);
     });
 });

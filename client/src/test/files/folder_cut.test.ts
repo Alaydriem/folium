@@ -33,7 +33,8 @@ describe("the cut of a big folder", () => {
         const all = [files[0], "Beds/early/", ...files.slice(1, 10), "Beds/middle/"];
         all.push(...files.slice(10), "Beds/late/");
 
-        const rows = FolderCut.rows(lines(all, ["Beds"]), none, null);
+        const mixed = PlantedEntries.asPlanted(PlantedEntries.of(all), lines(all, ["Beds"]));
+        const rows = FolderCut.rows(mixed, none, null);
 
         expect(shown(rows)).toEqual([
             "Beds",

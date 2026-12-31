@@ -7,8 +7,12 @@ import type { TreeLine } from "../../components/shell/TreeLine";
 import { TabState } from "../../components/shell/TabState";
 import type { TreeEntry } from "../bindings";
 import type { Api } from "./services/Api";
+import { FileOrder } from "./files/FileOrder";
+import type { FileOrderChoice } from "./files/FileOrderChoice";
 import { FolderCut } from "./files/FolderCut";
+import { HiddenFolders } from "./files/HiddenFolders";
 import { OtherFiles } from "./files/OtherFiles";
+import { TreePicks } from "./files/TreePicks";
 import type { ApiEvents } from "./services/ApiEvents";
 import { AppStore } from "./services/AppStore";
 import type { TabManager } from "./TabManager";
@@ -28,6 +32,11 @@ export class TreeManager {
 
     // The folders whose files that Folium cannot open show.
     readonly others = new OtherFiles();
+
+    // The hidden folders that show for now.
+    readonly hidden = new HiddenFolders();
+
+    readonly picks = new TreePicks();
 
     // A row that the file list brings into view when it has it, and then sets back to `null`.
     readonly brought: Writable<{ repoId: string; path: string } | null> = writable(null);
@@ -117,24 +126,29 @@ export class TreeManager {
         if (kept.length < open.length) this.keep(repoId, kept);
     }
 
-    // Opens every folder above the path.
+    // Opens every folder above the path. A hidden folder on the way shows.
     expandTo(repoId: string, path: string): void {
         const parts = path.split("/").slice(0, -1);
         parts.forEach((_, at) => this.toggle(repoId, parts.slice(0, at + 1).join("/"), true));
+        this.hidden.revealTo(repoId, path);
     }
 
     // The rows that show: every entry whose folders are all open. A folder counts the notes, the
     // artifacts and the text files below it. A file that Folium cannot open shows only in the
-    // folders of `others`.
+    // folders of `others`, and a folder of `hidden` only when it is in `revealed`. The entries of
+    // each folder are in the order of `order`.
     static lines(
         entries: TreeEntry[],
         open: Iterable<string>,
         others: Iterable<string> = [],
+        hidden: ReadonlySet<string> = new Set(),
+        revealed: ReadonlySet<string> = new Set(),
+        order: FileOrderChoice = "name",
     ): TreeLine[] {
         const folders = new Set(open);
         const showing = new Set(others);
         const children = new Map<string, TreeEntry[]>();
-        for (const entry of entries) {
+        for (const entry of FileOrder.sorted(entries, order)) {
             const parent = FolderCut.parent(entry.path);
             if (entry.kind === "Other" && !showing.has(parent)) continue;
             const list = children.get(parent);
@@ -144,7 +158,7 @@ export class TreeManager {
         const counts = TreeManager.counts(entries);
         const lines: TreeLine[] = [];
         const add = (parent: string, depth: number) => {
-            const list = children.get(parent) ?? [];
+            const list = HiddenFolders.arrange(children.get(parent) ?? [], hidden, revealed);
             list.forEach((entry, at) => {
                 const isOpen = entry.kind === "Folder" && folders.has(entry.path);
                 lines.push({
@@ -206,6 +220,7 @@ export class TreeManager {
                 throw error;
             }
             this.others.rename(repoId, from, to);
+            this.hidden.rename(repoId, from, to);
             await this.load(repoId);
             await this.tabs.rename(repoId, from, to);
             this.forget(repoId, from);
@@ -239,6 +254,8 @@ export class TreeManager {
 
     private restore(): Promise<void> {
         this.restoring ??= (async () => {
+            // The first rows are drawn in the kept order.
+            await FileOrder.kept();
             const store = await AppStore.load();
             const kept = await store.get<Record<string, string[]>>(TreeManager.KEY);
             if (kept) this.openStore.update((all) => ({ ...kept, ...all }));

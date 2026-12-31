@@ -35,6 +35,11 @@ export class ScreenContext {
         return context;
     }
 
+    // The tab of this screen, which in a split need not be the one in use.
+    get tabId(): string {
+        return this.scope().tabId;
+    }
+
     // `flush` saves what the screen holds. The window waits for it before the screen goes away,
     // and before a rename, a move, a delete or a close. A rejection stops that action.
     onFlush(flush: () => Promise<void>): void {

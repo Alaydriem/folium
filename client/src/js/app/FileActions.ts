@@ -39,6 +39,27 @@ export class FileActions {
         );
     }
 
+    async openBeside(repoId: string, entry: TreeEntry): Promise<void> {
+        const target = this.beside(repoId, entry);
+        if (target) await this.services.tabs.beside(target);
+    }
+
+    // For a file that is dragged to an edge of the page.
+    async dragBeside(
+        repoId: string,
+        entry: Pick<TreeEntry, "kind" | "path">,
+        side: "left" | "right",
+    ): Promise<void> {
+        const target = this.beside(repoId, entry);
+        if (target) await this.services.tabs.dragFileBeside(target, side);
+    }
+
+    // Null for a file that cannot stand on a side.
+    private beside(repoId: string, entry: Pick<TreeEntry, "kind" | "path">): TabTarget | null {
+        const kind = TargetKinds.of(entry.kind);
+        return kind ? { kind, repoId, path: entry.path } : null;
+    }
+
     async copyLink(repoId: string, entry: TreeEntry): Promise<void> {
         const note = entry.kind === "Note";
         const entries = get(this.services.tree.trees)[repoId]?.entries ?? [];
@@ -81,6 +102,19 @@ export class FileActions {
                 this.services.overlays.toast.show(why);
             }
         });
+    }
+
+    // The list says that the folder is hidden and has a way back, also after the Undo is gone.
+    async setHidden(repoId: string, folder: string, hidden: boolean): Promise<void> {
+        const change = (to: boolean) =>
+            this.attempt("Could not change the folder.", repoId, async () => {
+                if (to) this.services.tree.hidden.conceal(repoId, [folder]);
+                await this.services.looks.setHidden(repoId, folder, to);
+                if (hidden && to) {
+                    this.undoable("Hidden from the list", () => change(false));
+                }
+            });
+        await change(hidden);
     }
 
     async markSet(repoId: string, folder: string, marked: boolean): Promise<void> {
@@ -315,7 +349,7 @@ export class FileActions {
         const going = picked.filter((entry) => FileActions.canMove(entry.path, folder));
         if (going.length === 0 || !(await this.saved(repoId))) return false;
         let moved = false;
-        const many = FileActions.artifacts(going.length);
+        const many = MovedText.count(going.length, held?.word);
         await this.attempt(`Could not move ${many}.`, repoId, async () => {
             const tree = await this.services.api.listTree(repoId);
             if (!FileActions.holds(tree, folder, missing)) {
@@ -412,13 +446,13 @@ export class FileActions {
             ).size;
             // One file is said as a move of one.
             const several = going.length === 1 ? undefined : done.length;
-            const said = [MovedText.moved(folder, notes, several)];
+            const said = [MovedText.moved(folder, notes, several, held?.word)];
             if (failed > 0) said.push(`${failed} could not be moved.`);
             if (inUse > 0) said.push(`${inUse} stayed because the name is in use.`);
             const message = said.join(" ");
             moved = true;
             await this.services.folderUses.used(repoId, folder ?? "");
-            this.undoable(message, () => this.backAll(repoId, done));
+            this.undoable(message, () => this.backAll(repoId, done, held?.word));
         });
         return moved;
     }
@@ -443,7 +477,8 @@ export class FileActions {
         }
         let deleted = false;
         const going = parts.flatMap((part) => part.going);
-        const many = FileActions.artifacts(going.length);
+        const word = parts[0].held?.word;
+        const many = MovedText.count(going.length, word);
         await this.attempt(`Could not delete ${many}.`, parts[0].repoId, async () => {
             const read: ((typeof parts)[number] & { tree: TreeEntry[] })[] = [];
             let notes = 0;
@@ -477,7 +512,7 @@ export class FileActions {
                               inside,
                           )
                         : `Delete ${many}${files}?`,
-                body: `${links}You can bring the ${one ? "artifact" : "artifacts"} back for 30 days.`,
+                body: `${links}You can bring the ${word ?? "artifact"}${one ? "" : "s"} back for 30 days.`,
                 action: `Delete ${many}`,
                 cancel: one ? "Keep it" : "Keep them",
                 danger: true,
@@ -511,8 +546,8 @@ export class FileActions {
             }
             const failed = going.length - items.length;
             const rest = failed ? `. ${failed} could not be deleted.` : "";
-            this.undoable(`Deleted ${FileActions.artifacts(items.length)}${rest}`, () =>
-                this.restoreAll(items),
+            this.undoable(`Deleted ${MovedText.count(items.length, word)}${rest}`, () =>
+                this.restoreAll(items, word),
             );
             deleted = true;
         });
@@ -841,10 +876,6 @@ export class FileActions {
         return entries.length === 1 ? "it" : "them";
     }
 
-    private static artifacts(count: number): string {
-        return count === 1 ? "1 artifact" : `${count} artifacts`;
-    }
-
     // The files that are the entries or inside them. `tree` is read for folders alone.
     private static filesOf(entries: TreeEntry[], tree: TreeEntry[]): TreeEntry[] {
         return entries.flatMap((entry) =>
@@ -988,6 +1019,7 @@ export class FileActions {
     private async backAll(
         repoId: string,
         done: { preview: RenamePreview; kind: TreeEntry["kind"] }[],
+        word?: string,
     ): Promise<void> {
         if (!(await this.saved(repoId))) return;
         await this.attempt("Could not undo.", repoId, async () => {
@@ -1031,13 +1063,16 @@ export class FileActions {
             const failed = done.length - back;
             if (failed > 0) {
                 this.services.overlays.toast.show(
-                    `Could not move ${FileActions.artifacts(failed)} back.`,
+                    `Could not move ${MovedText.count(failed, word)} back.`,
                 );
             }
         });
     }
 
-    private async restoreAll(items: { repoId: string; id: string; path: string }[]): Promise<void> {
+    private async restoreAll(
+        items: { repoId: string; id: string; path: string }[],
+        word?: string,
+    ): Promise<void> {
         let failed = 0;
         let renamed = 0;
         for (const { repoId, id, path } of items) {
@@ -1052,7 +1087,7 @@ export class FileActions {
             await this.services.tree.load(repoId);
         }
         const said: string[] = [];
-        if (failed > 0) said.push(`Could not bring ${FileActions.artifacts(failed)} back.`);
+        if (failed > 0) said.push(`Could not bring ${MovedText.count(failed, word)} back.`);
         if (renamed > 0) {
             const files = renamed === 1 ? "1 file" : `${renamed} files`;
             said.push(`${files} came back under another name.`);

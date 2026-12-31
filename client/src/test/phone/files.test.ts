@@ -135,6 +135,23 @@ describe("the files page of a phone", () => {
         expect(place()).toEqual({ view: "files" });
     });
 
+    it("hides a folder from its menu, and opens it from the pins", async () => {
+        await world.services.looks.start();
+        await world.api.setPin(shed, "Projects/Photos", true);
+        await open("Projects");
+        show();
+        await fireEvent.contextMenu(row("Photos"));
+        expect(labels()).toContain("Hide from the list");
+
+        await world.services.looks.setHidden(shed, "Projects/Photos", true);
+        expect(await screen.findByText("1 folder hidden")).toBeInTheDocument();
+        expect(screen.queryByRole("treeitem", { name: "Photos" })).toBeNull();
+
+        const pinned = within(screen.getByRole("group", { name: "Pinned" }));
+        await fireEvent.click(pinned.getByRole("button", { name: "Photos" }));
+        expect(await screen.findByRole("treeitem", { name: "Photos" })).toHaveClass("veiled");
+    });
+
     it("opens the menu of a row with a long press, and drags no row", async () => {
         await open("Projects");
         show();

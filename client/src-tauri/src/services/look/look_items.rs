@@ -62,6 +62,7 @@ impl LookItems {
             let look = FolderLook {
                 icon: Self::known(item, "icon"),
                 color: Self::known(item, "color"),
+                hidden: Self::known(item, "hidden").unwrap_or_default(),
             };
             Some((Self::inside(ItemFile::path_of(item)?)?, look))
         });
@@ -94,6 +95,9 @@ impl LookItems {
             }
             FolderLookChange::Color { path, color } => {
                 (path, "color", color.map(serde_json::to_value).transpose()?)
+            }
+            FolderLookChange::Hidden { path, hidden } => {
+                (path, "hidden", hidden.then_some(Value::Bool(true)))
             }
         };
         Self::put(&mut self.folders, &path, key, value);
@@ -148,12 +152,24 @@ impl LookItems {
     }
 
     // Takes away the pins and the sets of an entry and of all below it, and each set cover that
-    // was one of these files. False when there was none.
+    // was one of these files. A new folder with the name of a hidden one shows. False when there
+    // was none.
     pub fn deleted(&mut self, path: &RepoPath) -> bool {
         let before = self.pins.len() + self.sets.len();
         self.pins.retain(|item| !Self::is_below(item, path));
         self.sets.retain(|item| !Self::is_below(item, path));
         let mut changed = self.pins.len() + self.sets.len() < before;
+        for item in &mut self.folders {
+            if Self::is_below(item, path)
+                && let Some(item) = item.as_object_mut()
+            {
+                changed |= item.remove("hidden").is_some();
+            }
+        }
+        // An item that holds only its path says nothing any more.
+        self.folders.retain(|item| {
+            !Self::is_below(item, path) || item.as_object().is_none_or(|item| item.len() > 1)
+        });
         for item in self.sets.iter_mut().filter_map(Value::as_object_mut) {
             let gone = item
                 .get("cover")

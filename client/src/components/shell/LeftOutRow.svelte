@@ -3,7 +3,8 @@
     import PillButton from "../look/parts/PillButton.svelte";
 
     interface Props extends HTMLAttributes<HTMLDivElement> {
-        // The files of the folder that Folium cannot open.
+        // The files that Folium cannot open, or the hidden folders, of one folder.
+        kind: "file" | "folder";
         count: number;
         shown: boolean;
         depth: number;
@@ -11,24 +12,28 @@
         arrows?: boolean;
         ontoggle: () => void;
     }
-    let { count, shown, depth, arrows = false, ontoggle, ...rest }: Props = $props();
+    let { kind, count, shown, depth, arrows = false, ontoggle, ...rest }: Props = $props();
 
-    const files = $derived(count === 1 ? "file" : "files");
+    const things = $derived(`${count} ${kind}${count === 1 ? "" : "s"}`);
+    const words = $derived.by(() => {
+        if (kind === "folder") return shown ? things.replace(" ", " hidden ") : `${things} hidden`;
+        return shown ? things.replace(" ", " other ") : `${things} not shown`;
+    });
 </script>
 
-<div {...rest} class={["other-files", { arrows }]} style:--depth={depth} role="presentation">
-    <span>{shown ? `${count} other ${files}` : `${count} ${files} not shown`}</span>
+<div {...rest} class={["left-out", { arrows }]} style:--depth={depth} role="presentation">
+    <span>{words}</span>
     <PillButton
         kind="quiet"
         label={shown ? "Hide" : "Show"}
-        aria-label="{shown ? 'Hide' : 'Show'} {count} {files}"
+        aria-label="{shown ? 'Hide' : 'Show'} {things}"
         onclick={ontoggle}
     />
 </div>
 
 <style>
     /* As high as a row of a file, since the list counts its places in rows. */
-    .other-files {
+    .left-out {
         --indent: calc(
             min(var(--depth), 1) * var(--size-28) + max(var(--depth) - 1, 0) * var(--size-14)
         );
@@ -45,7 +50,7 @@
         white-space: nowrap;
     }
 
-    .other-files > :global(.pill) {
+    .left-out > :global(.pill) {
         min-width: var(--size-touch);
         height: var(--size-24);
         padding: 0 var(--size-8);
@@ -56,13 +61,13 @@
     }
 
     @media (pointer: coarse) {
-        .other-files {
+        .left-out {
             min-height: var(--size-touch);
         }
     }
 
     @container folium (max-width: 559.98px) {
-        .other-files {
+        .left-out {
             --indent: calc(
                 min(var(--depth), 1) * var(--size-36) + min(max(var(--depth) - 1, 0), 4) *
                     var(--size-18)
@@ -75,7 +80,7 @@
         }
 
         /* The room of the arrow, the icon and the gaps beside them. */
-        .other-files.arrows {
+        .left-out.arrows {
             --indent: calc(min(var(--depth), 5) * var(--size-18));
             padding-left: calc(
                 var(--size-18) + var(--indent) + var(--size-12) + var(--size-14) + var(--size-22) +
@@ -83,7 +88,7 @@
             );
         }
 
-        .other-files > :global(.pill) {
+        .left-out > :global(.pill) {
             height: var(--size-touch);
             font-size: var(--type-14);
         }

@@ -19,14 +19,18 @@ export class OutsideHost implements EditorHost {
         private readonly others: Pick<OutsideActions, "openWith">,
     ) {}
 
-    openNote(path: string, options: { newTab: boolean; heading?: string }): void {
+    openNote(path: string, options: { newTab: boolean; heading?: string; beside?: boolean }): void {
         this.shell.openNote(path, options);
     }
 
     // Any other file goes to a program that the person picks, and a page only after its warning.
-    openFile(path: string, newTab: boolean): void {
-        if (OutsideHost.NOTE.test(path)) this.openNote(path, { newTab });
+    openFile(path: string, newTab: boolean, beside = false): void {
+        if (OutsideHost.NOTE.test(path)) this.openNote(path, { newTab, beside });
         else void this.others.openWith(this.repoId, UnreadEntry.of(path));
+    }
+
+    standsBeside(path: string): boolean {
+        return OutsideHost.NOTE.test(path);
     }
 
     openWeb(address: string): void {

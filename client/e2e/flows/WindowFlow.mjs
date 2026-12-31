@@ -71,8 +71,8 @@ export class WindowFlow {
 
         await s.openNote("garden", "Plants/Bean.md");
         await s.view("Graph");
-        await (await s.row("Artifacts/Home/Clock.html")).click({ modifiers: ["Control"] });
-        await (await s.row("Welcome.md")).click({ modifiers: ["Control"] });
+        await (await s.row("Artifacts/Home/Clock.html")).click({ button: "middle" });
+        await (await s.row("Welcome.md")).click({ button: "middle" });
         await s.editor().waitFor();
         await s.page.waitForTimeout(800);
         const before = await this.tabs(s);

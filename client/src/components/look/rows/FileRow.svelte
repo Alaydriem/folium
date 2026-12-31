@@ -152,6 +152,11 @@
         color: var(--color-quiet);
     }
 
+    /* A hidden folder that shows for now, and what is in it. */
+    .file-row:global(.veiled:not(.selected)) {
+        opacity: var(--opacity-far);
+    }
+
     /* The row for the files that a big folder does not show. */
     .file-row:global(.more) {
         color: var(--color-accent);

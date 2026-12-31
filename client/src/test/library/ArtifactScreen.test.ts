@@ -56,6 +56,18 @@ describe("artifact tab", () => {
         expect(await screen.findByText("No internet access")).toBeInTheDocument();
     });
 
+    // A narrow bar shows only the signs, so their words stay as tooltips.
+    it("keeps the words of its signs as tooltips", async () => {
+        open(true);
+
+        expect(await screen.findByTitle("No internet access")).toHaveTextContent(
+            "No internet access",
+        );
+        expect(await screen.findByTitle("Linked from 1 note")).toHaveAccessibleName(
+            "Linked from 1 note",
+        );
+    });
+
     it.each([
         ["the setting is on", { external: true, restart: false }],
         ["the window waits for a restart to open", { external: true, restart: true }],

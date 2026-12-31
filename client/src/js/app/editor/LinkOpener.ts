@@ -46,11 +46,40 @@ export class LinkOpener {
         return this.followRaw(link.raw, newTab, event, link.label);
     }
 
+    /** Whether the link names a file that can stand beside this note. */
+    canBeside(link: LinkAt): boolean {
+        if (link.web || link.raw.startsWith("[[#")) return false;
+        const answer = this.links.peek(link.raw);
+        // Until the answer is there, only what was found gone before is left out.
+        if (!answer) return !this.links.isGone(link.raw);
+        const { path } = answer;
+        return !!path && path !== this.notePath && (this.host.standsBeside?.(path) ?? true);
+    }
+
+    beside(link: LinkAt): Promise<void> {
+        return this.followRaw(link.raw, false, undefined, link.label, true);
+    }
+
     /** Follows a link of this note by its text. With an event, a name of many files asks which. */
-    async followRaw(raw: string, newTab: boolean, event?: MouseEvent, label = raw): Promise<void> {
+    async followRaw(
+        raw: string,
+        newTab: boolean,
+        event?: MouseEvent,
+        label = raw,
+        beside = false,
+    ): Promise<void> {
         const own = /^\[\[#([^\]|]+)/.exec(raw);
         if (own) return this.here(own[1]);
         const answer = await this.links.resolve(raw);
+        // Only a file that is there and can stand on a side goes beside: nothing is asked, made
+        // or started in another program.
+        if (beside) {
+            const { path, heading } = answer;
+            if (path && (this.host.standsBeside?.(path) ?? true)) {
+                this.#open(path, false, heading, true);
+            }
+            return;
+        }
         if (answer.choices.length > 1 && event) {
             this.overlays()?.contextMenu.open(
                 event,
@@ -70,14 +99,19 @@ export class LinkOpener {
         }
     }
 
-    #open(path: string, newTab: boolean, heading: string | null): void {
+    #open(path: string, newTab: boolean, heading: string | null, beside = false): void {
+        // One file never stands on both sides.
+        if (beside && path === this.notePath) return;
         if (path === this.notePath && heading) {
             this.here(heading);
         } else if (
             path.endsWith(".md") ||
             (OutsideFile.is(this.repoId) && /\.(md|markdown)$/i.test(path))
         ) {
-            this.host.openNote(path, { newTab, heading: heading ?? undefined });
+            const options = { newTab, heading: heading ?? undefined };
+            this.host.openNote(path, beside ? { ...options, beside } : options);
+        } else if (beside) {
+            this.host.openFile(path, newTab, beside);
         } else {
             this.host.openFile(path, newTab);
         }

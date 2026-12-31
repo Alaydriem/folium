@@ -37,8 +37,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     const shell = ShellContext.use();
     const { api, events, overlays } = shell;
@@ -81,7 +82,7 @@
     const small = phone?.small ?? readable(false);
     const phoneState = phone?.state;
     // The pages of a phone lie over the file, whose tab stays the active one.
-    const away = $derived(!active || (!!$small && $phoneState?.place.view !== "screen"));
+    const away = $derived(!onScreen || (!!$small && $phoneState?.place.view !== "screen"));
 
     // The sidebar opens the notebook and shows where the file is.
     function toNotebook(): void {
@@ -226,7 +227,7 @@
     // The row of keys on a phone writes into the file in front.
     $effect(() => {
         const shown = keys;
-        if (away || !shown) return;
+        if (away || !active || !shown) return;
         CodeKeysState.current.set(shown);
         return () => CodeKeysState.current.update((now) => (now === shown ? null : now));
     });
@@ -245,7 +246,7 @@
     });
 
     $effect(() => {
-        if (active) untrack(() => editor?.measure());
+        if (onScreen) untrack(() => editor?.measure());
     });
 
     let unlisten: (() => void) | null = null;

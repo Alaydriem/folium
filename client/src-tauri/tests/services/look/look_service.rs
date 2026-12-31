@@ -80,6 +80,22 @@ impl LinksFixture {
             .unwrap();
     }
 
+    async fn hide(&self, path: &str, hidden: bool) {
+        let path = Fixture::path(path);
+        self.look()
+            .set_folder(Fixture::REPO, FolderLookChange::Hidden { path, hidden })
+            .await
+            .unwrap();
+    }
+
+    async fn hidden(&self) -> Vec<String> {
+        let folders = self.look_data().await.folders;
+        folders
+            .into_iter()
+            .filter_map(|(path, look)| look.hidden.then_some(path))
+            .collect()
+    }
+
     async fn move_to(&self, from: &str, to: &str) -> Result<(), anyhow::Error> {
         self.links
             .rename(
@@ -117,6 +133,7 @@ async fn set_values_are_read_again_and_no_note_changes() {
             FolderLook {
                 icon: Some(LookIcon::Plant),
                 color: Some(LookColor::Leaf),
+                hidden: false,
             },
         )]),
         pins: vec!["Attic.md".to_string(), "Garden/Roses.md".to_string()],
@@ -160,6 +177,7 @@ async fn cleared_values_leave_nothing_behind() {
         FolderLook {
             icon: Some(LookIcon::Star),
             color: None,
+            hidden: false,
         }
     );
     fixture.icon("Garden", None).await;
@@ -173,6 +191,45 @@ async fn cleared_values_leave_nothing_behind() {
     assert_eq!(
         fixture.text(FILE),
         "{\"covers\":[],\"folders\":[],\"pins\":[]}\n"
+    );
+}
+
+#[tokio::test]
+async fn a_hidden_folder_keeps_its_color_and_stays_hidden_after_a_move() {
+    let fixture = LinksFixture::new(&[("Old/deep/A.md", ""), ("Older/B.md", "")]);
+    fixture.color("Old", Some(LookColor::Plum)).await;
+    fixture.hide("Old", true).await;
+    fixture.hide("Old/deep", true).await;
+
+    fixture.move_to("Old", "New").await.unwrap();
+    assert_eq!(fixture.hidden().await, ["New", "New/deep"]);
+
+    fixture.hide("New", false).await;
+    fixture.hide("New/deep", false).await;
+    assert_eq!(
+        fixture.file_json()["folders"],
+        serde_json::json!([{"path": "New", "color": "Plum"}])
+    );
+}
+
+#[tokio::test]
+async fn a_new_folder_with_the_name_of_a_deleted_hidden_one_shows() {
+    let fixture = LinksFixture::new(&[("Box/in/A.md", ""), ("Boxes/B.md", "")]);
+    fixture.color("Box", Some(LookColor::Leaf)).await;
+    for path in ["Box", "Box/in", "Boxes"] {
+        fixture.hide(path, true).await;
+    }
+
+    let files = &fixture.base.files;
+    let deleted = files.delete(Fixture::REPO, Fixture::path("Box")).await;
+
+    assert!(deleted.is_ok());
+    assert_eq!(
+        fixture.file_json()["folders"],
+        serde_json::json!([
+            {"path": "Box", "color": "Leaf"},
+            {"path": "Boxes", "hidden": true},
+        ])
     );
 }
 

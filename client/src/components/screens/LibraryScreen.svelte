@@ -42,8 +42,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, path, active }: Props = $props();
+    let { repoId, path, active, shown: onScreen = active }: Props = $props();
 
     const services = ShellContext.use();
     // The notebook of the tab.
@@ -294,7 +295,7 @@
     }
 
     const held = (id: string): HeldSelection => ({
-        shown: () => !gone && active,
+        shown: () => !gone && onScreen,
         paths: () =>
             groups.find((group) => group.repoId === id)?.entries.map((entry) => entry.path) ?? [],
     });
@@ -813,6 +814,8 @@
     /* The rows that are left out keep their height, so the browser must not move the place
        for them. */
     .scroll {
+        /* One side of two is much narrower than the window. */
+        container: library-cards / inline-size;
         flex: 1;
         min-height: 0;
         overflow: auto;
@@ -842,6 +845,25 @@
     @container folium (max-width: 899.98px) {
         .grid {
             grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @container library-cards (max-width: 499.98px) {
+        .grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    /* A phone keeps its two columns. */
+    @container folium (min-width: 560px) {
+        @container library-cards (max-width: 319.98px) {
+            .grid {
+                grid-template-columns: minmax(0, 1fr);
+            }
+
+            .grid.top > :global(:first-child) {
+                grid-column: auto;
+            }
         }
     }
 

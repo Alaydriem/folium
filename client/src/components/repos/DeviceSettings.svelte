@@ -8,6 +8,7 @@
     import Switch from "../look/parts/Switch.svelte";
     import type { ShellServices } from "../shell/ShellServices";
     import BackgroundSetting from "./BackgroundSetting.svelte";
+    import FileOrderSetting from "./FileOrderSetting.svelte";
     import MarkdownSettings from "./MarkdownSettings.svelte";
     import SettingSelect from "./SettingSelect.svelte";
     import NoteWidthSetting from "./NoteWidthSetting.svelte";
@@ -238,6 +239,7 @@
 
     <RowGroup label="Notes">
         <NoteWidthSetting />
+        <FileOrderSetting />
         <SettingLine
             id="{id}-marks"
             title="Show Markdown marks at the cursor"

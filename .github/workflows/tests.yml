@@ -329,6 +329,15 @@ jobs:
           Write-Host "after: $(Get-Found)"
           exit 0
 
+      # The screen of the server is 1024 x 768. Windows then cuts the window of the app, and the
+      # flows are written for a window of 1440 x 900.
+      - name: Set a screen as large as that of a PC
+        shell: powershell
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Start-Sleep -Seconds 2
+          Get-DisplayResolution
+
       - name: Artifact probe and end-to-end suite
         run: mise run test-e2e
         env:

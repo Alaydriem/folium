@@ -1,11 +1,11 @@
 <script lang="ts">
     import { onDestroy, untrack } from "svelte";
-    import { get } from "svelte/store";
     import { SyncManager } from "../../js/app/SyncManager";
     import type { DeletionAnswer } from "../../js/bindings";
     import Glyph from "../look/parts/Glyph.svelte";
     import InputField from "../look/parts/InputField.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
+    import { ScreenContext } from "../shell/ScreenContext";
     import { ShellContext } from "../shell/ShellContext";
     import ConflictCard from "../sync/ConflictCard.svelte";
     import DeletionCard from "../sync/DeletionCard.svelte";
@@ -16,10 +16,12 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, active }: Props = $props();
+    let { repoId, active, shown: onScreen = active }: Props = $props();
 
     const services = ShellContext.use();
+    const context = ScreenContext.use();
     const repo = untrack(() => repoId);
     const manager = new SyncManager(services.api, services.events, repo, () =>
         services.flushes.flushRepo(repo),
@@ -47,7 +49,7 @@
 
     // Looking for hidden notes reads the whole repo, so it waits until the tab is shown.
     $effect(() => {
-        if (!active) return;
+        if (!onScreen) return;
         untrack(() => void manager.loadHidden());
         now = Date.now();
         const timer = setInterval(() => (now = Date.now()), 30_000);
@@ -56,8 +58,7 @@
 
     async function answer(choice: DeletionAnswer): Promise<void> {
         const sent = await manager.answerDeletions(choice);
-        const tab = get(services.tabs.state).activeId;
-        if (sent && choice === "Later" && tab) await services.tabs.close(tab);
+        if (sent && choice === "Later") await services.tabs.close(context.tabId);
     }
 
     function history(): void {

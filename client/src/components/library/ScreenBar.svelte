@@ -114,7 +114,7 @@
     <span class="space"></span>
     {@render status?.()}
     {#if notes.length > 0}
-        <PillButton class="linked" kind="quiet" onclick={pick}>
+        <PillButton class="linked" kind="quiet" title={linked} onclick={pick}>
             {#snippet icon()}<Glyph name="link" />{/snippet}
             <span class="words">{linked}</span>
         </PillButton>
@@ -128,6 +128,8 @@
 <style>
     .bar {
         --glyph-size: var(--size-18);
+        /* One side of two is much narrower than the window. */
+        container: screen-bar / inline-size;
         display: flex;
         flex: none;
         align-items: center;
@@ -171,7 +173,9 @@
         line-height: var(--leading-20);
     }
 
+    /* The place gives up its room long before the name does. */
     .place {
+        flex: 0 1000 auto;
         color: var(--color-quiet);
         font-size: var(--type-13);
         line-height: var(--leading-20);
@@ -189,6 +193,27 @@
     @container folium (max-width: 899.98px) {
         .place {
             display: none;
+        }
+    }
+
+    @container screen-bar (max-width: 699.98px) {
+        .place {
+            display: none;
+        }
+    }
+
+    /* Narrower still, the link to the notes is only its sign, and every button stays whole. */
+    @container screen-bar (max-width: 519.98px) {
+        .bar :global(.linked) {
+            padding: 0 var(--size-12);
+        }
+
+        .words {
+            position: absolute;
+            width: var(--size-1);
+            height: var(--size-1);
+            overflow: hidden;
+            clip-path: inset(50%);
         }
     }
 

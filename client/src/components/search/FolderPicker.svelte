@@ -3,6 +3,7 @@
     import { get, readable } from "svelte/store";
     import { FileActions } from "../../js/app/FileActions";
     import type { MoveRequest } from "../../js/app/files/MoveRequest";
+    import { MovedText } from "../../js/app/files/MovedText";
     import { MoveRequests } from "../../js/app/files/MoveRequests";
     import {
         FolderPickerManager,
@@ -43,7 +44,7 @@
     const [first] = entries;
     const moved =
         entries.length > 1
-            ? `${entries.length} artifacts`
+            ? MovedText.count(entries.length, held?.word)
             : first.kind === "Folder"
               ? first.name
               : EntryLook.label(first.name);

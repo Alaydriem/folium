@@ -2,4 +2,4 @@
 import type { LookColor } from "./LookColor";
 import type { LookIcon } from "./LookIcon";
 
-export type FolderLook = { icon: LookIcon | null, color: LookColor | null, };
+export type FolderLook = { icon: LookIcon | null, color: LookColor | null, hidden: boolean, };

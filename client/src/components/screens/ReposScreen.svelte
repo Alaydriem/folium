@@ -5,8 +5,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { active }: Props = $props();
+    let { active, shown: onScreen = active }: Props = $props();
 </script>
 
-<ReposView {active} />
+<ReposView active={onScreen} />

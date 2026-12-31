@@ -16,8 +16,9 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown?: boolean;
     }
-    let { repoId, active }: Props = $props();
+    let { repoId, active, shown: onScreen = active }: Props = $props();
 
     // One commit or a trash can hold thousands of files, so each list shows only its start.
     const FILES = 5;
@@ -36,7 +37,7 @@
     onDestroy(() => manager.cleanup());
 
     $effect(() => {
-        if (!active) return;
+        if (!onScreen) return;
         now = Date.now();
         untrack(() => void manager.loadHistory());
     });

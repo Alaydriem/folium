@@ -4,4 +4,6 @@ export interface HeldSelection {
     shown(): boolean;
     // The paths that are picked now.
     paths(): string[];
+    // What one of them is called. A library picks artifacts, a list of files picks anything.
+    word?: "item";
 }

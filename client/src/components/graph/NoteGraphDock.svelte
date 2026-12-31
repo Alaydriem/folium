@@ -7,26 +7,34 @@
         repoId: string;
         path: string;
         active: boolean;
+        shown: boolean;
         // The note.
         children: Snippet;
     }
-    let { repoId, path, active, children }: Props = $props();
+    let { repoId, path, active, shown, children }: Props = $props();
+
+    // Under this width the graph beside a note would leave the note too little room.
+    const BESIDE = 648;
 
     const requests = NoteGraphRequests.shared;
     const open = requests.open;
-    let shown = $derived($open.has(NoteGraphRequests.key(repoId, path)));
+    let docked = $derived($open.has(NoteGraphRequests.key(repoId, path)));
+    // Measured here: a size container would hold the pickers and sheets that cover the window.
+    let width = $state(0);
+    const over = $derived(docked && width > 0 && width < BESIDE);
 </script>
 
-<div class="dock">
+<div class="dock" data-over={over ? "" : undefined} bind:clientWidth={width}>
     <div class="main">
         {@render children()}
     </div>
-    {#if shown}
+    {#if docked}
         <aside class="panel" aria-label="Graph of this note">
             <NoteGraphPanel
                 repo={repoId}
                 {path}
                 {active}
+                {shown}
                 onClose={() => requests.close(repoId, path)}
             />
         </aside>
@@ -64,5 +72,25 @@
             width: auto;
             border-left: 0;
         }
+    }
+
+    /* The note has buttons on the layer of the menus, which would take the presses. */
+    @container folium (min-width: 560px) and (max-width: 899.98px) {
+        .panel {
+            z-index: var(--layer-menu);
+        }
+    }
+
+    /* The same in a narrow side of a wide window. */
+    .dock[data-over] .panel {
+        position: absolute;
+        inset: 0;
+        z-index: var(--layer-menu);
+        width: auto;
+        border-left: 0;
+    }
+
+    .dock[data-over] :global(.length-marks) {
+        display: none;
     }
 </style>

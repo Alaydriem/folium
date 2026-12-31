@@ -8,6 +8,8 @@
         // The panel lies over the page, as in a narrow window. A press beside it closes it.
         over?: boolean;
         onscrim?: () => void;
+        // A row of the panel is dragged, and the page beside the panel can take it.
+        dragging?: boolean;
         // The width of the panel in pixels.
         sideWidth?: number;
         // Called while the edge moves, and with `done` when it is let go.
@@ -23,6 +25,7 @@
         showSide = true,
         over = false,
         onscrim,
+        dragging = false,
         sideWidth = SideWidth.USUAL,
         onwidth,
         side,
@@ -87,7 +90,7 @@
                 onkeydown={keys}
             ></div>
         </div>
-        {#if over}<div class="scrim" role="presentation" onclick={onscrim}></div>{/if}
+        {#if over && !dragging}<div class="scrim" role="presentation" onclick={onscrim}></div>{/if}
     {/if}
     <div class="column">
         {#if tabs}<div class="tabs">{@render tabs()}</div>{/if}

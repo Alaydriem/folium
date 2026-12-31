@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, tick, untrack } from "svelte";
     import type { Attachment } from "svelte/attachments";
+    import { FileOrder } from "../../js/app/files/FileOrder";
     import type { FolderInView } from "../../js/app/files/FolderInView";
     import { MenuTarget } from "../../js/app/overlay/MenuTarget";
     import type { Repo } from "../../js/bindings";
@@ -10,8 +11,10 @@
     import RoundButton from "../look/parts/RoundButton.svelte";
     import { RepoDye } from "../repos/RepoDye";
     import { NotebookMenu } from "../shell/NotebookMenu";
+    import type { RepoTree } from "../shell/RepoTree";
     import { RowMark } from "../shell/RowMark";
     import { ShellContext } from "../shell/ShellContext";
+    import TreePickBar from "../shell/TreePickBar.svelte";
     import { UnreadEntry } from "../shell/UnreadEntry";
     import { PhoneContext } from "./PhoneContext";
     import PhoneEntries from "./PhoneEntries.svelte";
@@ -41,6 +44,7 @@
     const { shown } = services.shown;
     const { open: opened } = services.opened;
     const { trees, openFolders } = services.tree;
+    const { state: picked } = services.tree.picks;
     const { looks } = services.looks;
 
     const listId = $props.id();
@@ -218,11 +222,25 @@
         }
     }
 
-    // A change of the files is told here before the list draws it.
+    let last: Record<string, RepoTree> = {};
+
+    // A change of the files is told here before the list draws it. A file that a save moves up
+    // does not take the list with it.
     onDestroy(
-        services.tree.trees.subscribe(() => {
+        services.tree.trees.subscribe((all) => {
+            const before = last;
+            last = all;
             if (held || wanted) return;
-            const rows = spots();
+            const found = spots();
+            const moved = new Map(
+                [...new Set(found.map(({ repoId }) => repoId))].map((repoId) => [
+                    repoId,
+                    FileOrder.movedUp(before[repoId]?.entries, all[repoId]?.entries),
+                ]),
+            );
+            const rows = found.filter(
+                ({ repoId, path }) => path === null || !moved.get(repoId)!.has(path),
+            );
             if (rows.length === 0) return;
             held = rows;
             const at = scroller!.scrollTop;
@@ -388,7 +406,7 @@
 
 <section class="files" aria-label="Files">
     <div class="scroller" id={listId} data-scroller bind:this={scroller} onscroll={() => moved++}>
-        <div class="content" bind:this={content}>
+        <div class={["content", { picking: $picked.repoId !== null }]} bind:this={content}>
             <div class="head" inert={!!top} aria-hidden={!!top} {@attach services.drag?.bar}>
                 <PhoneTop kind="home" title="Notebooks" onback={at ? back : undefined}>
                     {#snippet end()}
@@ -440,6 +458,7 @@
             />
         </div>
     </div>
+    <TreePickBar />
     <!-- Always below the lines, so it is never under the status bar. -->
     <ScrollHandle scroller={scroller ?? null} top={LINES} />
     {#if top}
@@ -476,6 +495,11 @@
         display: flex;
         flex-direction: column;
         padding: 0 var(--size-18) var(--size-24);
+    }
+
+    /* Room for the bar that lies over the end of the list. */
+    .picking {
+        padding-bottom: calc(var(--size-24) + 2 * var(--size-56));
     }
 
     .head {

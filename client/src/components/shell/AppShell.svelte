@@ -3,6 +3,7 @@
     import { warn } from "@charlesportwoodii/tauri-plugin-curia";
     import { onDestroy, onMount, untrack } from "svelte";
     import { DropGuard } from "../../js/app/files/DropGuard";
+    import { TreeDrag } from "../../js/app/files/TreeDrag";
     import type { MoveRequest } from "../../js/app/files/MoveRequest";
     import { MoveRequests } from "../../js/app/files/MoveRequests";
     import { BackgroundMode } from "../../js/app/BackgroundMode";
@@ -12,6 +13,7 @@
     import { LinkQuestion } from "../../js/app/links/LinkQuestion";
     import { FileArrival } from "../../js/app/outside/FileArrival";
     import { RestartOffer } from "../../js/app/RestartOffer";
+    import { TabManager } from "../../js/app/TabManager";
     import { AppStore } from "../../js/app/services/AppStore";
     import { Shortcuts } from "../../js/app/Shortcuts";
     import { PhoneBackButton } from "../phone/PhoneBackButton";
@@ -37,6 +39,9 @@
     import type { ShellServices } from "./ShellServices";
     import Sidebar from "./Sidebar.svelte";
     import { SideWidth } from "./SideWidth";
+    import SplitDrop from "./SplitDrop.svelte";
+    import SplitEdge from "./SplitEdge.svelte";
+    import { SplitRoom } from "./SplitRoom";
     import SyncTroubles from "./SyncTroubles.svelte";
     import StateView from "./StateView.svelte";
     import TabBar from "./TabBar.svelte";
@@ -95,6 +100,72 @@
         const wanted = phone || !!$restoring || $picking;
         backButton.take(shell.platform.mobile && wanted && somewhere);
     });
+    // The two sides of a split, while the page area shows both.
+    let pageRoom = $state(0);
+    const pair = $derived(!phone && SplitRoom.fits(pageRoom) ? $tabState.split : null);
+    const share = $derived(pair ? SplitRoom.share(pair.share, pageRoom) : SplitRoom.EQUAL);
+    const onPage = $derived(TabManager.shownIds({ ...$tabState, split: pair }));
+    let movingLine = $state(false);
+    // On while the Tab key is down, so that only the focus that it moves chooses a side.
+    let tabbed = false;
+    // So long after a key in the page, a frame cannot take the side from the person who types.
+    const TYPING = 1000;
+    let typed = 0;
+
+    function choose(tabId: string): void {
+        if (tabId === $tabState.activeId) return;
+        if (tabId === pair?.left || tabId === pair?.right) void tabs.select(tabId);
+    }
+
+    // The script in the frame of an artifact tells of a press, which does not always give the
+    // frame the focus. The page is hostile: all that its message does is choose its own side.
+    function pressed(event: MessageEvent): void {
+        if (!pair || !event.source || Date.now() - typed < TYPING) return;
+        if ((event.data as { folium?: unknown } | null)?.folium !== "press") return;
+        const frames = document.querySelectorAll<HTMLIFrameElement>("[data-side] iframe");
+        const frame = [...frames].find((one) => one.contentWindow === event.source);
+        const tabId = frame?.closest<HTMLElement>("[data-place]")?.dataset.place;
+        if (tabId) choose(tabId);
+    }
+
+    const rowDragged = TreeDrag.shared.view;
+
+    // How often the page looks which frame has the focus.
+    const LOOK = 200;
+    let looking: ReturnType<typeof setInterval> | null = null;
+    // The frame that had the focus at the last look. It chooses its side one time: a press on
+    // the other side can leave the focus where it is.
+    let seen: Element | null = null;
+
+    function stopLooking(): void {
+        if (looking !== null) clearInterval(looking);
+        looking = null;
+        seen = null;
+    }
+
+    // A press in the frame of an artifact does not reach the page. The window only loses the
+    // focus to that frame, and hears nothing when the focus goes on to another frame.
+    function lookAtFrame(): void {
+        const frame = document.activeElement;
+        if (!pair || frame?.tagName !== "IFRAME") return stopLooking();
+        const tabId = frame.closest<HTMLElement>("[data-place]")?.dataset.place;
+        if (tabId && frame !== seen) choose(tabId);
+        seen = frame;
+        looking ??= setInterval(lookAtFrame, LOOK);
+    }
+
+    function frameTaken(): void {
+        tabbed = false;
+        seen = null;
+        lookAtFrame();
+    }
+
+    const split = $derived(!!pair);
+    $effect(() => {
+        if (split) untrack(lookAtFrame);
+        else stopLooking();
+    });
+
     let covered = $state(0);
     let editing = $state(false);
     // A place that is left loses the keyboard and saves what was typed. This runs before the
@@ -373,6 +444,7 @@
 
     onDestroy(() => {
         destroyed = true;
+        stopLooking();
         // The next window must not open with what this one was asked.
         if ($moves) MoveRequests.shared.close($moves);
         phoneShell.stop();
@@ -388,6 +460,14 @@
         repos.cleanup();
     });
 </script>
+
+{#snippet nothing()}
+    {#if $list.length === 0}
+        <ReposView />
+    {:else}
+        <StateView title="Nothing is open" message="Choose a file in the sidebar." />
+    {/if}
+{/snippet}
 
 {#snippet authorStep()}
     <AuthorStep setup={repos.author} ondone={() => overlays.panel.close()} />
@@ -423,6 +503,14 @@
 {/snippet}
 
 <svelte:window
+    onblur={frameTaken}
+    onmessage={pressed}
+    onkeydowncapture={(event) => {
+        tabbed = event.key === "Tab";
+        typed = Date.now();
+    }}
+    onkeyupcapture={() => (tabbed = false)}
+    onpointerdowncapture={() => (tabbed = false)}
     onkeydown={(event) => {
         if (event.key === "Escape" && narrow && over && !event.defaultPrevented) over = false;
     }}
@@ -442,6 +530,7 @@
         showSide={sidebarOpen && !phone}
         over={narrow}
         onscrim={() => (over = false)}
+        dragging={!!$rowDragged}
         {sideWidth}
         onwidth={(next, done) => {
             sideWidth = next;
@@ -455,8 +544,11 @@
             <PhoneBar target={phoneTarget} />
         {/if}
         <div
-            class="content"
+            class={["content", { split: pair, moving: movingLine }]}
             role="presentation"
+            style:--split-share={share}
+            style:--split-gap="{SplitRoom.GAP}px"
+            bind:clientWidth={pageRoom}
             onfocusin={(event) =>
                 (editing = !!(event.target as HTMLElement).closest(".cm-content"))}
             onfocusout={() => (editing = false)}
@@ -469,26 +561,48 @@
                 <ReposView />
             {:else}
                 {#each alive as tab (tab.id)}
-                    {const shown = $derived(TabState.target(tab))}
-                    {#if shown}
-                        {#key `${shown.kind}\n${shown.repoId}\n${shown.path ?? ""}`}
-                            <ScreenHost
-                                tabId={tab.id}
-                                target={shown}
-                                active={tab.id === $tabState.activeId}
-                            />
-                        {/key}
-                    {/if}
+                    {const at = $derived(TabState.target(tab))}
+                    {const side = $derived(
+                        tab.id === pair?.left ? "left" : tab.id === pair?.right ? "right" : null,
+                    )}
+                    {const used = $derived(tab.id === $tabState.activeId)}
+                    <!-- Every screen has this box, with a split or without one, so that no
+                         screen moves in the page. It has a shape only as a side. -->
+                    <div
+                        class={["place", side, { used: side && used }]}
+                        role="presentation"
+                        data-place={tab.id}
+                        data-side={side}
+                        onpointerdowncapture={() => choose(tab.id)}
+                        ondropcapture={() => choose(tab.id)}
+                        onfocusincapture={() => tabbed && choose(tab.id)}
+                    >
+                        {#if at}
+                            {#key `${at.kind}\n${at.repoId}\n${at.path ?? ""}`}
+                                <ScreenHost
+                                    tabId={tab.id}
+                                    target={at}
+                                    active={used}
+                                    shown={onPage.includes(tab.id)}
+                                />
+                            {/key}
+                        {:else if side}
+                            {@render nothing()}
+                        {/if}
+                    </div>
                 {/each}
-                {#if !target}
-                    {#if $list.length === 0}
-                        <ReposView />
-                    {:else}
-                        <StateView
-                            title="Nothing is open"
-                            message="Choose a file in the sidebar."
-                        />
-                    {/if}
+                {#if pair}
+                    <SplitEdge
+                        {share}
+                        room={pageRoom}
+                        onshare={(next, done) => tabs.share(next, done)}
+                        bind:moving={movingLine}
+                    />
+                {:else if !target}
+                    {@render nothing()}
+                {/if}
+                {#if !phone && SplitRoom.fits(pageRoom)}
+                    <SplitDrop onopened={() => (over = false)} />
                 {/if}
                 {#if phone && $list.length > 0}
                     <PhonePages />
@@ -523,5 +637,52 @@
         flex: 1;
         min-height: 0;
         overflow: hidden;
+    }
+
+    .place {
+        display: contents;
+    }
+
+    /* The base shows between the two sides. */
+    .content.split {
+        background: var(--color-base);
+    }
+
+    /* Both sides have the border, so that the sign of the side in use moves nothing. */
+    .place.left,
+    .place.right {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        display: block;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: var(--size-1) solid transparent;
+        border-radius: var(--radius-pane);
+        background: var(--color-surface);
+    }
+
+    .place.left {
+        left: 0;
+        width: calc((100% - var(--split-gap)) * var(--split-share));
+    }
+
+    .place.right {
+        left: calc((100% - var(--split-gap)) * var(--split-share) + var(--split-gap));
+        right: 0;
+    }
+
+    .place.used {
+        border-color: var(--color-accent);
+    }
+
+    /* A frame of an artifact would take the pointer away from the line. */
+    .content.moving {
+        cursor: col-resize;
+        user-select: none;
+    }
+
+    .content.moving :global(iframe) {
+        pointer-events: none;
     }
 </style>

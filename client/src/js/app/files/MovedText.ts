@@ -8,17 +8,23 @@ export class MovedText {
 
     // `notes` is the number of notes whose links Folium updated, without the ones that moved.
     // Several files are counted, one is not.
-    static moved(folder: string | null, notes: number, several?: number): string {
-        const what =
-            several === undefined
-                ? "Moved"
-                : `Moved ${several === 1 ? "1 artifact" : `${several} artifacts`}`;
+    static moved(
+        folder: string | null,
+        notes: number,
+        several?: number,
+        word: string = "artifact",
+    ): string {
+        const what = several === undefined ? "Moved" : `Moved ${MovedText.count(several, word)}`;
         const first = `${what} to ${MovedText.place(folder)}.`;
         if (notes === 0) return first;
         const them = several === undefined || several === 1 ? "it" : "them";
         return notes === 1
             ? `${first} 1 note links to ${them}, and its links are updated.`
             : `${first} ${notes} notes link to ${them}, and their links are updated.`;
+    }
+
+    static count(count: number, word: string = "artifact"): string {
+        return `${count} ${word}${count === 1 ? "" : "s"}`;
     }
 
     // `there` is what holds the name already.

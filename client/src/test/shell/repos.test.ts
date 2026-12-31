@@ -329,6 +329,7 @@ describe("repos screen", () => {
         ["switch", "Start with Windows"],
         ["switch", "Sync all notebooks"],
         ["radiogroup", "Note width"],
+        ["combobox", "Order of files"],
         ["group", "Sync server (optional)"],
     ] as const;
 

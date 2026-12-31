@@ -23,7 +23,7 @@ export class ArtifactFlow {
         );
         await s.shot("artifact-in-note");
 
-        await (await s.row("Artifacts/Home/Colour mixer.html")).click({ modifiers: ["Control"] });
+        await (await s.row("Artifacts/Home/Colour mixer.html")).click({ button: "middle" });
         const frame = s.page.locator("iframe:visible").last();
         await s.until("the tab of the artifact", () =>
             s.page.getByRole("tab", { name: /Colour mixer/ }).isVisible(),

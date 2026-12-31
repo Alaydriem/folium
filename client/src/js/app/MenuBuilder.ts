@@ -8,6 +8,7 @@ import { FileActions } from "./FileActions";
 import { MoveRequests } from "./files/MoveRequests";
 import { OutsideActions } from "./files/OutsideActions";
 import { OutsideFile } from "./outside/OutsideFile";
+import { TabManager } from "./TabManager";
 import { Menu, MENU_DIVIDER, type MenuEntry, type MenuItem } from "./overlay/Menu";
 
 /**
@@ -74,6 +75,7 @@ export class MenuBuilder {
         if (OutsideFile.is(repoId)) return this.openWith(repoId, entry);
         return [
             this.newTab(repoId, entry),
+            this.openBeside(repoId, entry),
             this.pin(repoId, entry),
             this.rename(repoId, entry),
             this.copyLink(repoId, entry),
@@ -127,6 +129,7 @@ export class MenuBuilder {
                 glyph: "palette",
                 pick: () => this.actions.chooseLook(repoId, entry.path),
             },
+            this.hide(repoId, entry.path),
             ...this.asSet(repoId, entry),
             {
                 label: "Search in this folder",
@@ -146,6 +149,15 @@ export class MenuBuilder {
             MENU_DIVIDER,
             this.remove(repoId, entry),
         ];
+    }
+
+    private hide(repoId: string, folder: string): MenuItem {
+        const hidden = this.services.looks.isFolderHidden(repoId, folder);
+        return {
+            label: hidden ? "Show in the list" : "Hide from the list",
+            icon: hidden ? "eye" : "eye-off",
+            pick: () => void this.actions.setHidden(repoId, folder, !hidden),
+        };
     }
 
     // Not for the top of the repo, and not for the folders of attached pictures.
@@ -188,7 +200,10 @@ export class MenuBuilder {
                   ]
                 : [];
         // A file that Folium cannot show has nothing to open.
-        const newTab = entry.kind === "Other" ? [] : [this.newTab(repoId, entry)];
+        const newTab =
+            entry.kind === "Other"
+                ? []
+                : [this.newTab(repoId, entry), this.openBeside(repoId, entry)];
         const outside = entry.kind === "Other" ? [] : [this.copyOutsideLink(repoId, entry)];
         return [
             ...this.openHere(repoId, entry),
@@ -254,6 +269,27 @@ export class MenuBuilder {
         ];
     }
 
+    private split(tabId: string): MenuItem[] {
+        const state = get(this.services.tabs.state);
+        const { split } = state;
+        const beside: MenuItem = {
+            label: "Open beside",
+            icon: "sidebar",
+            glyph: "split",
+            disabled:
+                !TabManager.canStandBeside(state, tabId) ||
+                TabManager.shownIds(state).includes(tabId),
+            pick: () => void this.services.tabs.besideTab(tabId),
+        };
+        if (split?.left !== tabId && split?.right !== tabId) return [beside];
+        const end: MenuItem = {
+            label: "End split",
+            icon: "close",
+            pick: () => void this.services.tabs.endSplit(),
+        };
+        return [beside, end];
+    }
+
     private tab(tabId: string): MenuEntry[] {
         const tabs = get(this.services.tabs.state).tabs;
         const shown = tabs.find((tab) => tab.id === tabId);
@@ -274,6 +310,7 @@ export class MenuBuilder {
                 pick: () => void this.actions.closeOthers(tabId),
             },
             MENU_DIVIDER,
+            ...this.split(tabId),
             {
                 label: pinned ? "Unpin" : "Pin",
                 icon: "pin",
@@ -311,6 +348,15 @@ export class MenuBuilder {
             icon: "tab",
             hint: `${this.command} Enter`,
             pick: () => void this.actions.open(repoId, entry),
+        };
+    }
+
+    private openBeside(repoId: string, entry: TreeEntry): MenuItem {
+        return {
+            label: "Open beside",
+            icon: "sidebar",
+            glyph: "split",
+            pick: () => void this.actions.openBeside(repoId, entry),
         };
     }
 
