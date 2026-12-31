@@ -308,3 +308,27 @@ jobs:
         run: mise run test-e2e
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+          FOLIUM_E2E_WORK: ${{ runner.temp }}/folium-e2e-work
+
+      # A browser part that ends is not in the log of the app, but Windows writes it down.
+      - name: Show the crashes that Windows recorded
+        if: failure()
+        shell: pwsh
+        run: |
+          whoami /groups /fo csv | ConvertFrom-Csv | Where-Object { $_.'Group Name' -like '*Label*' } | Format-List
+          Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -Directory | Select-Object Name
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2, 3; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue |
+            Select-Object -First 40 TimeCreated, ProviderName, Id, Message | Format-List
+          exit 0
+
+      # The pictures and the lines of each flow, all from made-up notes.
+      - name: Keep what the failed flows show
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-pictures
+          path: |
+            ${{ runner.temp }}/folium-e2e-work/shots
+            ~/AppData/Local/com.alaydriem.folium.e2e*/logs
+          retention-days: 7
+          if-no-files-found: ignore

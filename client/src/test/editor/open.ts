@@ -1,3 +1,4 @@
+import { afterAll } from "vitest";
 import { FlushRegistry } from "../../components/shell/FlushRegistry";
 import { NoteEditor } from "../../js/app/editor/NoteEditor";
 import type { NoteEditorOptions } from "../../js/app/editor/NoteEditorOptions";
@@ -83,3 +84,7 @@ export class OpenNote {
         );
     }
 }
+
+// The page of the test is taken down after the last test. With an editor still open in it, that
+// goes on until the memory is full.
+afterAll(() => OpenNote.closeAll());

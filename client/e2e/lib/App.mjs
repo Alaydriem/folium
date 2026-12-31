@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { chromium } from "playwright-core";
 import { Owned } from "./Owned.mjs";
 import { Paths } from "./Paths.mjs";
@@ -8,6 +9,8 @@ import { Successor } from "./Successor.mjs";
 
 // The built app as one process of this run, with its page over CDP.
 export class App {
+    static LOG_LINES = 15;
+
     constructor() {
         this.child = null;
         this.browser = null;
@@ -43,7 +46,26 @@ export class App {
         const child = this.child;
         this.record(this.startedAt, { held: true });
         child.once("exit", () => new Owned().ended(child.pid));
-        return this.connect();
+        return this.connect().catch(async (error) => {
+            // The page can close some seconds before the process ends.
+            for (let tries = 0; tries < 50 && child.exitCode === null; tries++) {
+                await new Promise((done) => setTimeout(done, 100));
+            }
+            throw new Error(`${error.message.split("\n")[0]}, ${this.state()}`);
+        });
+    }
+
+    // Why a start failed: the end of the process, and the last lines that the app wrote.
+    state() {
+        const { exitCode, signalCode } = this.child;
+        const alive = exitCode === null && signalCode === null;
+        const seconds = ((Date.now() - this.startedAt) / 1000).toFixed(1);
+        const log = path.join(Paths.local, "logs", "folium.log");
+        const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [];
+        return [
+            `after ${seconds} s, ${alive ? "it still runs" : `exit code ${exitCode ?? signalCode}`}`,
+            ...(lines.length ? lines.slice(-App.LOG_LINES) : ["no log"]),
+        ].join("\n");
     }
 
     // Takes the process that the app of this object started to take its place, on the same port.
