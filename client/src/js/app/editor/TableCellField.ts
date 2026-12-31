@@ -1,3 +1,4 @@
+import type { Box } from "./Box";
 import { TableCellMark } from "./TableCellMark";
 import type { InlineKind } from "./InlineKind";
 import type { CellPosition } from "./TableBlock";
@@ -95,6 +96,26 @@ export class TableCellField {
     mark(kind: InlineKind): void {
         TableCellMark.toggle(this.input, kind);
         this.#commit("input.format");
+    }
+
+    /** True when the chosen text of the cell has the format. */
+    has(kind: InlineKind): boolean {
+        return TableCellMark.active(this.input, kind);
+    }
+
+    /** True while words are chosen in the cell. */
+    get chosen(): boolean {
+        const { value, selectionStart, selectionEnd } = this.input;
+        return /\S/.test(value.slice(selectionStart, selectionEnd));
+    }
+
+    /** Where the chosen words are on the screen. The copy under the field has the same lines. */
+    get place(): Box {
+        const text = this.#sizer.firstChild!;
+        const range = document.createRange();
+        range.setStart(text, this.input.selectionStart);
+        range.setEnd(text, this.input.selectionEnd);
+        return range.getBoundingClientRect();
     }
 
     /** What the person typed here, or nothing when the field holds only what the note gave it. */

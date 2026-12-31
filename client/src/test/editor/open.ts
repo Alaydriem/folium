@@ -10,7 +10,9 @@ import { FakeApi } from "../fake_api";
 // The page of the test tells of a moved selection inside the change that moved it, which the editor
 // does not allow. A browser tells of it later, so the test says nothing.
 const tell = document.dispatchEvent.bind(document);
-document.dispatchEvent = (event: Event) => event.type === "selectionchange" || tell(event);
+const own = new WeakSet<Event>();
+document.dispatchEvent = (event: Event) =>
+    (event.type === "selectionchange" && !own.has(event)) || tell(event);
 
 /** An editor on a made-up note, in the page of the test. */
 export class OpenNote {
@@ -53,6 +55,13 @@ export class OpenNote {
     static async closeAll(): Promise<void> {
         for (const editor of OpenNote.opened.splice(0)) await editor.destroy();
         document.body.replaceChildren();
+    }
+
+    // Tells the page of a moved selection, as a browser does after the change.
+    static selectionMoved(): void {
+        const event = new Event("selectionchange");
+        own.add(event);
+        document.dispatchEvent(event);
     }
 
     text(): string {

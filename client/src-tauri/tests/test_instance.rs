@@ -27,3 +27,20 @@ fn a_name_that_could_leave_its_folder_is_refused() {
         );
     }
 }
+
+#[test]
+fn the_port_stands_after_the_arguments_of_the_window() {
+    let made = TestInstance::browser_arguments("--proxy-server=a", OsStr::new("9341"));
+    assert_eq!(
+        made.as_deref(),
+        Some(
+            "--proxy-server=a --remote-debugging-port=9341 --disable-backgrounding-occluded-windows"
+        )
+    );
+}
+
+#[test]
+fn a_port_that_holds_another_argument_is_refused() {
+    let made = TestInstance::browser_arguments("", OsStr::new("9341 --no-sandbox"));
+    assert_eq!(made, None);
+}

@@ -172,6 +172,23 @@ export class TableFlow {
         await keys.press("Control+z");
         await this.holds(s, before);
 
+        await keys.press("Escape");
+        await this.field(s).waitFor({ state: "detached" });
+        await this.cell(s, 0, 1).hover();
+        const arrow = this.button(s, "Sort by this column");
+        await arrow.hover();
+        await s.shot("table-sort-arrow");
+        const at = await arrow.boundingBox();
+        const words = await this.cell(s, 0, 1).locator(".cm-cell-text").boundingBox();
+        const gap = at.x - (words.x + words.width);
+        s.check(gap >= 0 && gap < 12, `the arrow is ${gap} px from its heading`);
+        await arrow.click();
+        await this.holds(s, TableFlow.text(HEAD, KALE, bean, LEEK));
+        s.check((await this.field(s).count()) === 0, "the arrow opened a cell");
+        await s.shot("table-sorted");
+        await keys.press("Control+z");
+        await this.holds(s, before);
+
         await this.open(s, 1, 2);
         await this.choose(s, "Column menu", "Delete column");
         const two = (row) => row.slice(0, 2);

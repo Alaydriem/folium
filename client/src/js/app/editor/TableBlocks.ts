@@ -156,12 +156,19 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         this.field.settle();
     }
 
-    change(view: EditorView, block: TableBlock, changes: TableChange[], cell: CellPosition): void {
+    change(
+        view: EditorView,
+        block: TableBlock,
+        changes: TableChange[],
+        cell: CellPosition | null,
+    ): void {
         if (changes.length === 0 || view.state.readOnly) return;
         view.dispatch({
             changes,
-            effects: TableBlocks.#open.of({ at: block.from, ...cell, select: null }),
-            selection: { anchor: block.from },
+            ...(cell && {
+                effects: TableBlocks.#open.of({ at: block.from, ...cell, select: null }),
+                selection: { anchor: block.from },
+            }),
             annotations: [TableBlocks.#own.of(true), isolateHistory.of("full")],
             userEvent: "input",
             filter: false,

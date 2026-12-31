@@ -13,6 +13,7 @@ import { InlineRewrite } from "../../js/app/editor/InlineRewrite";
 import { NoteEditor } from "../../js/app/editor/NoteEditor";
 import { OpenNote } from "./open";
 import { SlowClock } from "./slow_clock";
+import { Table } from "./table_page";
 
 describe("the place of the bar", () => {
     const room = { top: 100, bottom: 700, left: 200, right: 900 };
@@ -145,6 +146,65 @@ describe("when the bar shows", () => {
         expect(shown()).toBe(true);
         disk({ from: 0, to: 13 });
         expect(shown()).toBe(false);
+    });
+});
+
+describe("words in a cell of a table", () => {
+    async function open() {
+        let format: FormatBarState | null = null;
+        const table = await Table.with(undefined, { format: (update) => format?.update(update) });
+        const { view, menu } = table.note.editor;
+        format = new FormatBarState(view, menu!);
+        table.click(1, 0);
+        const choose = (from: number, to: number) => {
+            table.field!.setSelectionRange(from, to);
+            OpenNote.selectionMoved();
+        };
+        return { table, choose, format, shown: () => get(format!.view).shown };
+    }
+
+    it("show the bar, and it goes with the choice", async () => {
+        const { table, choose, shown } = await open();
+        expect(shown()).toBe(false);
+        choose(0, 4);
+        expect(shown()).toBe(true);
+        choose(4, 4);
+        expect(shown()).toBe(false);
+        choose(0, 4);
+        table.key("Escape");
+        expect(shown()).toBe(false);
+        // The first Escape is for the bar, so the cell stays open.
+        expect(table.at()).toEqual([1, 0]);
+        choose(1, 4);
+        expect(shown()).toBe(true);
+        table.key("Tab");
+        expect(shown()).toBe(false);
+    });
+
+    it("get and lose a format from the bar, which has only the tools that a cell takes", async () => {
+        const { table, choose, format } = await open();
+        // The page of the test has no layout.
+        const box = { top: 0, bottom: 0, left: 0, right: 0 };
+        vi.spyOn(table.note.editor.tables!.field, "place", "get").mockReturnValue(box);
+        const { container } = render(FormatBar, { format, body: document.body });
+        choose(0, 4);
+        await tick();
+        const buttons = [...container.querySelectorAll<HTMLElement>(".format-bar button")];
+        expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+            "Bold",
+            "Italic",
+            "Strikethrough",
+            "Code",
+        ]);
+        const strike = buttons[2];
+        strike.click();
+        await tick();
+        expect(table.text()).toContain("| ~~Bean~~ | North |");
+        expect(strike.getAttribute("aria-pressed")).toBe("true");
+        strike.click();
+        await tick();
+        expect(table.text()).toContain("| Bean | North |");
+        expect(strike.getAttribute("aria-pressed")).toBe("false");
     });
 });
 

@@ -5,6 +5,7 @@ export class FormatFlow {
     name = "format selected text";
 
     static LINE = "Rake the north bed and water the mint.";
+    static TABLE = "Beds\n\n| Plant | Bed |\n| --- | --- |\n| Bean pole | North |\n\nEnd\n";
     static CASES = [
         ["Bold", "**mint**"],
         ["Italic", "*mint*"],
@@ -97,6 +98,7 @@ export class FormatFlow {
         const crlf = one.replaceAll("\n", "\r\n");
         s.write("format", "Beds.md", one);
         s.write("format", "Windows.md", crlf);
+        s.write("format", "Table.md", FormatFlow.TABLE);
         s.write("format", "Long.md", `${LINE}\n\n`.repeat(60));
         spawnSync("git", ["init", "-q", "--initial-branch=main", root]);
         await s.addRepo(root);
@@ -158,6 +160,8 @@ export class FormatFlow {
         await this.saved(s, "Beds.md", one.replace("hose", "[[hose]]"));
         await this.undone(s, "Beds.md", one);
 
+        await this.cell(s);
+
         await s.openNote("format", "Windows.md");
         await this.drag(s, "Rake", "new.");
         await this.tool(s, "Strikethrough").click();
@@ -200,7 +204,41 @@ export class FormatFlow {
         await this.phone(s, one);
         await s.size(null);
         const files = NoteFiles.read(root);
-        s.check(files.size === 3, "a file more or less than before");
+        s.check(files.size === 4, "a file more or less than before");
+    }
+
+    // Two clicks on a word of a closed cell choose it, as in the text.
+    async cell(s) {
+        const { TABLE, CASES } = FormatFlow;
+        await s.openNote("format", "Table.md");
+        const note = s.page.locator(".screen:not([hidden]) div.note");
+        const cell = note.locator('.cm-table [data-row="1"][data-column="0"]');
+        for (const [name, mint] of CASES) {
+            await cell.waitFor();
+            const at = await this.place(s, "pole");
+            await s.page.mouse.dblclick((at.left + at.right) / 2, (at.top + at.bottom) / 2);
+            await this.bar(s).waitFor();
+            const bar = await this.bar(s).boundingBox();
+            s.check(
+                bar.y + bar.height <= at.top || bar.y >= at.bottom,
+                "the bar lies over the words of a cell",
+            );
+            const middle = bar.x + bar.width / 2;
+            s.check(Math.abs(middle - at.left) < bar.width, "the bar is far from the cell");
+            await this.tool(s, name).click();
+            await this.saved(s, "Table.md", TABLE.replace("pole", mint.replace("mint", "pole")));
+            const on = await this.tool(s, name).getAttribute("aria-pressed");
+            s.check(on === "true", `${name} does not show as on in a cell`);
+            if (name === "Strikethrough") await s.shot("format-cell");
+            await this.tool(s, name).click();
+            await this.saved(s, "Table.md", TABLE);
+            await s.page.keyboard.press("Escape");
+            await s.page.keyboard.press("Escape");
+            await s.until(
+                "a closed cell",
+                async () => (await note.locator("textarea").count()) === 0,
+            );
+        }
     }
 
     // The tools take the place of the usual ones above the keyboard, and nothing moves.

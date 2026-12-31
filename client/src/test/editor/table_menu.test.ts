@@ -185,6 +185,37 @@ describe("the menu of a column", () => {
         expect(table.text()).toContain("| Leek | South |\n| Pea | North |");
     });
 
+    it("sorts from the arrow in the heading, and opens no cell", async () => {
+        const handles = await Handles.with(NOTE.replace("Bean", "Pea"));
+        const { table } = handles;
+        const before = table.text();
+        const arrow = handles.button("Sort by this column");
+        const order = (wanted: string) =>
+            vi.waitFor(() => expect([arrow.hidden, arrow.dataset.order]).toEqual([false, wanted]));
+        expect(arrow.hidden).toBe(true);
+        handles.hover(2, 0);
+        await order("descending");
+        arrow.click();
+        expect(table.text()).toContain("| Leek | South |\n| Pea | North |");
+        expect(table.at()).toBeNull();
+        await order("ascending");
+        arrow.click();
+        expect(table.text()).toBe(before);
+        handles.undo();
+        expect(table.text()).toContain("| Leek | South |\n| Pea | North |");
+        expect(table.at()).toBeNull();
+    });
+
+    it("has no arrow for a table with one row", async () => {
+        const handles = await Handles.with("x\n\n| a |\n| - |\n| 1 |");
+        const place = vi.spyOn(handles.table.note.editor.view, "requestMeasure");
+        handles.hover(1, 0);
+        const { read, write } = place.mock.calls[0][0]!;
+        write!(read(handles.table.note.editor.view), handles.table.note.editor.view);
+        expect(handles.button("Column menu").hidden).toBe(false);
+        expect(handles.button("Sort by this column").hidden).toBe(true);
+    });
+
     it("writes nothing when no sort changes the order", async () => {
         const handles = await Handles.with("x\n\n| a |\n| - |\n| 1 |\n| 1 |");
         const { table } = handles;

@@ -1,7 +1,9 @@
 import type { EditorView } from "@codemirror/view";
 import { GlyphPaths } from "../../../components/look/parts/GlyphPaths";
-import type { CellPosition } from "./TableBlock";
+import type { GlyphName } from "../../../components/look/parts/GlyphName";
+import type { CellPosition, TableBlock } from "./TableBlock";
 import type { TableActionOwner, TableMenu } from "./TableMenu";
+import type { SortDirection } from "./TableText";
 
 /** What the buttons of a table ask of the tables of the note. */
 export interface TableHandlesOwner extends TableActionOwner {
@@ -12,6 +14,9 @@ export interface TableHandlesOwner extends TableActionOwner {
 interface Parts {
     column: HTMLButtonElement;
     row: HTMLButtonElement;
+    sort: HTMLButtonElement;
+    // The order that was read last, so that a scroll does not sort the rows again.
+    order: { block: TableBlock; column: number; now: SortDirection | null } | null;
     strips: HTMLButtonElement[];
     open: CellPosition | null;
     hovered: CellPosition | null;
@@ -19,12 +24,15 @@ interface Parts {
 }
 
 /**
- * The handle of a row and of a column, and the strips that add one. They are shown for the cell
+ * The handle of a row and of a column, the arrow that sorts, and the strips that add one. They are shown for the cell
  * under the pointer, or else for the open cell, and lie in space that the block keeps for them.
  */
 export class TableHandles {
     // Half of the touch area of a handle.
     private static readonly REACH = 22;
+    // The width of the arrow that sorts, and its space to the words.
+    private static readonly ARROW = 18;
+    private static readonly GAP = 6;
 
     readonly #parts = new WeakMap<HTMLElement, Parts>();
 
@@ -38,6 +46,8 @@ export class TableHandles {
         const parts: Parts = {
             column: this.#button(view, dom, "Column menu", "cm-table-column-handle", "more"),
             row: this.#button(view, dom, "Row menu", "cm-table-row-handle", "more"),
+            sort: this.#button(view, dom, "Sort by this column", "cm-table-sort", "sort"),
+            order: null,
             strips: [
                 this.#button(view, dom, "Add a column", "cm-table-add-column", "plus"),
                 this.#button(view, dom, "Add a row", "cm-table-add-row", "plus"),
@@ -90,7 +100,7 @@ export class TableHandles {
         dom: HTMLElement,
         name: string,
         kind: string,
-        glyph: "more" | "plus",
+        glyph: GlyphName,
     ): HTMLButtonElement {
         const button = dom.appendChild(document.createElement("button"));
         button.type = "button";
@@ -120,7 +130,12 @@ export class TableHandles {
         if (name === "Add a column") return this.menu.addColumn(view, block);
         if (name === "Add a row") return this.menu.addRow(view, block);
         if (!cell) return;
-        if (name === "Column menu") this.menu.openColumn(view, event, block, cell);
+        if (name === "Sort by this column") {
+            this.menu.sort(view, block, cell);
+            // A mouse leaves the focus in the note, for undo. A finger would raise the keyboard.
+            const mouse = (event as PointerEvent).pointerType === "mouse";
+            if (mouse && !this.tables.openCell(view.state)) view.focus();
+        } else if (name === "Column menu") this.menu.openColumn(view, event, block, cell);
         else this.menu.openRow(view, event, block, cell);
     }
 
@@ -139,7 +154,20 @@ export class TableHandles {
         const parts = this.#parts.get(dom)!;
         const shown = this.#cell(dom) !== null;
         for (const button of [parts.column, parts.row, ...parts.strips]) button.hidden = !shown;
+        // It shows when its place and the order of the rows are known.
+        if (!shown) parts.sort.hidden = true;
         if (shown) this.#place(view, dom);
+    }
+
+    // The order of the rows by the column of the arrow, or nothing where there is none to change.
+    #order(view: EditorView, dom: HTMLElement, column: number): SortDirection | "none" | null {
+        const parts = this.#parts.get(dom);
+        const block = this.tables.blockAt(view.state, view.posAtDOM(dom));
+        if (!parts || !block || view.state.readOnly) return null;
+        if (parts.order?.block !== block || parts.order.column !== column) {
+            parts.order = { block, column, now: block.read().order(column) };
+        }
+        return block.read().rowCount > 2 ? (parts.order.now ?? "none") : null;
     }
 
     // The column handle goes over its column and the row handle beside its row.
@@ -150,6 +178,14 @@ export class TableHandles {
                 const position = this.#cell(dom);
                 const cell = position && TableHandles.#element(dom, position);
                 if (!cell) return null;
+                const head = TableHandles.#element(dom, { row: 0, column: position.column })!;
+                const heading = head.getBoundingClientRect();
+                const words = head.querySelector(".cm-cell-text, .cm-cell-sizer") ?? head;
+                // Beside its words, or in the empty edge of a heading that is full.
+                const arrow = Math.min(
+                    words.getBoundingClientRect().right + TableHandles.GAP,
+                    heading.right - TableHandles.ARROW,
+                );
                 const block = dom.getBoundingClientRect();
                 const scroll = dom.querySelector(".cm-table-scroll")!.getBoundingClientRect();
                 const box = cell.getBoundingClientRect();
@@ -163,6 +199,14 @@ export class TableHandles {
                     top: box.top + box.height / 2 - block.top,
                     // A column that is scrolled out of sight has no handle.
                     away: scroll.width > 0 && (middle < scroll.left || middle > scroll.right),
+                    sort: {
+                        order: this.#order(view, dom, position.column),
+                        left: arrow - block.left,
+                        top: heading.top + heading.height / 2 - block.top,
+                        away:
+                            scroll.width > 0 &&
+                            (arrow < scroll.left || arrow + TableHandles.ARROW > scroll.right + 1),
+                    },
                 };
             },
             write: (place) => {
@@ -171,6 +215,15 @@ export class TableHandles {
                 parts.column.style.left = `${place.left}px`;
                 parts.column.style.visibility = place.away ? "hidden" : "";
                 parts.row.style.top = `${place.top}px`;
+                const { order, left, top, away } = place.sort;
+                parts.sort.hidden = order === null || this.#cell(dom) === null;
+                parts.sort.style.left = `${left}px`;
+                parts.sort.style.top = `${top}px`;
+                parts.sort.style.visibility = away ? "hidden" : "";
+                parts.sort.dataset.order = order ?? "none";
+                parts.sort.title = order === "ascending" ? "Sort Z to A" : "Sort A to Z";
+                const glyph = !order || order === "none" ? "sort" : order;
+                parts.sort.querySelector("path")!.setAttribute("d", GlyphPaths.all[glyph]);
             },
         });
     }

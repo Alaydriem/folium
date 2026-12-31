@@ -39,8 +39,9 @@
         if (!shown || !scroller) return;
         const from = scroller;
         const moved = () => void place();
-        from.addEventListener("scroll", moved, { passive: true });
-        return () => from.removeEventListener("scroll", moved);
+        // A wide table scrolls by itself inside the note.
+        from.addEventListener("scroll", moved, { passive: true, capture: true });
+        return () => from.removeEventListener("scroll", moved, { capture: true });
     });
 
     async function place(): Promise<void> {
@@ -63,6 +64,7 @@
 
     // The place of the selected words. Lines that are not drawn still have a height.
     function chosen(): Box {
+        if ($view.cell) return $view.cell.field.place;
         const { editor } = format;
         const { from, to } = editor.state.selection.main;
         const line = (position: number, side: 1 | -1): Box => {
@@ -97,7 +99,14 @@
         style:top="{at?.top ?? 0}px"
         style:left="{at?.left ?? 0}px"
     >
-        <FormatTools view={format.editor} state={$view.state} menu={format.menu} {up} {mac} />
+        <FormatTools
+            view={format.editor}
+            state={$view.state}
+            cell={$view.cell}
+            menu={format.menu}
+            {up}
+            {mac}
+        />
     </div>
 {/if}
 

@@ -1,10 +1,13 @@
 import type { EditorState } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { writable, type Readable, type Writable } from "svelte/store";
+import type { ChosenCell } from "./ChosenCell";
 import { CodeBlock } from "./CodeBlock";
 import type { EditorMenu } from "./EditorMenu";
 import { EmbedSelection } from "./EmbedSelection";
 import type { FormatBarView } from "./FormatBarView";
+import { FormatTools } from "./FormatTools";
+import { TableCellField } from "./TableCellField";
 
 /** Decides when the format tools of one editor show. */
 export class FormatBarState {
@@ -35,7 +38,13 @@ export class FormatBarState {
         readonly menu: EditorMenu,
     ) {
         this.#focused = editor.hasFocus;
-        this.#now = { state: editor.state, shown: false, code: false, touch: false };
+        this.#now = {
+            state: editor.state,
+            shown: false,
+            code: false,
+            touch: false,
+            cell: null,
+        };
         this.store = writable(this.#now);
         this.view = { subscribe: this.store.subscribe };
         this.#listen(editor.dom, "focusin", () => this.#focus(true));
@@ -45,6 +54,14 @@ export class FormatBarState {
             this.#touch = (event as PointerEvent).pointerType === "touch";
             // The bar waits until the mouse button is up. A finger has its own handles.
             this.#pressed = !this.#touch;
+            this.#tell();
+        });
+        // The editor tells nothing of the words that are chosen in the field of a cell.
+        this.#listen(document, "selectionchange", () => {
+            if (!editor.dom.contains(TableCellField.of(document.activeElement)?.input ?? null)) {
+                return;
+            }
+            this.#dismissed = false;
             this.#tell();
         });
         // Words that the mouse moves end the press with a drop, and not with the button.
@@ -117,7 +134,8 @@ export class FormatBarState {
     #tell(rested = false): void {
         const { state } = this.editor;
         const free = this.#focused && !this.#pressed && !this.#blocked && !this.#dismissed;
-        const shown = free && FormatBarState.#chosen(state);
+        const cell = free ? this.#cell() : null;
+        const shown = free && (cell !== null || FormatBarState.#chosen(state));
         if (shown && !rested && FormatBarState.#large(state) && state !== this.#now.state) {
             this.#wait(state);
             return;
@@ -126,8 +144,16 @@ export class FormatBarState {
         // Nothing is told while a person only types.
         if (!shown && !this.#now.shown) return;
         const code = shown && FormatBarState.#inCode(state);
-        this.#now = { state, shown, code, touch: this.#touch };
+        this.#now = { state, shown, code, touch: this.#touch, cell };
         this.store.set(this.#now);
+    }
+
+    // The cell with chosen words, also while a button of the bar holds the focus in its place.
+    #cell(): ChosenCell | null {
+        const at = document.activeElement;
+        const field = this.#bar?.contains(at) ? this.#now.cell?.field : TableCellField.of(at);
+        if (!field?.chosen || !this.editor.dom.contains(field.input)) return null;
+        return { field, on: FormatTools.INLINE.filter((kind) => field.has(kind)) };
     }
 
     // Until it rests, the bar stays as it is. A scroll or a redraw does not start the time again.

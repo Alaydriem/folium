@@ -444,6 +444,18 @@ export class EditorLook {
                 ".cm-table-column-handle::before": {
                     inset: "calc(-1 * var(--size-20)) calc(-1 * var(--size-3)) calc(-1 * var(--size-4))",
                 },
+                ".cm-table-sort": {
+                    width: "var(--size-18)",
+                    height: "var(--size-24)",
+                    transform: "translateY(-50%)",
+                    background: "transparent",
+                },
+                ".cm-table-sort:hover": { background: "transparent" },
+                ".cm-table-sort:not([data-order=none])": { color: "var(--color-accent)" },
+                ".cm-table-sort svg": { width: "var(--size-14)", height: "var(--size-14)" },
+                ".cm-table-sort::before": {
+                    inset: "calc(-1 * var(--size-11)) calc(-1 * var(--size-18)) calc(-1 * var(--size-11)) calc(-1 * var(--size-8))",
+                },
                 ".cm-table-row-handle": {
                     right: "calc(100% + var(--size-6))",
                     width: "var(--size-20)",

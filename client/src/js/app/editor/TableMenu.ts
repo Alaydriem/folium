@@ -12,8 +12,13 @@ export interface TableActionOwner {
     blocks(state: EditorState): readonly TableBlock[];
     blockAt(state: EditorState, at: number): TableBlock | undefined;
     openCell(state: EditorState): OpenCell | null;
-    // Makes the changes as one step of the history, and opens the cell in the same step.
-    change(view: EditorView, block: TableBlock, changes: TableChange[], cell: CellPosition): void;
+    // Makes the changes as one step of the history, and opens the cell, if any, in the same step.
+    change(
+        view: EditorView,
+        block: TableBlock,
+        changes: TableChange[],
+        cell: CellPosition | null,
+    ): void;
     asText(from: number): void;
 }
 
@@ -79,7 +84,7 @@ export class TableMenu {
             {
                 label: "Sort by this column",
                 icon: "check",
-                glyph: "list",
+                glyph: "sort",
                 pick: () => this.#sort(view),
             },
             this.#textEntry(view),
@@ -119,6 +124,12 @@ export class TableMenu {
             });
         }
         this.menus.openEntries(event, "Row", entries);
+    }
+
+    /** Sorts from the heading, where no cell opens that was not open before. */
+    sort(view: EditorView, block: TableBlock, cell: CellPosition): void {
+        this.#aimAt(view, block, cell);
+        this.#sort(view, false);
     }
 
     /** A column at the end, with its head open. */
@@ -202,14 +213,16 @@ export class TableMenu {
     }
 
     // A to Z, or Z to A when the rows are in that order already.
-    #sort(view: EditorView): void {
+    #sort(view: EditorView, opens = true): void {
         this.#inColumn(view, (block, table, cell) => {
             const sorted = (direction: SortDirection) => table.sortBy(cell.column, direction);
             let changes = sorted("ascending");
             if (changes.length === 0) changes = sorted("descending");
             if (changes.length === 0) return;
             const open = this.tables.openCell(view.state);
-            const followed = open?.at === block.from ? open : cell;
+            const here = open?.at === block.from ? open : null;
+            if (!here && !opens) return this.tables.change(view, block, changes, null);
+            const followed = here ?? cell;
             const row = TableMenu.#sortedRow(view, block, changes, followed.row);
             this.tables.change(view, block, changes, { row, column: followed.column });
         });

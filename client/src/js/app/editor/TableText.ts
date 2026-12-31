@@ -180,6 +180,12 @@ export class TableText {
         });
     }
 
+    /** The order that the rows have now by one column, or null when it is none of the two. */
+    order(column: number): SortDirection | null {
+        const orders: SortDirection[] = ["ascending", "descending"];
+        return orders.find((order) => this.sortBy(column, order).length === 0) ?? null;
+    }
+
     #row(row: number): TableLine | undefined {
         return row === 0 ? this.head : this.body[row - 1];
     }

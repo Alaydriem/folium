@@ -1,5 +1,6 @@
 import type { EditorState } from "@codemirror/state";
 import type { GlyphName } from "../../../components/look/parts/GlyphName";
+import type { ChosenCell } from "./ChosenCell";
 import type { FormatTool } from "./FormatTool";
 import { InlineFormat } from "./InlineFormat";
 import type { InlineKind } from "./InlineKind";
@@ -19,6 +20,8 @@ export class FormatTools {
         { kind: "quote", label: "Quote", glyph: "quote" },
     ];
 
+    static readonly INLINE: InlineKind[] = ["bold", "italic", "strike", "code"];
+
     static readonly ALL: FormatTool[] = [
         FormatTools.#inline("bold", "Bold", "bold", "B"),
         FormatTools.#inline("italic", "Italic", "italic", "I"),
@@ -37,6 +40,19 @@ export class FormatTools {
             },
         },
     ];
+
+    /** The tools for the words of a cell, which can have no line style and no block. */
+    static cell({ field, on }: ChosenCell): FormatTool[] {
+        return FormatTools.INLINE.map((kind, at) => ({
+            ...FormatTools.ALL[at],
+            can: () => true,
+            active: () => on.includes(kind),
+            run: () => {
+                field.mark(kind);
+                return true;
+            },
+        }));
+    }
 
     /** The style of the chosen lines, in words. */
     static style(state: EditorState): string {

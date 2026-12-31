@@ -70,7 +70,13 @@
 />
 
 {#snippet tools()}
-    <FormatTools view={$current!.editor} state={$format!.state} menu={$current!.menu} up />
+    <FormatTools
+        view={$current!.editor}
+        state={$format!.state}
+        cell={$format!.cell}
+        menu={$current!.menu}
+        up
+    />
 {/snippet}
 
 {#if $dragView?.pointer === "touch"}

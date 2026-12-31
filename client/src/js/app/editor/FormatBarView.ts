@@ -1,4 +1,5 @@
 import type { EditorState } from "@codemirror/state";
+import type { ChosenCell } from "./ChosenCell";
 
 /** What the format tools show. */
 export interface FormatBarView {
@@ -8,4 +9,6 @@ export interface FormatBarView {
     code: boolean;
     // The text was selected with a finger, so handles hang under it.
     touch: boolean;
+    // Set when the words are in a cell of a table, which the selection of the note does not hold.
+    cell: ChosenCell | null;
 }

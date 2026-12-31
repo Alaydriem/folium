@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { EditorState } from "@codemirror/state";
     import type { EditorView } from "@codemirror/view";
+    import type { ChosenCell } from "../../../js/app/editor/ChosenCell";
     import type { EditorMenu } from "../../../js/app/editor/EditorMenu";
     import { FormatTools } from "../../../js/app/editor/FormatTools";
     import { LineStyle } from "../../../js/app/editor/LineStyle";
@@ -14,12 +15,14 @@
         view: EditorView;
         // The state of the view that the tools show.
         state: EditorState;
+        // The cell of a table that holds the words, in the place of the note.
+        cell?: ChosenCell | null;
         menu: EditorMenu;
         // Opens the menus above the row.
         up?: boolean;
         mac?: boolean;
     }
-    let { view, state: shown, menu, up = false, mac = false }: Props = $props();
+    let { view, state: shown, cell = null, menu, up = false, mac = false }: Props = $props();
 
     let root: HTMLElement;
     let open = $state<"style" | "more" | null>(null);
@@ -29,7 +32,7 @@
     const style = $derived(FormatTools.style(shown));
     const styled = $derived(LineStyle.can(shown));
     const tools = $derived(
-        FormatTools.ALL.map((tool) => ({
+        (cell ? FormatTools.cell(cell) : FormatTools.ALL).map((tool) => ({
             ...tool,
             off: !tool.can(shown),
             pressed: tool.active?.(shown),
@@ -76,7 +79,7 @@
             End: last,
         }[event.key];
         if (next !== undefined) buttons[next].focus();
-        else if (event.key === "Escape") view.focus();
+        else if (event.key === "Escape") (cell?.field ?? view).focus();
         else return;
         event.preventDefault();
         event.stopPropagation();
@@ -110,20 +113,20 @@
     onkeydown={key}
 >
     <div class="row">
-        <button
-            type="button"
-            class="kind"
-            data-opens="style"
-            aria-label="Text style: {style}"
-            title="Text style"
-            aria-haspopup="menu"
-            aria-expanded={open === "style"}
-            aria-disabled={!styled || undefined}
-            onclick={(event) => styled && turn("style", event)}
-        >
-            <span>{style}</span>
-            <Glyph name="down" color="var(--color-quiet)" />
-        </button>
+        {#if !cell}<button
+                type="button"
+                class="kind"
+                data-opens="style"
+                aria-label="Text style: {style}"
+                title="Text style"
+                aria-haspopup="menu"
+                aria-expanded={open === "style"}
+                aria-disabled={!styled || undefined}
+                onclick={(event) => styled && turn("style", event)}
+            >
+                <span>{style}</span>
+                <Glyph name="down" color="var(--color-quiet)" />
+            </button>{/if}
         {#each tools as tool (tool.label)}
             <RoundButton
                 tabindex={-1}
@@ -138,17 +141,17 @@
                 {#snippet icon()}<Glyph name={tool.glyph} color="currentColor" />{/snippet}
             </RoundButton>
         {/each}
-        <RoundButton
-            tabindex={-1}
-            data-opens="more"
-            aria-label="More"
-            title="More"
-            aria-haspopup="menu"
-            aria-expanded={open === "more"}
-            onclick={(event) => turn("more", event)}
-        >
-            {#snippet icon()}<Glyph name="more" color="currentColor" />{/snippet}
-        </RoundButton>
+        {#if !cell}<RoundButton
+                tabindex={-1}
+                data-opens="more"
+                aria-label="More"
+                title="More"
+                aria-haspopup="menu"
+                aria-expanded={open === "more"}
+                onclick={(event) => turn("more", event)}
+            >
+                {#snippet icon()}<Glyph name="more" color="currentColor" />{/snippet}
+            </RoundButton>{/if}
     </div>
     {#if open}
         <div class={["menu", open, { up }]}>

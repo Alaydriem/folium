@@ -42,10 +42,7 @@ export class App {
             stdio: ["ignore", "ignore", said],
             env: {
                 ...process.env,
-                // A window that another one covers still draws.
-                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-                    `--remote-debugging-port=${Paths.PORT} ` +
-                    "--disable-backgrounding-occluded-windows",
+                FOLIUM_TEST_PORT: String(Paths.PORT),
             },
         });
         fs.closeSync(said);
