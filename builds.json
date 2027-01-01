@@ -1,0 +1,14 @@
+{
+  "builds": [
+    {
+      "build_number": 1001,
+      "sha": "62bad52f41c59923423a0dffe7bdac607e4f2c9d",
+      "branch": "master",
+      "ref": "refs/heads/master",
+      "version": "0.1.0",
+      "track": "manual",
+      "run": "https://github.com/Alaydriem/folium/actions/runs/53184986800",
+      "ts": "2027-01-01T19:04:21Z"
+    }
+  ]
+}
