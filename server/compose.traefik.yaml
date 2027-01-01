@@ -42,10 +42,11 @@ services:
 
   # No port line: only Traefik reaches the server, over the network of this file.
   folium-server:
+    # Only for `docker compose up --build`, which needs the source code of Folium.
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: folium-server
+    image: ghcr.io/alaydriem/folium/server:latest
     restart: unless-stopped
     environment:
       FOLIUM_SERVER_BEHIND_PROXY: "1"

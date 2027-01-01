@@ -57,6 +57,8 @@ export type { OldTextBack } from './OldTextBack';
 export type { OpenWithOutcome } from './OpenWithOutcome';
 export type { OpenedFile } from './OpenedFile';
 export type { OutsideInfo } from './OutsideInfo';
+export type { PageFault } from './PageFault';
+export type { PageFrame } from './PageFrame';
 export type { PlacedNode } from './PlacedNode';
 export type { PreviewTaken } from './PreviewTaken';
 export type { RelayState } from './RelayState';

@@ -142,26 +142,38 @@ async fn serves_the_outside_page_and_the_files_beside_it_and_nothing_above() {
 }
 
 #[tokio::test]
-async fn an_outside_picture_does_not_come_from_a_hidden_folder() {
+async fn an_outside_picture_comes_from_a_hidden_folder_but_not_from_one_of_git_or_folium() {
     let pages = Pages::new();
     let top = &pages.soil.top;
     for path in [
         ".local/seed.png",
         "docs/.attachments/README/bed.png",
         "docs/.drafts/bed.png",
+        ".folium/bed.png",
     ] {
         SoilLogger::put(top, path, "png");
     }
+    // `RepoPath`, which `put` takes, has no such name.
+    fs::write(top.join(".git").join("bed.png"), "png").unwrap();
     #[allow(unused_mut)]
     let mut rows = vec![
-        (".local/seed.png", 404),
+        (".local/seed.png", 200),
         ("docs/.attachments/README/bed.png", 200),
-        ("docs/.drafts/bed.png", 404),
+        ("docs/.drafts/bed.png", 200),
+        (".folium/bed.png", 404),
     ];
     #[cfg(windows)]
     {
-        SoilLogger::junction(&top.join("hole"), &top.join(".local"));
-        rows.push(("hole/seed.png", 404));
+        let above = pages.soil.base.dir.path().join("elsewhere");
+        SoilLogger::put(&above, "bed.png", "png");
+        SoilLogger::junction(&top.join(".local/git"), &top.join(".git"));
+        SoilLogger::junction(&top.join(".local/folium"), &top.join(".folium"));
+        SoilLogger::junction(&top.join(".local/out"), &above);
+        rows.extend([
+            (".local/git/bed.png", 404),
+            (".local/folium/bed.png", 404),
+            (".local/out/bed.png", 404),
+        ]);
     }
 
     for (path, status) in rows {
@@ -176,7 +188,9 @@ async fn an_outside_picture_does_not_come_from_a_hidden_folder() {
         }
     }
     #[cfg(windows)]
-    fs::remove_dir(top.join("hole")).unwrap();
+    for link in [".local/git", ".local/folium", ".local/out"] {
+        fs::remove_dir(top.join(link)).unwrap();
+    }
 }
 
 #[tokio::test]

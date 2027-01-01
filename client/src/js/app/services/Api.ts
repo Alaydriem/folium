@@ -32,6 +32,7 @@ import type {
     OldTextBack,
     OpenedFile,
     OutsideInfo,
+    PageFault,
     VersionPlace,
     VersionText,
     RelayStatus,
@@ -545,8 +546,8 @@ export class Api {
     }
 
     /** Gives the image as a `data:` URL. */
-    loadRemoteImage(url: string): Promise<string> {
-        return invoke("load_remote_image", { url });
+    loadRemoteImage(repoId: string, url: string): Promise<string> {
+        return invoke("load_remote_image", { repo_id: repoId, url });
     }
 
     artifactStorageAll(repoId: string, path: string): Promise<Record<string, string>> {
@@ -612,6 +613,20 @@ export class Api {
     /** Ends Folium and starts it again. */
     restartApp(): Promise<void> {
         return invoke("restart_app");
+    }
+
+    /** An error that nothing caught in the page, for the crash reports. */
+    reportPageFault(fault: PageFault): Promise<void> {
+        return invoke("report_page_fault", { fault });
+    }
+
+    /** The random ID that the reports of this device carry. */
+    installationId(): Promise<string> {
+        return invoke("installation_id");
+    }
+
+    renewInstallationId(): Promise<string> {
+        return invoke("renew_installation_id");
     }
 
     /** From here on the page takes Quit. */

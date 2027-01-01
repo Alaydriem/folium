@@ -63,6 +63,18 @@ export class RelayFlow {
         return s.sidebar().getByRole("button", { name: "Settings", exact: true }).click();
     }
 
+    // A step that no look of Folium may disturb. A window that gets the focus looks at once, and
+    // the windows of other runs hand the focus around. So it gets three tries, and a Folium that
+    // always looks fails all of them.
+    async undisturbed(s, what, pause, step) {
+        for (let number = 1; number <= 3; number++) {
+            await s.sleep(pause);
+            if (await step(number)) return number;
+            this.say(s, `try ${number}: ${what}`);
+        }
+        s.check(false, what);
+    }
+
     // A change of the other side, sent with no word to anybody.
     change(other, name) {
         this.git(other, "pull", "-q");
@@ -157,15 +169,21 @@ export class RelayFlow {
 
     async both(s, server, neighbor, other, remote) {
         const arrived = (name) => s.read("porch", name) !== null;
-        // The look at the start of the connection is over, and the next one can go at once.
-        await s.sleep(RelayFlow.QUIET);
-
-        this.change(other, "Neighbor.md");
-        await s.sleep(RelayFlow.SOON);
-        s.check(!arrived("Neighbor.md"), "the change came with no ring");
+        // After the pause the look at the start of the connection is over, and the next one can go
+        // at once.
+        const early = "the change came with no ring";
+        const sent = await this.undisturbed(s, early, RelayFlow.QUIET, async (number) => {
+            this.change(other, `Neighbor ${number}.md`);
+            await s.sleep(RelayFlow.SOON);
+            return !arrived(`Neighbor ${number}.md`);
+        });
         let from = Date.now();
         await neighbor.ring();
-        await s.until("the change after a ring", () => arrived("Neighbor.md"), RelayFlow.SOON);
+        await s.until(
+            "the change after a ring",
+            () => arrived(`Neighbor ${sent}.md`),
+            RelayFlow.SOON,
+        );
         this.say(
             s,
             `IN   no change for ${RelayFlow.SOON} ms after the push; ` +
@@ -208,15 +226,20 @@ export class RelayFlow {
         s.check(state.kind === "Off", `after Leave: ${state.kind}`);
         const open = this.connections(s, server.port);
         s.check(open === 0, `${open} connections to the server after Leave`);
-        await s.sleep(RelayFlow.QUIET);
         // The usual looks go on with no server, and one of them must not pass for a ring. So
         // the ring is sent just after one, with the next one far off.
-        this.change(other, "Usual.md");
-        await s.until("the usual look", () => arrived("Usual.md"), RelayFlow.USUAL);
-        this.change(other, "Later.md");
-        await neighbor.ring();
-        await s.sleep(RelayFlow.SOON);
-        s.check(!arrived("Later.md"), "a ring reached Folium after Leave");
+        const reached = "a ring reached Folium after Leave";
+        let rang = 0;
+        await this.undisturbed(s, reached, RelayFlow.QUIET, async (number) => {
+            await s.sleep(Math.max(0, rang + RelayServer.GAP - Date.now()));
+            this.change(other, `Usual ${number}.md`);
+            await s.until("the usual look", () => arrived(`Usual ${number}.md`), RelayFlow.USUAL);
+            this.change(other, `Later ${number}.md`);
+            rang = Date.now();
+            await neighbor.ring();
+            await s.sleep(RelayFlow.SOON);
+            return !arrived(`Later ${number}.md`);
+        });
         this.say(s, `Leave: the server has no device of this person, and a ring brought nothing`);
     }
 }

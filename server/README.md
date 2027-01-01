@@ -12,15 +12,21 @@ they look at your repo right away. It never gets your notes. Folium works withou
 
 ## Set it up
 
-Get the Folium source code onto the computer and go into the `server` folder. Then **pick
-one: [nginx](#nginx), [Traefik](#traefik) or [Caddy](#caddy).** After that, run the
-[two-minute test](#test-it).
+Make a folder on the computer and put [`compose.yaml`](compose.yaml) into it, or
+[`compose.traefik.yaml`](compose.traefik.yaml) for Traefik. Docker downloads the server from
+`ghcr.io/alaydriem/folium/server`, for x86-64 and arm64. Then **pick one: [nginx](#nginx),
+[Traefik](#traefik) or [Caddy](#caddy).** After that, run the [two-minute test](#test-it).
+
+To stay on one version, change `latest` in the `image:` line to its number, for example `1.2.0`.
+
+To build the server yourself, get the Folium source code, go into its `server` folder, and add
+`--build` to each `docker compose up -d` below.
 
 ## nginx
 
 nginx runs on the computer itself, the server in Docker.
 
-1. Start the server: `docker compose up -d --build`
+1. Start the server: `docker compose up -d`
 2. Put this into `/etc/nginx/conf.d/folium.conf`. First only the first `server` block, so
    that nginx can start without a certificate:
 
@@ -123,7 +129,7 @@ Both run in Docker. The server publishes no port. `compose.traefik.yaml` holds a
 1. In `compose.traefik.yaml`, change `sync.example.org` and the email address.
 2. Make a file named `.env` in this folder with the line `COMPOSE_FILE=compose.traefik.yaml`.
    All `docker compose` commands in this guide then use that file.
-3. `docker compose up -d --build`
+3. `docker compose up -d`
 
 Traefik gets the certificate by itself and sends http on to https. Ports 80 and 443 must be
 reachable from the internet. It writes no access log unless you add `--accesslog=true`: leave
@@ -165,7 +171,7 @@ If your Traefik writes an access log, add the label
 
 ## Caddy
 
-1. Start the server: `docker compose up -d --build`
+1. Start the server: `docker compose up -d`
 2. Install Caddy and give it this `Caddyfile`:
 
    ```
@@ -332,13 +338,14 @@ If the server is down, Folium goes on with its regular looks.
 
 ## Update
 
-Get the new source code, then run:
-
 ```
-docker compose build --pull
+docker compose pull
 docker compose up -d
 ```
 
-`--pull` also gets the newest base system with its security fixes. With Traefik, run
-`docker compose pull traefik` first. People stay. If you have
-changed `compose.yaml`, keep your change when you get the new code.
+People stay. With Traefik this also updates Traefik.
+
+If you build the server yourself, get the new source code, then run
+`docker compose build --pull` and `docker compose up -d`. `--pull` also gets the newest base
+system with its security fixes. If you have changed `compose.yaml`, keep your change when you
+get the new code.

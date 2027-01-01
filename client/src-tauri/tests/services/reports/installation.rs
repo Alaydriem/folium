@@ -1,8 +1,13 @@
 use std::fs;
+use std::sync::Arc;
 
 use folium_lib::services::reports::Installation;
+use parking_lot::Mutex;
+use tauri_plugin_curia::curia::{Dispatcher, Logger};
 use tempfile::TempDir;
 use uuid::Uuid;
+
+use super::lock_reader::LockReader;
 
 // The data folder of one device.
 struct Device {
@@ -69,4 +74,24 @@ fn a_damaged_file_gives_a_new_id() {
         assert!(Device::is_random(&id), "{damaged}: {id}");
         assert_eq!(device.installation().id(), id, "{damaged}");
     }
+}
+
+// The panic hook asks in this way. To wait here could hang the app.
+#[test]
+fn the_id_is_not_waited_for_while_its_lock_is_held() {
+    // A file where the folder must be, so that the ID cannot be saved and a warning is logged.
+    let data = tempfile::NamedTempFile::new().unwrap();
+    let installation = Arc::new(Installation::new(data.path().to_path_buf()));
+    assert_eq!(installation.try_id(), None);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    Logger::install(Box::new(Dispatcher::new(vec![LockReader {
+        installation: installation.clone(),
+        seen: seen.clone(),
+    }])))
+    .unwrap();
+
+    let id = installation.id();
+
+    assert_eq!(*seen.lock(), [None]);
+    assert_eq!(installation.try_id(), Some(id));
 }

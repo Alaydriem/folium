@@ -30,6 +30,7 @@ impl CloneMeter {
     // Never blocks on anything but its own short lock.
     pub fn report(&self, step: CloneStep) {
         let mut state = self.state.lock();
+        state.bytes = state.bytes.max(step.bytes);
         let before = state.latest;
         // The transfer goes on to report objects while it unpacks them.
         if before.is_some_and(|before| step.phase < before.phase) {
@@ -48,6 +49,11 @@ impl CloneMeter {
         {
             self.flush(&mut state);
         }
+    }
+
+    // The size of the git data that came until now.
+    pub fn bytes(&self) -> u64 {
+        self.state.lock().bytes
     }
 
     // Sends the last step, if it still waits.

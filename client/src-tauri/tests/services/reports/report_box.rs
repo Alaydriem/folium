@@ -1,3 +1,5 @@
+use std::fs;
+
 use folium_lib::services::reports::{BoxKind, ReportBox};
 use tempfile::TempDir;
 
@@ -57,4 +59,23 @@ fn a_sent_report_and_a_cleared_kind_are_gone() {
 
     reports.clear(BoxKind::Crash);
     assert_eq!(waiting.texts(), ["used"]);
+}
+
+// The clock was set back after these were written, so their names are later than any new one.
+#[test]
+fn a_report_written_after_the_clock_went_back_is_not_removed_at_once() {
+    let waiting = Waiting::new();
+    let folder = waiting.data.path().join("reports").join("waiting");
+    fs::create_dir_all(&folder).unwrap();
+    for number in 1..=20 {
+        let name = format!("9{number:029}-later.crash");
+        fs::write(folder.join(name), number.to_string()).unwrap();
+    }
+
+    waiting.report_box().put(BoxKind::Crash, b"new").unwrap();
+
+    let texts = waiting.texts();
+    assert_eq!(texts.len(), 20);
+    assert_eq!(texts[0], "new");
+    assert_eq!(texts[1], "2");
 }

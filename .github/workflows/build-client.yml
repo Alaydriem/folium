@@ -274,6 +274,27 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      # For the Microsoft Store. It is not signed, because the Store signs it.
+      - name: Build MSIX package
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.build_number != ''
+        shell: bash
+        run: |
+          VERSION=$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          node .github/scripts/msix-package.js target/release/folium.exe "$VERSION" "$APP_BUILD_NUMBER" client/folium-windows-x64.msix
+
+      - name: Skip the MSIX package
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.build_number == ''
+        run: echo "::notice::There is no build number, so no MSIX package is made."
+
+      - name: Upload Windows MSIX
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.build_number != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-windows-msix
+          path: client/folium-windows-x64.msix
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Output artifact information
         shell: powershell
         run: |

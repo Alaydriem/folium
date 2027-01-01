@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-label="Folium, a notebook for your ideas">
+    <defs>
+        <radialGradient id="glow" cx="0.12" cy="0" r="0.9">
+            <stop offset="0" stop-color="#2F5A4A"/>
+            <stop offset="1" stop-color="#171A19"/>
+        </radialGradient>
+    </defs>
+    <rect width="1280" height="400" rx="28" fill="url(#glow)"/>
+    <g fill="none" stroke="#E8E4DA" stroke-opacity="0.22" stroke-width="2"><path d="M905 92Q967 118 1010 168"/><path d="M1010 168Q1079 114 1128 84"/><path d="M1010 168Q1105 179 1180 214"/><path d="M1010 168Q1038 222 1046 300"/><path d="M1046 300Q983 269 900 262"/><path d="M1010 168Q965 203 900 262"/><path d="M1180 214Q1202 260 1204 330"/><path d="M1046 300Q1135 303 1204 330"/><path d="M1128 84Q1164 137 1180 214"/></g>
+    <circle cx="1010" cy="168" r="26" fill="#E6A975" fill-opacity="0.2"/>
+    <g><circle cx="905" cy="92" r="9" fill="#8FC79A"/><circle cx="1010" cy="168" r="13" fill="#E6A975"/><circle cx="1128" cy="84" r="8" fill="#86B7C6"/><circle cx="1180" cy="214" r="10" fill="#B9A2D6"/><circle cx="1046" cy="300" r="9" fill="#E9BF73"/><circle cx="900" cy="262" r="7" fill="#D98F8F"/><circle cx="1204" cy="330" r="7" fill="#8FC79A"/></g>
+    <g transform="translate(84 104) scale(0.1875)">
+        <rect width="1024" height="1024" rx="230" fill="#24483A" stroke="#E6C07A" stroke-width="24"/>
+        <path fill="#E6C07A" d="M484 743V497C484 353 384 257 244 257C230 257 220 267 220 281V527C220 671 320 767 460 767C474 767 484 757 484 743ZM540 743V497C540 353 640 257 780 257C794 257 804 267 804 281V527C804 671 704 767 564 767C550 767 540 757 540 743Z"/>
+    </g>
+    <text x="324" y="204" font-family="'Segoe UI',-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="92" font-weight="700" fill="#EDE8DD">Folium</text>
+    <text x="328" y="262" font-family="'Segoe UI',-apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif" font-size="32" fill="#B9BDB6">A notebook for your ideas</text>
+</svg>

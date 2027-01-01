@@ -34,6 +34,7 @@ jobs:
       ios: ${{ steps.changes.outputs.ios }}
       macos: ${{ steps.changes.outputs.macos }}
       linux: ${{ steps.changes.outputs.linux }}
+      server: ${{ steps.changes.outputs.server }}
       build_mode: ${{ github.event_name == 'pull_request' && 'debug' || inputs.build_mode || 'debug' }}
       is_release_branch: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/beta') }}
       build_number: ${{ steps.build-number.outputs.build_number }}
@@ -79,6 +80,13 @@ jobs:
               - 'common/**'
               - '.github/workflows/build-linux-client.yml'
               - '.github/workflows/build-all.yml'
+            server:
+              - 'server/**'
+              - 'common/**'
+              - 'Cargo.lock'
+              - '.github/workflows/build-server.yml'
+              - '.github/workflows/build-server-docker.yml'
+              - '.github/workflows/build-all.yml'
             common:
               - 'common/**'
 
@@ -90,6 +98,7 @@ jobs:
           echo "iOS: ${{ steps.changes.outputs.ios }}"
           echo "macOS: ${{ steps.changes.outputs.macos }}"
           echo "Linux: ${{ steps.changes.outputs.linux }}"
+          echo "Server: ${{ steps.changes.outputs.server }}"
           echo "Common: ${{ steps.changes.outputs.common }}"
 
           # Determine build mode
@@ -119,7 +128,7 @@ jobs:
         if: env.HAS_UPSTASH_REDIS_REST_URL != 'true' || env.HAS_UPSTASH_REDIS_REST_TOKEN != 'true'
         run: echo "::notice::An UPSTASH_ secret is not set. No build number."
 
-  # Script, common, client, frontend, probe and end-to-end tests. Runs in parallel
+  # Script, common, server, client, frontend, probe and end-to-end tests. Runs in parallel
   # with the builds and gates the overall result through collect-artifacts.
   tests:
     name: Tests
@@ -183,16 +192,39 @@ jobs:
       build_number: ${{ needs.changes.outputs.build_number }}
     secrets: inherit
 
+  # Build the sync server
+  build-server:
+    name: Build Server
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    uses: ./.github/workflows/build-server.yml
+    secrets: inherit
+
+  # Build the image of the sync server. Only a push to master or beta publishes it,
+  # with the name of the branch as its tag.
+  build-docker:
+    name: Build Docker Image
+    needs: [changes, build-server]
+    if: needs.build-server.result == 'success'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-server-docker.yml
+    with:
+      version: ${{ github.ref_name }}
+      push: ${{ needs.changes.outputs.is_release_branch == 'true' }}
+    secrets: inherit
+
   # One summary of every build in the run
   collect-artifacts:
     name: Collect All Artifacts
     runs-on: ubuntu-latest
-    needs: [tests, build-android, build-ios, build-client, build-macos-client, build-linux-client]
+    needs: [tests, build-android, build-ios, build-client, build-macos-client, build-linux-client, build-server, build-docker]
     if: |
       always() &&
       !cancelled() &&
       needs.tests.result == 'success' &&
-      (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success')
+      (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success' || needs.build-server.result == 'success')
     steps:
       - name: Create build summary
         run: |
@@ -206,6 +238,8 @@ jobs:
             echo "- **Windows:** ${{ needs.build-client.result || 'skipped' }}"
             echo "- **macOS:** ${{ needs.build-macos-client.result || 'skipped' }}"
             echo "- **Linux:** ${{ needs.build-linux-client.result || 'skipped' }}"
+            echo "- **Server:** ${{ needs.build-server.result || 'skipped' }}"
+            echo "- **Server image:** ${{ needs.build-docker.result || 'skipped' }}"
             echo ""
             echo "Artifacts are kept for 30 days."
           } > build-summary.md

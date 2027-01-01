@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use common::structs::{RelayState, RelayStatus, Repo};
+use common::structs::{AppEvent, JoinOutcome, RelayState, RelayStatus, Repo, UsageEvent};
 use parking_lot::Mutex;
 use tauri_plugin_curia::curia;
 use tokio::time::{Instant, sleep_until};
@@ -119,7 +119,33 @@ impl RelayService {
     }
 
     pub async fn join(self: &Arc<Self>, address: &str, code: &str) -> Result<(), anyhow::Error> {
-        let address = RelayAddress::check(address)?;
+        let address = match RelayAddress::check(address) {
+            Ok(address) => address,
+            Err(e) => {
+                self.tell_join(JoinOutcome::BadAddress);
+                return Err(e);
+            }
+        };
+        let joined = self.join_checked(address, code).await;
+        self.tell_join(match &joined {
+            Ok(()) => JoinOutcome::Worked,
+            Err(e) => e
+                .downcast_ref::<RelayError>()
+                .map_or(JoinOutcome::Other, RelayError::outcome),
+        });
+        joined
+    }
+
+    fn tell_join(&self, outcome: JoinOutcome) {
+        self.events
+            .publish(AppEvent::Usage(UsageEvent::SyncServerJoined { outcome }));
+    }
+
+    async fn join_checked(
+        self: &Arc<Self>,
+        address: String,
+        code: &str,
+    ) -> Result<(), anyhow::Error> {
         let mut link = self.link.lock().await;
         let key = self.stream(&address)?.join(code.trim()).await?;
         self.disconnect(&mut link).await;

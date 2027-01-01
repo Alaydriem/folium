@@ -104,12 +104,12 @@ export class EmbedBlocks {
         return Decoration.widget({ widget, block: true, side: 1 }).range(line.to);
     }
 
-    /** True also where this is not known yet, so that nothing treats code as an embed. */
+    /** True in code and HTML, and where this is not known yet, so that neither counts as an embed. */
     static inCode(state: EditorState, at: number): boolean {
         const tree = ParsedState.tree(state);
         if (!tree) return true;
         for (let node = tree.resolveInner(at, 1); node.parent; node = node.parent) {
-            if (node.name === "FencedCode" || node.name === "CodeBlock") return true;
+            if (/^(FencedCode|CodeBlock|HTMLBlock)$/.test(node.name)) return true;
         }
         return HtmlCode.holds(state, tree, at);
     }

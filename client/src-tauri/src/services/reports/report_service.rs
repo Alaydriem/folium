@@ -1,11 +1,12 @@
 use std::borrow::Cow;
+use std::future::Future;
 use std::panic::Location;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use chrono::Utc;
-use common::structs::AppSettings;
+use chrono::{NaiveDate, Utc};
+use common::structs::{AppSettings, PageFault, UsageEvent};
 use sentry::protocol::{DebugImage, DebugMeta, Event, Exception, Frame, Level, Stacktrace};
 use sentry::{Envelope, Transport};
 use tauri_plugin_curia::curia;
@@ -13,8 +14,9 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxKind, BoxTransport, CleanEvent, CrashHook, DeviceFacts, FramePath, Installation, ReportBox,
-    ReportKeys, ReportSender, ReportedPlaces, ReportingGuard, SendTimes,
+    BoxKind, BoxTransport, CleanEvent, CrashHook, DeviceFacts, FramePath, HookFrames, Installation,
+    PageReport, ReportBox, ReportKeys, ReportSender, ReportedPlaces, ReportingGuard, SendTimes,
+    UsageReport, UsedDays,
 };
 
 // The one service of this process, set when the data folder is known.
@@ -27,6 +29,7 @@ pub struct ReportService {
     waiting: ReportBox,
     transport: BoxTransport,
     places: ReportedPlaces,
+    days: UsedDays,
     sender: ReportSender,
     crash_reports: AtomicBool,
     usage_data: AtomicBool,
@@ -39,13 +42,6 @@ pub struct ReportService {
 impl ReportService {
     // The most frames of one report, the newest of them.
     const FRAMES: usize = 100;
-    // The function that every panic goes through. The frames above it are the hook at work.
-    // Toolchains name it differently.
-    const PANIC_ENTRY: [&'static str; 3] = [
-        "std::panicking::panic_handler",
-        "begin_panic_handler",
-        "rust_begin_unwind",
-    ];
 
     pub fn new(data_dir: PathBuf, facts: DeviceFacts, keys: &ReportKeys) -> Self {
         let installation = Installation::new(data_dir.clone());
@@ -57,7 +53,8 @@ impl ReportService {
             facts,
             transport: BoxTransport::new(waiting.clone()),
             waiting,
-            places: ReportedPlaces::new(data_dir),
+            places: ReportedPlaces::new(data_dir.clone()),
+            days: UsedDays::new(data_dir),
             sender: ReportSender::new(keys),
             crash_reports: AtomicBool::new(true),
             usage_data: AtomicBool::new(false),
@@ -103,16 +100,49 @@ impl ReportService {
         self.followed.store(true, Ordering::SeqCst);
     }
 
-    // Keeps one usage event, a PostHog event as JSON, and sends it soon.
-    pub fn keep_usage(&self, event: &[u8]) {
+    // A change of the settings by the person. "Off" holds at once, also when the save fails.
+    // "On" holds only once it is saved.
+    pub async fn change<E>(
+        &self,
+        wanted: &AppSettings,
+        save: impl Future<Output = Result<AppSettings, E>>,
+    ) -> Result<AppSettings, E> {
+        if !wanted.crash_reports {
+            self.set_crash_reports(false);
+            self.waiting.clear(BoxKind::Crash);
+        }
+        if wanted.usage_data != Some(true) {
+            self.usage_data.store(false, Ordering::SeqCst);
+            self.waiting.clear(BoxKind::Usage);
+        }
+        let saved = save.await?;
+        self.follow(&saved);
+        Ok(saved)
+    }
+
+    // The window is in front on this day. It is told once for each day.
+    pub fn app_used(&self, day: NaiveDate) {
+        self.days.once(day, || self.usage(UsageEvent::AppUsed));
+    }
+
+    // False when the event was not kept.
+    pub fn usage(&self, event: UsageEvent) -> bool {
+        let event = UsageReport::of(&event, &self.facts, &self.installation.id());
+        self.keep_usage(&event)
+    }
+
+    // Keeps one usage event, a PostHog event as JSON, and sends it soon. False when it was not
+    // kept.
+    pub fn keep_usage(&self, event: &[u8]) -> bool {
         if !self.is_on(BoxKind::Usage) || !self.sender.takes(BoxKind::Usage) {
-            return;
+            return false;
         }
         if self.waiting.put(BoxKind::Usage, event).is_err() {
             curia::info!("a usage event could not be kept");
-            return;
+            return false;
         }
         self.written.notify_one();
+        true
     }
 
     pub async fn send_waiting(&self) {
@@ -147,7 +177,9 @@ impl ReportService {
         self.crash_reports.store(on, Ordering::SeqCst);
     }
 
-    // Runs in the panic hook, so it must not panic or log.
+    // Runs in the panic hook, so it must not panic or log. Never inlined: its frame is where
+    // the two stacks differ, by which the frames of the hook are told.
+    #[inline(never)]
     pub fn panicked(&self, location: Option<&Location<'_>>) {
         let Some(_guard) = self.begin() else {
             return;
@@ -159,17 +191,13 @@ impl ReportService {
             return;
         }
 
-        let mut frames = sentry::integrations::backtrace::current_stacktrace()
-            .map(|stack| stack.frames)
-            .unwrap_or_default();
-        if let Some(entry) = frames.iter().position(|frame| {
-            frame
-                .function
-                .as_deref()
-                .is_some_and(|name| Self::PANIC_ENTRY.iter().any(|entry| name.contains(entry)))
-        }) {
-            frames.truncate(entry);
-        }
+        // Two calls on two lines.
+        let first = sentry::integrations::backtrace::current_stacktrace();
+        let second = sentry::integrations::backtrace::current_stacktrace();
+        let mut frames = HookFrames::cut(
+            first.map(|stack| stack.frames).unwrap_or_default(),
+            second.map(|stack| stack.frames).unwrap_or_default(),
+        );
         frames.drain(..frames.len().saturating_sub(Self::FRAMES));
         // The place that the compiler wrote is there also without debug data.
         if let Some(file) = file {
@@ -195,6 +223,36 @@ impl ReportService {
         }
         let frames = vec![Self::place(file, line, None)];
         self.write(Level::Error, "error", frames, Vec::new());
+    }
+
+    // An error that nothing caught in the page. Its words never reach this process.
+    pub fn page_fault(&self, fault: &PageFault) {
+        let mut frames: Vec<Frame> = fault
+            .frames
+            .iter()
+            .filter_map(PageReport::frame)
+            .take(Self::FRAMES)
+            .collect();
+        let Some(newest) = frames.first() else {
+            return;
+        };
+        // A built script has few lines, so the column is part of the place.
+        let place = format!(
+            "{}:{}:{}",
+            newest.filename.as_deref().unwrap_or_default(),
+            newest.lineno.unwrap_or_default(),
+            newest.colno.unwrap_or_default()
+        );
+        let Some(_guard) = self.begin() else {
+            return;
+        };
+        if !self.places.first_on(&place, Utc::now().date_naive()) {
+            return;
+        }
+        // A report holds the oldest call first.
+        frames.reverse();
+        let kind = PageReport::kind(&fault.kind);
+        self.write(Level::Error, kind, frames, Vec::new());
     }
 
     fn is_on(&self, kind: BoxKind) -> bool {
@@ -238,7 +296,11 @@ impl ReportService {
             }),
             ..Default::default()
         };
-        let clean = CleanEvent::of(event, &self.facts, &self.installation.id());
+        // Not waited for: a panic while the ID is renewed would hang. The report is lost then.
+        let Some(id) = self.installation.try_id() else {
+            return;
+        };
+        let clean = CleanEvent::of(event, &self.facts, &id);
         self.transport.send_envelope(Envelope::from(clean));
     }
 }

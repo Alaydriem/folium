@@ -13,8 +13,8 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    FileSet, IndexKeeper, LinkResolver, LinkRewriter, LinkWriter, NamedText, NoteParser,
-    OtherLinks, RenameJournal, RepoIndex, StoredLink,
+    FileSet, HiddenPicture, IndexKeeper, LinkResolver, LinkRewriter, LinkWriter, NamedText,
+    NoteParser, OtherLinks, RenameJournal, RepoIndex, StoredLink,
 };
 use crate::events::EventBus;
 use crate::services::artifacts::ArtifactStorage;
@@ -165,10 +165,20 @@ impl LinkService {
                 .resolve(repo_id, raw, from_path)
                 .await;
         }
-        self.ask(repo_id, move |index| {
-            index.resolve(&raw, from_path.as_str())
-        })
-        .await
+        let hidden = HiddenPicture::candidates(&raw, &from_path);
+        let mut found = self
+            .ask(repo_id, move |index| {
+                index.resolve(&raw, from_path.as_str())
+            })
+            .await?;
+        if found.path.is_none() && !hidden.is_empty() {
+            let root = self.repos.root(repo_id)?;
+            let id = repo_id.to_string();
+            found.path =
+                tokio::task::spawn_blocking(move || HiddenPicture::find(&id, root, &hidden))
+                    .await??;
+        }
+        Ok(found)
     }
 
     // The shortest `[[target]]` that opens the file `to`, and no other, from the note `from`.

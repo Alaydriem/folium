@@ -20,3 +20,15 @@ fn the_waiting_storage_is_saved_when_the_app_stops_or_goes_back() {
         );
     }
 }
+
+#[test]
+fn the_front_of_the_window_is_told_as_it_comes_and_goes() {
+    for (signature, call) in [
+        ("pub fn resumed(", "self.front.set(true);"),
+        ("pub fn backgrounded(", "self.front.set(false);"),
+        ("pub async fn start(", "self.front.set(true);"),
+        ("pub async fn set_app_settings(", "self.front.look();"),
+    ] {
+        assert!(Source::body(signature).contains(call), "{signature}");
+    }
+}

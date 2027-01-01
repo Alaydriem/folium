@@ -14,7 +14,8 @@ use uuid::Uuid;
 
 use super::past_files::PastFiles;
 use super::{ArtifactGrant, ArtifactGuard, ArtifactKind};
-use crate::services::files::{NoteFolder, PathGuard};
+use crate::services::files::PathGuard;
+use crate::services::links::DiskPlace;
 use crate::services::outside::{OutsideBoard, TrustedFolders};
 use crate::services::repos::RepoService;
 
@@ -364,15 +365,15 @@ impl ArtifactProtocol {
 
     fn one(&self, repo_id: &str, path: RepoPath) -> Option<(PathBuf, String)> {
         let file = fs::canonicalize(self.absolute(repo_id, path)?).ok()?;
-        if OutsideBoard::is_outside(repo_id) && !self.shown(repo_id, &file) {
+        if !self.shown(repo_id, &file) {
             return None;
         }
         let name = file.file_name()?.to_str()?.to_string();
         matches!(ArtifactKind::of(&name), Some((ArtifactKind::Image, _))).then_some((file, name))
     }
 
-    // Outside a notebook a picture comes from no folder with a dot in front, except the one of
-    // the attachments.
+    // A picture can come from a hidden folder, but not from one of git or of Folium. The file is
+    // the real one, so a link into such a folder is refused too.
     fn shown(&self, repo_id: &str, file: &Path) -> bool {
         let Some(root) = self.repos.place(repo_id).ok() else {
             return false;
@@ -383,10 +384,9 @@ impl ArtifactProtocol {
         let Some(folder) = file.strip_prefix(root).ok().and_then(Path::parent) else {
             return false;
         };
-        folder.components().all(|part| {
-            let name = part.as_os_str().to_string_lossy();
-            !name.starts_with('.') || name.eq_ignore_ascii_case(NoteFolder::ATTACHMENTS)
-        })
+        !folder
+            .components()
+            .any(|part| DiskPlace::is_closed(&part.as_os_str().to_string_lossy()))
     }
 
     fn hidden(path: &Path) -> bool {

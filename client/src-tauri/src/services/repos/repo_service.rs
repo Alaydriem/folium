@@ -3,13 +3,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use common::errors::SyncError;
 use common::request::AddRepo;
 use common::structs::sync::backend::{CloneStep, CloneWatch, StopFlag};
 use common::structs::{
-    AppEvent, AppSettings, BackupRepo, BranchMissing, ClonePhase, FolderCheck, GitIdentity,
-    NotebookPlace, Repo, RepoPath, RepoSettings, WaitingRepo,
+    AppEvent, AppSettings, BackupRepo, BranchMissing, CloneOutcome, ClonePhase, FolderCheck,
+    GitIdentity, NotebookPlace, Repo, RepoPath, RepoSettings, UsageEvent, WaitingRepo,
 };
 use common::traits::SyncBackend;
 use serde::Serialize;
@@ -229,6 +230,7 @@ impl RepoService {
                 let theirs = meter.clone();
                 let existed = root.exists();
                 let watch = CloneWatch::new(ticket.stop(), move |step| theirs.report(step));
+                let started = Instant::now();
                 let cloned = self
                     .provisioner
                     .clone_branch(
@@ -240,6 +242,7 @@ impl RepoService {
                     )
                     .await;
                 meter.finish();
+                let (seconds, size) = (started.elapsed().as_secs(), meter.bytes());
                 if cloned.is_err()
                     && own
                     && let Some(folder) = root.parent()
@@ -247,7 +250,13 @@ impl RepoService {
                     // Only an empty folder can go this way.
                     let _ = fs::remove_dir(folder);
                 }
-                let token = cloned?;
+                let token = match cloned {
+                    Ok(token) => token,
+                    Err(e) => {
+                        self.tell_clone(seconds, size, Some(&e));
+                        return Err(e);
+                    }
+                };
                 let _changes = self.changes.lock().await;
                 let stop = ticket.stop();
                 let origin = wanted
@@ -256,6 +265,7 @@ impl RepoService {
                 let listed = self
                     .list_new(id, root.clone(), token, sync, Some(&stop), origin)
                     .await;
+                self.tell_clone(seconds, size, listed.as_ref().err());
                 // A cancel that came while the clone waited for the list.
                 if listed.is_err() && stop.is_stopped() {
                     self.provisioner.take_back_clone(&root, existed).await?;
@@ -266,6 +276,25 @@ impl RepoService {
                 listed
             }
         }
+    }
+
+    // One usage event for a clone whose transfer was started.
+    fn tell_clone(&self, seconds: u64, size: u64, error: Option<&anyhow::Error>) {
+        let kind = error.and_then(|e| e.downcast_ref::<SyncError>());
+        // A chosen folder with files is refused before anything is asked of the server.
+        if size == 0 && matches!(kind, Some(SyncError::NotEmpty)) {
+            return;
+        }
+        let outcome = match error {
+            Some(_) => CloneOutcome::of(kind),
+            None => CloneOutcome::Worked,
+        };
+        self.events
+            .publish(AppEvent::Usage(UsageEvent::NotebookCloned {
+                seconds,
+                size,
+                outcome,
+            }));
     }
 
     // What the folder is, so that the page asks before the add. A folder that cannot be read

@@ -17,7 +17,7 @@ comment:
   # diff  -> the patch-coverage summary: of the lines this PR touched, how many
   #          are executed by a test. This is the number to read first.
   # flags -> per-area rollup. The flags map 1:1 onto
-  #          common/client/frontend, so this answers "which area did this
+  #          common/server/client/frontend, so this answers "which area did this
   #          PR move" without a second tool. (Codecov "Components" would
   #          duplicate this; flags already align.)
   # files -> the per-changed-file table — which specific files need tests.
@@ -26,7 +26,7 @@ comment:
   require_changes: false
   # One upload for each job in tests.yml that reports coverage. A higher number
   # than the uploads stops the comment.
-  after_n_builds: 3
+  after_n_builds: 4
 
 flag_management:
   default_rules:
@@ -35,6 +35,9 @@ flag_management:
     - name: common
       paths:
         - common/
+    - name: server
+      paths:
+        - server/
     # The client is two codebases behind one directory, measured by two different
     # tools. Splitting them keeps the flags non-overlapping, so the rollup answers
     # "Rust or TypeScript" rather than counting the same PR twice.

@@ -12,7 +12,12 @@ impl ReportKeys {
         posthog_key: Option<String>,
         posthog_host: Option<String>,
     ) -> Self {
-        let held = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+        // A secret is often stored with a line end after it.
+        let held = |value: Option<String>| {
+            value
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
         Self {
             sentry_dsn: held(sentry_dsn),
             posthog_key: held(posthog_key),

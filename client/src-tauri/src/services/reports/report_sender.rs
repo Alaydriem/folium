@@ -26,7 +26,7 @@ impl ReportSender {
             .posthog_host
             .as_deref()
             .zip(keys.posthog_key.clone())
-            .map(|(host, key)| PosthogTarget::new(host, key));
+            .and_then(|(host, key)| PosthogTarget::of(host, key));
         let client = (sentry.is_some() || posthog.is_some())
             .then(Self::client)
             .flatten();

@@ -256,12 +256,23 @@ jobs:
       build_number: ${{ needs.prepare-release.outputs.build_number }}
     secrets: inherit
 
-  # Upload the client release assets to GitHub
+  # Build the sync server (static Linux binaries, x86_64 + aarch64)
+  build-server:
+    name: Build Server (release)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true'
+    uses: ./.github/workflows/build-server.yml
+    with:
+      ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
+      version: ${{ needs.prepare-release.outputs.new_version }}
+    secrets: inherit
+
+  # Upload the client and server release assets to GitHub
   upload-assets:
     name: Upload Release Assets
-    needs: [prepare-release, tests, build-android, build-ios, build-client, build-macos-client, build-linux-client]
+    needs: [prepare-release, tests, build-android, build-ios, build-client, build-macos-client, build-linux-client, build-server]
     if: >-
-      !cancelled() && needs.tests.result == 'success' && needs.prepare-release.outputs.new_release == 'true' && inputs.dry_run == false && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success')
+      !cancelled() && needs.tests.result == 'success' && needs.prepare-release.outputs.new_release == 'true' && inputs.dry_run == false && (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-client.result == 'success' || needs.build-macos-client.result == 'success' || needs.build-linux-client.result == 'success' || needs.build-server.result == 'success')
     runs-on: ubuntu-latest
     env:
       HAS_APP_ID: ${{ secrets.APP_ID != '' }}
@@ -345,6 +356,11 @@ jobs:
             cp "./artifacts/folium-windows-nsis-setup/folium-windows-nsis-setup.exe" ./release-files/folium-client-windows-x64-setup.exe
           fi
 
+          # Windows MSIX (for Microsoft Store submission)
+          if [ -f "./artifacts/folium-windows-msix/folium-windows-x64.msix" ]; then
+            cp "./artifacts/folium-windows-msix/folium-windows-x64.msix" ./release-files/folium-client-windows-x64.msix
+          fi
+
           # Windows updater exe + signature (for auto-updater)
           if [ -f "./artifacts/folium-windows-updater/folium-windows-updater.exe" ]; then
             cp "./artifacts/folium-windows-updater/folium-windows-updater.exe" ./release-files/folium-client-windows-x64-updater.exe
@@ -352,6 +368,13 @@ jobs:
           if [ -f "./artifacts/folium-windows-updater/folium-windows-updater.exe.sig" ]; then
             cp "./artifacts/folium-windows-updater/folium-windows-updater.exe.sig" ./release-files/folium-client-windows-x64-updater.exe.sig
           fi
+
+          # Sync server
+          for ARCH in amd64:x64 arm64:arm64; do
+            if [ -f "./artifacts/folium-server-${ARCH%%:*}/folium-server" ]; then
+              cp "./artifacts/folium-server-${ARCH%%:*}/folium-server" "./release-files/folium-server-linux-${ARCH##*:}"
+            fi
+          done
 
           echo "=== Release files prepared ==="
           ls -la ./release-files/
@@ -421,6 +444,23 @@ jobs:
     steps:
       - name: Approve
         run: echo "Release publish approved for v${{ needs.prepare-release.outputs.new_version }}"
+
+  # Post-approval: Build and push the image of the sync server
+  publish-docker:
+    name: Publish Docker Image
+    needs: [prepare-release, build-server, approve-publish]
+    if: >-
+      !cancelled() && needs.build-server.result == 'success' && needs.approve-publish.result == 'success'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-server-docker.yml
+    with:
+      version: ${{ needs.prepare-release.outputs.new_version }}
+      ref: ${{ needs.prepare-release.outputs.new_tag }}
+      push: true
+      latest: ${{ !contains(needs.prepare-release.outputs.new_version, '-') }}
+    secrets: inherit
 
   # Post-approval: Deploy updater manifest to GitHub Pages
   deploy-updater-manifest:

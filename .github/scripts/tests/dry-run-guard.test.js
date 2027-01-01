@@ -74,6 +74,22 @@ test('a Google Play upload needs a track that is empty in a dry run', () => {
   assert.deepStrictEqual(check(track(empty), play(condition)), []);
 });
 
+test('an image push needs a caller that a dry run skips', () => {
+  const push = upload([]).replace('softprops/action-gh-release@v2', 'docker/build-push-action@v6');
+  const publish = (condition) => release([
+    '  approve:',
+    '    if: inputs.dry_run == false',
+    '    steps:',
+    '      - run: echo ok',
+    '  publish:',
+    ...condition,
+    '    uses: ./.github/workflows/build.yml',
+  ]);
+
+  assert.strictEqual(check(publish([]), push).length, 1);
+  assert.deepStrictEqual(check(publish(["    if: needs.approve.result == 'success'"]), push), []);
+});
+
 test('a release notice to Sentry in a dry run fails', () => {
   const jobs = (condition) => release([
     '  notify:',

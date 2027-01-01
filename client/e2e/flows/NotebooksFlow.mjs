@@ -150,10 +150,6 @@ export class NotebooksFlow {
     // The sync line says why a hidden notebook does not sync. The picture holds the line only.
     async line(s) {
         const repo = s.repos.Workshop;
-        const app = await s.app.invoke("get_app_settings");
-        await s.app.invoke("set_app_settings", {
-            settings: { ...app, author_name: "E2E", author_email: "e2e@example.invalid" },
-        });
         const gone = s.folder("no-server.git");
         const added = spawnSync("git", ["-C", repo.root, "remote", "add", "origin", gone]);
         s.check(added.status === 0, "no remote");
@@ -181,7 +177,16 @@ export class NotebooksFlow {
         await s.reload();
     }
 
+    // A computer with no name in git is asked for one, over the sidebar.
+    async named(s) {
+        const settings = await s.app.invoke("get_app_settings");
+        await s.app.invoke("set_app_settings", {
+            settings: { ...settings, author_name: "E2E", author_email: "e2e@example.invalid" },
+        });
+    }
+
     async run(s) {
+        await this.named(s);
         await s.app.invoke("remove_repo", { repo_id: s.repos.shed.id });
         delete s.repos.shed;
         await this.look(s, "garden", "Green", "plant");

@@ -15,6 +15,8 @@ import {
     type ViewUpdate,
 } from "@codemirror/view";
 import type { Document } from "../../bindings";
+import { HtmlBlocks } from "../html/HtmlBlocks";
+import { HtmlNoteOwner } from "../html/HtmlNoteOwner";
 import { OutsideFile } from "../outside/OutsideFile";
 import type { PickerChip } from "../search/PickerManager";
 import { CodeBlock } from "./CodeBlock";
@@ -143,6 +145,11 @@ export class NoteEditor {
             (raw) => links.isGone(raw),
         );
         this.#tables = tables;
+        const html = new HtmlBlocks(
+            (view) => new HtmlNoteOwner(view, media, links, opener),
+            menu,
+            () => this.#showMarks,
+        );
         const paste = new PasteHandler(this.options.importer, repoId, document.path, failed);
         this.#paste = paste;
         const picker = new LinkPicker(
@@ -197,6 +204,7 @@ export class NoteEditor {
                     PasteHandler.inCode,
                     // Before the pictures, so that an arrow beside a table goes into it.
                     tables.extension(),
+                    html.extension(),
                     selector.extension(),
                     FormatKeys.extension,
                     this.#marks.of(this.#showMarks ? [] : HiddenMarks.extension()),
@@ -228,7 +236,7 @@ export class NoteEditor {
                     highlightSelectionMatches(),
                     EditorLook.extension(),
                     CodeTools.extension(overlays),
-                    LivePreview.extension(links, media, tables, () => this.#showMarks),
+                    LivePreview.extension(links, media, tables, () => this.#showMarks, null, html),
                     EmbedSelection.gone.of((target) => links.isGone(target)),
                     blocks.field(),
                     paste.extension(),

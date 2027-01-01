@@ -13,6 +13,7 @@ class DryRunGuard {
     /uses: apple-actions\/upload-testflight-build/,
     /uses: r0adkll\/upload-google-play/,
     /uses: codecov\/codecov-action/,
+    /uses: docker\/build-push-action/,
     /curl .*SENTRY_RELEASE_WEBHOOK_URL/,
     /\bgit (push|tag)\b|\bgh release\b|notarytool submit/,
   ];
@@ -32,7 +33,9 @@ class DryRunGuard {
   static check(files) {
     const main = DryRunGuard.jobs(files['release.yml']);
     const problems = DryRunGuard.checkJobs('release.yml', main, null);
+    const skipped = DryRunGuard.guardedJobs(main, null);
     for (const job of main) {
+      if (skipped.has(job.name)) continue;
       const called = job.body.match(/^    uses: \.\/\.github\/workflows\/(\S+)/m);
       if (called) {
         problems.push(...DryRunGuard.checkJobs(called[1], DryRunGuard.jobs(files[called[1]]), job));
@@ -88,18 +91,24 @@ class DryRunGuard {
     });
   }
 
-  static checkJobs(file, jobs, caller) {
-    const guardedJobs = new Set();
-    const problems = [];
+  // The jobs that a dry run skips, in the order of the file.
+  static guardedJobs(jobs, caller) {
+    const names = new Set();
     for (const job of jobs) {
       const after = DryRunGuard.terms(job.condition).some((term) => {
         const need = term.match(/^needs\.([\w-]+)\.result == 'success'$/);
-        return need !== null && guardedJobs.has(need[1]);
+        return need !== null && names.has(need[1]);
       });
-      if (after || DryRunGuard.guarded(job.condition, caller)) {
-        guardedJobs.add(job.name);
-        continue;
-      }
+      if (after || DryRunGuard.guarded(job.condition, caller)) names.add(job.name);
+    }
+    return names;
+  }
+
+  static checkJobs(file, jobs, caller) {
+    const skipped = DryRunGuard.guardedJobs(jobs, caller);
+    const problems = [];
+    for (const job of jobs) {
+      if (skipped.has(job.name)) continue;
       for (const step of job.steps) {
         const text = step.join('\n');
         const semantic = text.includes('semantic-release-action') && !text.includes('dry_run: ${{ inputs.dry_run }}');

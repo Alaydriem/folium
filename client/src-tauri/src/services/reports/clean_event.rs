@@ -28,8 +28,9 @@ impl CleanEvent {
             })
             .collect();
         let images = Self::images(&event.debug_meta.images, &exceptions);
+        let fingerprint = Self::fingerprint(&exceptions);
 
-        Event {
+        let mut clean = Event {
             event_id: event.event_id,
             timestamp: event.timestamp,
             level: event.level,
@@ -51,7 +52,25 @@ impl CleanEvent {
                 ..Default::default()
             }),
             ..Default::default()
+        };
+        if let Some(fingerprint) = fingerprint {
+            clean.fingerprint = Cow::Owned(fingerprint);
         }
+        clean
+    }
+
+    // A report with no stack has only its place, and the service would put different places
+    // together. Both parts are taken from the cleaned report.
+    fn fingerprint(exceptions: &[Exception]) -> Option<Vec<Cow<'static, str>>> {
+        let exception = exceptions.first()?;
+        let frames = &exception.stacktrace.as_ref()?.frames;
+        if frames.iter().any(|frame| frame.instruction_addr.is_some()) {
+            return None;
+        }
+        let place = frames.last()?;
+        let column = place.colno.map_or_else(String::new, |at| format!(":{at}"));
+        let place = format!("{}:{}{column}", place.filename.as_ref()?, place.lineno?);
+        Some(vec![Cow::Owned(exception.ty.clone()), Cow::Owned(place)])
     }
 
     fn kind(written: &str) -> String {
@@ -115,7 +134,7 @@ impl CleanEvent {
             .filter_map(|image| match image {
                 DebugImage::Symbolic(image) if holds(image.image_addr, image.image_size) => Some(
                     SymbolicDebugImage {
-                        name: Self::file_name(&image.name),
+                        name: Self::image_name(&image.name),
                         arch: None,
                         image_addr: image.image_addr,
                         image_size: image.image_size,
@@ -129,6 +148,19 @@ impl CleanEvent {
                 _ => None,
             })
             .collect()
+    }
+
+    // The file of the program itself can be given any name by a person, so it has a fixed one.
+    // The service finds its debug data by the ID.
+    fn image_name(path: &str) -> String {
+        let name = Self::file_name(path);
+        let own = std::env::current_exe()
+            .ok()
+            .and_then(|program| program.to_str().map(Self::file_name));
+        if own.is_some_and(|own| own.eq_ignore_ascii_case(&name)) {
+            return "folium".to_string();
+        }
+        name
     }
 
     fn file_name(path: &str) -> String {

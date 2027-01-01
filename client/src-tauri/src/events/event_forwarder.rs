@@ -55,7 +55,7 @@ impl EventForwarder {
             AppEvent::OpenLink => self.handle.emit("open-link", ()),
             AppEvent::OpenFile => self.handle.emit("open-file", ()),
             AppEvent::OutsideChanged(changed) => self.handle.emit("outside-changed", changed),
-            AppEvent::Resumed | AppEvent::Left { .. } => Ok(()),
+            AppEvent::Resumed | AppEvent::Left { .. } | AppEvent::Usage(_) => Ok(()),
         };
         if let Err(e) = sent {
             curia::warn!("an event did not reach the page", { "error": e.to_string() });

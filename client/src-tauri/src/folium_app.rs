@@ -201,6 +201,9 @@ impl FoliumApp {
             commands::background::quit_taken,
             commands::background::saved_for_end,
             commands::background::restart_app,
+            commands::report::report_page_fault,
+            commands::report::installation_id,
+            commands::report::renew_installation_id,
         ];
 
         let result = builder

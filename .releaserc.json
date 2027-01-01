@@ -62,7 +62,8 @@
           "client/src-tauri/Cargo.toml",
           "client/src-tauri/tauri.conf.json",
           "client/src-tauri/Info.ios.plist",
-          "client/package.json"
+          "client/package.json",
+          "server/Cargo.toml"
         ],
         "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
       }

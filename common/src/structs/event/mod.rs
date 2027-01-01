@@ -16,7 +16,7 @@ pub use repo_changed::RepoChanged;
 pub use sync_state_changed::SyncStateChanged;
 pub use sync_trouble_changed::SyncTroubleChanged;
 
-use crate::structs::{CloneProgress, SetupProgress};
+use crate::structs::{CloneProgress, SetupProgress, UsageEvent};
 
 // One event inside the Rust app. It does not cross to the page as it is.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,4 +48,6 @@ pub enum AppEvent {
     Resumed,
     // The person left a note of one repo, or with None all of them.
     Left { repo_id: Option<String> },
+    // Something that a usage report tells.
+    Usage(UsageEvent),
 }

@@ -150,7 +150,9 @@ describe("paste and images", () => {
         api.loadRemoteImage = () =>
             new Promise((resolve) => waiting.push(() => resolve("data:image/png;base64,")));
         const images = new RemoteImages(api);
-        const all = Array.from({ length: 6 }, (_, at) => images.load(`https://a.example/${at}`));
+        const all = Array.from({ length: 6 }, (_, at) =>
+            images.load(FakeApi.REPO_ID, `https://a.example/${at}`),
+        );
         await Promise.resolve();
         expect(waiting).toHaveLength(4);
         waiting.shift()!();

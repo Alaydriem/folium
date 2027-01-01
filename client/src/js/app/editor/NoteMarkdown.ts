@@ -2,6 +2,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import type { Extension } from "@codemirror/state";
+import { HtmlBlockRule } from "../html/HtmlBlockRule";
 
 /** How the text of a note is read as Markdown. */
 export class NoteMarkdown {
@@ -10,8 +11,9 @@ export class NoteMarkdown {
             base: markdownLanguage,
             addKeymap: false,
             codeLanguages: (info) => NoteMarkdown.language(info),
-            // Text in angle brackets is a stage direction, never a block of HTML.
-            extensions: { remove: ["HTMLBlock", "HTMLTag"] },
+            // Most text in angle brackets is a stage direction, so the rules of Markdown for HTML
+            // go, and a block starts only at a tag that a note can show.
+            extensions: [{ remove: ["HTMLBlock", "HTMLTag"] }, HtmlBlockRule.config],
         });
     }
 

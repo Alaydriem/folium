@@ -41,7 +41,7 @@ impl OutsideLinks {
         let (found, note) = tokio::task::spawn_blocking(move || {
             let guard = PathGuard::new(repos.place(&id)?)?;
             let candidates = Self::candidates(form, &from, &target)?;
-            let found = Self::first(&id, &guard, &candidates);
+            let found = Self::first(&id, &guard, form, &candidates);
             let note = match &found {
                 Some(found) => Self::of_notebook(&repos, &notebooks, &guard, found)?,
                 None => None,
@@ -146,11 +146,20 @@ impl OutsideLinks {
     }
 
     // The case as written first, then any case.
-    fn first(id: &str, guard: &PathGuard, candidates: &[String]) -> Option<LinkPlace> {
+    fn first(
+        id: &str,
+        guard: &PathGuard,
+        form: LinkForm,
+        candidates: &[String],
+    ) -> Option<LinkPlace> {
         let found: Vec<(&String, LinkPlace)> = candidates
             .iter()
             .filter_map(|candidate| {
-                let path = DiskPlace::allowed(candidate)?;
+                let picture = || match form {
+                    LinkForm::Markdown => DiskPlace::picture(candidate),
+                    LinkForm::Wiki => None,
+                };
+                let path = DiskPlace::allowed(candidate).or_else(picture)?;
                 let place = DiskPlace::find(id, guard, &path)?;
                 (place.kind != EntryKind::Folder).then_some((candidate, place))
             })

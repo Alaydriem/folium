@@ -6,9 +6,12 @@ mod services {
     mod relay {
         mod fake_server;
         mod relay_channel;
-        mod relay_device;
+        pub(crate) mod relay_device;
         mod relay_service;
-        mod tap;
+        pub(crate) mod tap;
+    }
+    mod reports {
+        mod usage;
     }
     mod sync {
         mod add_sync;

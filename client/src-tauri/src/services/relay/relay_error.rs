@@ -1,3 +1,5 @@
+use common::structs::JoinOutcome;
+
 // Why the sync server did not do what was asked. No text holds an address, a code or a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RelayError {
@@ -16,6 +18,20 @@ pub(crate) enum RelayError {
     Status(u16),
     NoAnswer,
     BadAnswer,
+}
+
+impl RelayError {
+    // The kind of failure that a usage report tells for a join.
+    pub(crate) fn outcome(&self) -> JoinOutcome {
+        match self {
+            Self::BadCode => JoinOutcome::BadCode,
+            Self::Full => JoinOutcome::Full,
+            Self::TooMany => JoinOutcome::TooMany,
+            Self::NoAnswer => JoinOutcome::NoAnswer,
+            Self::Status(_) | Self::BadAnswer | Self::Forbidden => JoinOutcome::Server,
+            Self::Removed | Self::NoKey | Self::KeyUnread => JoinOutcome::Other,
+        }
+    }
 }
 
 impl std::fmt::Display for RelayError {

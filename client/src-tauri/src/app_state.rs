@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use chrono::Local;
 use common::response::{LinkAnswer, OpenedFile};
 use common::structs::{AppEvent, AppSettings, RepoPath};
 #[cfg(desktop)]
@@ -19,8 +20,8 @@ use crate::services::look::LookService;
 use crate::services::outside::{OutsideFinder, OutsideWatcher};
 use crate::services::read_notes::ReadNotes;
 use crate::services::relay::{RelayService, RelayTimes};
-use crate::services::remote_images::RemoteImageService;
-use crate::services::reports::{ReportService, SendTimes};
+use crate::services::remote_images::{NotePictures, RemoteImageService};
+use crate::services::reports::{FrontWatch, ReportService, SendTimes, UsageListener};
 use crate::services::repos::RepoService;
 use crate::services::search::SearchService;
 use crate::services::sync::SyncEngine;
@@ -44,10 +45,11 @@ pub struct AppState {
     pub sync: Arc<SyncEngine>,
     pub relay: Arc<RelayService>,
     pub artifacts: Arc<ArtifactService>,
-    pub remote_images: Arc<RemoteImageService>,
+    pub pictures: NotePictures,
     pub opener: SystemOpener,
     pub host: Arc<SyncHostType>,
     events: EventBus,
+    front: FrontWatch,
     shutdown: CancellationToken,
 }
 
@@ -93,7 +95,7 @@ impl AppState {
             files.clone(),
             storage,
         );
-        let remote_images = RemoteImageService::new_shared();
+        let pictures = NotePictures::new(repos.clone(), RemoteImageService::new_shared());
         let outside =
             OutsideWatcher::new_shared(repos.clone(), events.clone(), shutdown.child_token());
 
@@ -119,10 +121,11 @@ impl AppState {
             outside,
             sync: sync.clone(),
             artifacts,
-            remote_images,
+            pictures,
             opener,
             host: host.clone(),
             events: events.clone(),
+            front: FrontWatch::new(),
             shutdown: shutdown.clone(),
         }
     }
@@ -148,6 +151,10 @@ impl AppState {
         self.sync.start().await;
         // A phone that was started unseen waits for its screen.
         self.relay.screen(self.sync.surface().is_some()).await;
+        // A phone says nothing when it starts on the screen. A window says when it gets the focus.
+        if self.host.is_phone() && self.sync.surface().is_some() {
+            self.front.set(true);
+        }
     }
 
     // Only the process with the window sends. The saved switches come first, so that nothing
@@ -159,6 +166,14 @@ impl AppState {
         if let Ok(settings) = self.repos.app_settings().await {
             reports.follow(&settings);
         }
+        let listener = UsageListener::new(reports.clone(), self.events.subscribe());
+        tokio::spawn(listener.run(self.shutdown.child_token()));
+        tokio::spawn(self.front.follow(
+            reports.clone(),
+            FrontWatch::AGAIN,
+            || Local::now().date_naive(),
+            self.shutdown.child_token(),
+        ));
         tokio::spawn(reports.run(SendTimes::default(), self.shutdown.child_token()));
     }
 
@@ -168,15 +183,21 @@ impl AppState {
         settings: AppSettings,
         window: &WebviewWindow,
     ) -> Result<AppSettings, anyhow::Error> {
-        // First, so that a setting is kept only when the system took it.
-        #[cfg(desktop)]
-        LoginStart::new(&LoginEntry::of(window.app_handle())).follow(settings.start_with_system)?;
         let paused = self.repos.sync_paused();
-        let saved = self.repos.set_app_settings(settings).await?;
-        // A switch that went off deletes what waits, at once.
-        if let Some(reports) = ReportService::installed() {
-            reports.follow(&saved);
-        }
+        let wanted = settings.clone();
+        let save = async {
+            // First, so that a setting is kept only when the system took it.
+            #[cfg(desktop)]
+            LoginStart::new(&LoginEntry::of(window.app_handle()))
+                .follow(settings.start_with_system)?;
+            self.repos.set_app_settings(settings).await
+        };
+        let saved = match ReportService::installed() {
+            Some(reports) => reports.change(&wanted, save).await?,
+            None => save.await?,
+        };
+        // "Share" counts the day on which it was pressed.
+        self.front.look();
         if saved.sync_paused != paused {
             self.sync.paused_changed().await;
             self.relay.paused_changed().await;
@@ -247,11 +268,13 @@ impl AppState {
         self.sync.came_back();
         self.events.publish(AppEvent::Resumed);
         self.follow_screen(true);
+        self.front.set(true);
     }
 
     // Saves what waits in memory, because the app can end without a word from here on.
     pub fn backgrounded(&self) {
         self.artifacts.flush();
+        self.front.set(false);
     }
 
     // A phone took the app from the screen.

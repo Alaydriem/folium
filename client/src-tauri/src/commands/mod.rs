@@ -9,6 +9,7 @@ pub(crate) mod read_note;
 pub(crate) mod relay;
 pub(crate) mod remote_image;
 pub(crate) mod repo;
+pub(crate) mod report;
 pub(crate) mod search;
 pub(crate) mod sync;
 pub(crate) mod trash;

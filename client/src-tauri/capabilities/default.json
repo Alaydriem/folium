@@ -119,6 +119,9 @@
     "allow-listens-for-quit",
     "allow-quit-taken",
     "allow-saved-for-end",
-    "allow-restart-app"
+    "allow-restart-app",
+    "allow-report-page-fault",
+    "allow-installation-id",
+    "allow-renew-installation-id"
   ]
 }

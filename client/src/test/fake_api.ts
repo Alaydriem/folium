@@ -35,6 +35,7 @@ import type {
     OldTextBack,
     OpenedFile,
     OutsideInfo,
+    PageFault,
     VersionPlace,
     VersionText,
     RelayStatus,
@@ -210,6 +211,23 @@ export class FakeApi implements Api {
 
     async restartApp(): Promise<void> {
         this.windowCalls.push("restart");
+    }
+
+    readonly pageFaults: PageFault[] = [];
+
+    async reportPageFault(fault: PageFault): Promise<void> {
+        this.pageFaults.push(fault);
+    }
+
+    private installations = 1;
+
+    async installationId(): Promise<string> {
+        return `installation-${this.installations}`;
+    }
+
+    async renewInstallationId(): Promise<string> {
+        this.installations += 1;
+        return this.installationId();
     }
 
     async listensForQuit(): Promise<void> {

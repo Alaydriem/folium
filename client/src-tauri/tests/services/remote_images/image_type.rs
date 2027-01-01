@@ -23,6 +23,31 @@ fn needs_the_header_and_the_bytes_to_name_a_picture() {
     assert_eq!(ImageType::of(Some("text/html"), PNG), None);
     assert_eq!(ImageType::of(None, PNG), None);
     assert_eq!(ImageType::of(Some("image/png"), b"<html>"), None);
-    assert_eq!(ImageType::of(Some("image/svg+xml"), b"<svg/>"), None);
     assert_eq!(ImageType::of(Some("image/png"), b"<svg/>"), None);
+}
+
+#[test]
+fn takes_an_svg_that_its_server_names_and_that_starts_as_one() {
+    for text in [
+        "<svg/>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+        "\u{feff}  \n<svg>",
+        "<?xml version=\"1.0\"?>\n<!-- a bed --><!DOCTYPE svg PUBLIC \"a\" \"b\">\n<svg>",
+    ] {
+        let found = ImageType::of(Some("image/svg+xml; charset=utf-8"), text.as_bytes());
+        assert_eq!(found, Some("image/svg+xml"), "{text}");
+    }
+    for text in [
+        "<html><svg/></html>",
+        "<svgs>",
+        "<!-- <svg> -->",
+        "<!-- <svg>",
+        "svg",
+        "",
+    ] {
+        let found = ImageType::of(Some("image/svg+xml"), text.as_bytes());
+        assert_eq!(found, None, "{text}");
+    }
+    assert_eq!(ImageType::of(Some("image/svg+xml"), b"<svg \xff>"), None);
+    assert_eq!(ImageType::of(Some("text/html"), b"<svg/>"), None);
 }

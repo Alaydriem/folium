@@ -1,4 +1,4 @@
-use reqwest::{Client, RequestBuilder, header};
+use reqwest::{Client, RequestBuilder, Url, header};
 use serde_json::{Map, Value, json};
 
 // The PostHog project that gets the usage events.
@@ -8,11 +8,16 @@ pub struct PosthogTarget {
 }
 
 impl PosthogTarget {
-    pub fn new(host: &str, key: String) -> Self {
-        Self {
-            url: format!("{}/batch/", host.trim().trim_end_matches('/')),
+    // None for a host that is not an https address. A test build also takes this device.
+    pub fn of(host: &str, key: String) -> Option<Self> {
+        let address = Url::parse(host).ok()?;
+        let here = cfg!(feature = "test-instance")
+            && address.scheme() == "http"
+            && address.host_str() == Some("127.0.0.1");
+        (address.scheme() == "https" || here).then(|| Self {
+            url: format!("{}/batch/", host.trim_end_matches('/')),
             key,
-        }
+        })
     }
 
     // None for a file that is not one event, which can never be sent.

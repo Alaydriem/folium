@@ -243,6 +243,8 @@ async fn off_deletes_what_waits() {
     // The next start, with both turned off. A person who was not asked counts as no.
     let next = device.start(server.port());
     next.follow(&Device::settings(false, None));
+    // At once: a run with no window never sends, so it cannot leave this to a send.
+    assert!(next.report_box().waiting().is_empty());
     next.send_waiting().await;
     Device::crash(&next, 2);
     next.keep_usage(USAGE);
@@ -250,6 +252,102 @@ async fn off_deletes_what_waits() {
 
     assert!(server.seen().is_empty());
     assert!(next.report_box().waiting().is_empty());
+}
+
+#[tokio::test]
+async fn off_holds_before_the_save_and_when_the_save_fails() {
+    let device = Device::new();
+    let reports = device.start(Device::closed_port());
+    reports.follow(&Device::all());
+    Device::crash(&reports, 1);
+    reports.keep_usage(USAGE);
+
+    let answer = reports
+        .change(&Device::settings(false, Some(false)), async {
+            // Already while the save runs.
+            Device::crash(&reports, 2);
+            reports.keep_usage(USAGE);
+            assert!(reports.report_box().waiting().is_empty());
+            Err("the disk is full")
+        })
+        .await;
+
+    assert_eq!(answer.unwrap_err(), "the disk is full");
+    Device::crash(&reports, 3);
+    reports.keep_usage(USAGE);
+    assert!(reports.report_box().waiting().is_empty());
+}
+
+#[tokio::test]
+async fn on_holds_only_after_the_save_worked() {
+    let device = Device::new();
+    let reports = device.start(Device::closed_port());
+    reports.follow(&Device::settings(false, Some(false)));
+
+    let failed = reports
+        .change(&Device::all(), async {
+            reports.keep_usage(USAGE);
+            Err("the disk is full")
+        })
+        .await;
+    assert!(failed.is_err());
+    Device::crash(&reports, 1);
+    reports.keep_usage(USAGE);
+    assert!(reports.report_box().waiting().is_empty());
+
+    let saved = reports
+        .change(&Device::all(), async { Ok::<_, &str>(Device::all()) })
+        .await;
+    assert!(saved.is_ok());
+    Device::crash(&reports, 2);
+    reports.keep_usage(USAGE);
+    assert_eq!(reports.report_box().waiting().len(), 2);
+}
+
+#[tokio::test]
+async fn a_key_with_space_around_it_works() {
+    let device = Device::new();
+    let server = ReportServer::status("200 OK");
+    let reports = device.start_with(ReportKeys::new(
+        Some(format!(" http://madeupkey@127.0.0.1:{}/7\n", server.port())),
+        Some("phc_madeup\r\n".to_string()),
+        Some(format!("http://127.0.0.1:{}/ \n", server.port())),
+    ));
+    reports.follow(&Device::all());
+    Device::crash(&reports, 1);
+    reports.keep_usage(USAGE);
+
+    reports.send_waiting().await;
+
+    let seen = server.seen();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].line(), "POST /api/7/envelope/ HTTP/1.1");
+    assert_eq!(seen[1].line(), "POST /batch/ HTTP/1.1");
+    let body: Value = serde_json::from_str(&seen[1].body).unwrap();
+    assert_eq!(body["api_key"], "phc_madeup");
+}
+
+#[tokio::test]
+async fn a_host_that_is_no_https_address_gets_nothing() {
+    for (host, kept) in [
+        ("us.i.reports.example", 0),
+        ("reports.example:443", 0),
+        ("http://reports.example", 0),
+        ("ftp://reports.example", 0),
+        ("https://reports.example", 1),
+    ] {
+        let device = Device::new();
+        let reports = device.start_with(ReportKeys::new(
+            None,
+            Some("phc_madeup".to_string()),
+            Some(host.to_string()),
+        ));
+        reports.follow(&Device::all());
+
+        reports.keep_usage(USAGE);
+
+        assert_eq!(Device::waits(&reports, BoxKind::Usage), kept, "{host}");
+    }
 }
 
 #[tokio::test]

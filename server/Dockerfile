@@ -1,4 +1,18 @@
-# Built from the root of the project: see compose.yaml.
+# The context is the root of the project. Without a target this builds from source: see
+# compose.yaml. The published image is the target "release", which takes ready binaries.
+FROM debian:bookworm-slim AS base
+RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin folium \
+    && install -d -o 10001 -g 10001 -m 700 /data
+ENV FOLIUM_SERVER_LISTEN=0.0.0.0:8087 FOLIUM_SERVER_DATA=/data
+USER 10001:10001
+VOLUME /data
+EXPOSE 8087
+ENTRYPOINT ["folium-server"]
+
+FROM base AS release
+ARG TARGETARCH
+COPY --chmod=755 server/binaries/${TARGETARCH}/folium-server /usr/local/bin/folium-server
+
 FROM rust:1.97-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
@@ -15,12 +29,5 @@ RUN for member in client/src-tauri client/plugins/page-picture client/plugins/ph
     done \
     && cargo build --release --locked -p folium-server
 
-FROM debian:bookworm-slim
-RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin folium \
-    && install -d -o 10001 -g 10001 -m 700 /data
+FROM base AS source
 COPY --from=build /src/target/release/folium-server /usr/local/bin/folium-server
-ENV FOLIUM_SERVER_LISTEN=0.0.0.0:8087 FOLIUM_SERVER_DATA=/data
-USER 10001:10001
-VOLUME /data
-EXPOSE 8087
-ENTRYPOINT ["folium-server"]

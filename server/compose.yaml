@@ -1,9 +1,10 @@
 services:
   folium-server:
+    # Only for `docker compose up --build`, which needs the source code of Folium.
     build:
       context: ..
       dockerfile: server/Dockerfile
-    image: folium-server
+    image: ghcr.io/alaydriem/folium/server:latest
     restart: unless-stopped
     # Only this computer reaches the port. The https proxy in front does the rest.
     ports:

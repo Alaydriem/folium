@@ -13,7 +13,7 @@ export class MediaSource {
     ) {}
 
     async url(target: string): Promise<string> {
-        if (EmbedLine.REMOTE.test(target)) return this.remote.load(target);
+        if (EmbedLine.REMOTE.test(target)) return this.remote.load(this.repoId, target);
         return this.api.fileUrl(this.repoId, await this.path(target));
     }
 

@@ -11,24 +11,24 @@ export class RemoteImages {
     constructor(private readonly api: Api) {}
 
     /** The image as a `data:` URL. A failed address is asked again on the next call. */
-    load(url: string): Promise<string> {
+    load(repoId: string, url: string): Promise<string> {
         let found = this.#loaded.get(url);
         if (!found) {
-            found = this.#take(url);
+            found = this.#take(repoId, url);
             this.#loaded.set(url, found);
             found.catch(() => this.#loaded.delete(url));
         }
         return found;
     }
 
-    async #take(url: string): Promise<string> {
+    async #take(repoId: string, url: string): Promise<string> {
         if (this.#running >= RemoteImages.MOST) {
             await new Promise<void>((resolve) => this.#waiting.push(resolve));
         } else {
             this.#running += 1;
         }
         try {
-            return await this.api.loadRemoteImage(url);
+            return await this.api.loadRemoteImage(repoId, url);
         } finally {
             // The place goes to the next one in line, if there is one.
             const next = this.#waiting.shift();

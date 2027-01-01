@@ -109,6 +109,9 @@ impl BuildScript {
         "quit_taken",
         "saved_for_end",
         "restart_app",
+        "report_page_fault",
+        "installation_id",
+        "renew_installation_id",
     ];
 
     fn run() {
@@ -162,16 +165,11 @@ impl BuildScript {
         }
     }
 
-    // A test build reads none of them. A value is one line, so that it adds no other line here.
+    // The code reads these with `option_env!`, from the environment of the build itself. A value
+    // printed here would stay in the output files of the build.
     fn bake_report_keys() {
         for name in ["SENTRY_DSN", "POSTHOG_KEY", "POSTHOG_HOST"] {
             println!("cargo:rerun-if-env-changed={name}");
-            if let Ok(value) = std::env::var(name)
-                && !value.is_empty()
-                && !value.contains(['\r', '\n'])
-            {
-                println!("cargo:rustc-env={name}={value}");
-            }
         }
     }
 

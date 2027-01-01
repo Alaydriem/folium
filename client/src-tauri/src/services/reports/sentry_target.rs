@@ -10,7 +10,7 @@ impl SentryTarget {
     // None for a DSN that cannot be read.
     pub fn of(dsn: &str) -> Option<Self> {
         Some(Self {
-            dsn: dsn.trim().parse().ok()?,
+            dsn: dsn.parse().ok()?,
         })
     }
 

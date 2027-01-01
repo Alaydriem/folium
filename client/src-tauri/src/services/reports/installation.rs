@@ -40,6 +40,11 @@ impl Installation {
         .clone()
     }
 
+    // The ID that was read or made before, without waiting. None while another holds it.
+    pub fn try_id(&self) -> Option<String> {
+        self.id.try_lock()?.clone()
+    }
+
     // The old ID stays when the new one cannot be saved.
     pub fn renew(&self) -> Result<String, anyhow::Error> {
         let mut held = self.id.lock();

@@ -180,7 +180,7 @@ async fn takes_pictures_only_and_no_error_answer() {
         ),
         (
             "https://pictures.example/svg",
-            Reply::Image("image/svg+xml", vec![b"<svg/>".to_vec()]),
+            Reply::Image("image/svg+xml", vec![b"<html>".to_vec()]),
         ),
         ("https://pictures.example/gone", Reply::Status(500)),
     ]);

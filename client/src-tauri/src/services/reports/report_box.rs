@@ -35,12 +35,15 @@ impl ReportBox {
             Uuid::new_v4().simple(),
             kind.extension()
         );
-        AtomicFile::write(&self.folder.join(name), bytes)?;
+        let written = self.folder.join(name);
+        AtomicFile::write(&written, bytes)?;
 
-        let waiting = self.waiting();
-        for oldest in waiting
+        // Never the new one: after the clock was set back, its name is that of the oldest.
+        let mut older = self.waiting();
+        older.retain(|report| report.file() != written);
+        for oldest in older
             .iter()
-            .take(waiting.len().saturating_sub(Self::MOST))
+            .take((older.len() + 1).saturating_sub(Self::MOST))
         {
             self.done(oldest);
         }

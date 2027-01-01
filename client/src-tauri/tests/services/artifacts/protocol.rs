@@ -5,6 +5,7 @@ use folium_lib::services::artifacts::ArtifactProtocol;
 use tauri::http::{Request, Response};
 
 use crate::services::files::fixture::Fixture;
+use crate::services::outside::soil_logger::SoilLogger;
 
 // A repo with one artifact in a folder, and the protocol that serves it.
 struct Served {
@@ -465,4 +466,50 @@ async fn the_copy_page_loads_its_picture_and_nothing_else() {
     assert_eq!(served.get(&beside).await.status().as_u16(), 404);
     let note = Fixture::path("note.md");
     assert!(served.protocol.copy_url(Fixture::REPO, &note).is_err());
+}
+
+#[tokio::test]
+async fn gives_an_image_of_a_hidden_folder_but_not_of_git_or_folium() {
+    let served = Served::new();
+    served.fixture.write(".github/bed.png", b"png");
+    served.fixture.write(".folium/bed.png", b"png");
+    fs::create_dir_all(served.fixture.on_disk("x").with_file_name(".git")).unwrap();
+    let git = served.fixture.on_disk("x").with_file_name(".git");
+    fs::write(git.join("bed.png"), b"png").unwrap();
+    #[allow(unused_mut)]
+    let mut rows = vec![(".github/bed.png", 200), (".folium/bed.png", 404)];
+    #[cfg(windows)]
+    {
+        let outside = served.fixture.dir.path().join("elsewhere");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("bed.png"), b"png").unwrap();
+        for (link, target) in [
+            (".github/git", &git),
+            (".github/folium", &served.fixture.on_disk(".folium")),
+            (".github/out", &outside),
+        ] {
+            SoilLogger::junction(&served.fixture.on_disk(link), target);
+        }
+        rows.extend([
+            (".github/git/bed.png", 404),
+            (".github/folium/bed.png", 404),
+            (".github/out/bed.png", 404),
+        ]);
+    }
+
+    for (path, status) in rows {
+        let address = served
+            .protocol
+            .file_url(Fixture::REPO, &Fixture::path(path))
+            .unwrap();
+        assert_eq!(
+            served.get(&address).await.status().as_u16(),
+            status,
+            "{path}"
+        );
+    }
+    #[cfg(windows)]
+    for link in [".github/git", ".github/folium", ".github/out"] {
+        fs::remove_dir(served.fixture.on_disk(link)).unwrap();
+    }
 }

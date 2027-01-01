@@ -41,7 +41,11 @@ export class LinkOpener {
         return true;
     }
 
-    async follow(link: LinkAt, newTab: boolean, event?: MouseEvent): Promise<void> {
+    async follow(
+        link: Pick<LinkAt, "raw" | "label" | "web">,
+        newTab: boolean,
+        event?: MouseEvent,
+    ): Promise<void> {
         if (link.web) return this.host.openWeb(link.raw);
         return this.followRaw(link.raw, newTab, event, link.label);
     }

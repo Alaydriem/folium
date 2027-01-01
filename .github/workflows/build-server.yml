@@ -1,0 +1,97 @@
+name: Build Server
+
+# Static binaries of the sync server. The image and the release both take these files.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to checkout (tag, branch, or SHA)'
+        required: false
+        type: string
+      version:
+        description: 'Version to patch into config files (ensures correct version during dry-run)'
+        required: false
+        default: ''
+        type: string
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-server:
+    name: Build Server (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      # The C code of SQLite must also run on a processor with no AVX.
+      CFLAGS_x86_64_unknown_linux_musl: -march=x86-64 -mtune=generic
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            arch: amd64
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Patch version files
+        if: inputs.version != ''
+        run: node .github/scripts/patch-versions.js "${{ inputs.version }}"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-server-${{ matrix.arch }}
+
+      - name: Install Linux dependencies
+        run: |
+          # The packages.microsoft.com source on some runner images answers 403, which fails
+          # apt-get update. Nothing below installs from it.
+          { sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y build-essential musl-tools musl-dev
+
+      - name: Build server
+        run: cargo build --release --locked -p folium-server --target ${{ matrix.target }}
+
+      # `invite` makes the database and writes to it.
+      - name: Smoke test
+        env:
+          FOLIUM_SERVER_DATA: ${{ runner.temp }}/folium-server-data
+        run: |
+          BIN="target/${{ matrix.target }}/release/folium-server"
+          "$BIN" invite > /dev/null
+          "$BIN" people
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: folium-server-${{ matrix.arch }}
+          path: target/${{ matrix.target }}/release/folium-server
+          if-no-files-found: error
+          retention-days: 30

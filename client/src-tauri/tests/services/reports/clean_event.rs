@@ -119,11 +119,38 @@ impl Hostile {
         }
     }
 
-    // The bytes of the file that the clean report is written to.
+    // A logged error: its place, and no stack.
+    fn logged(line: u64) -> Event<'static> {
+        let frame = Frame {
+            filename: Some(r"client\src-tauri\src\app_setup.rs".to_string()),
+            lineno: Some(line),
+            ..Default::default()
+        };
+        Event {
+            level: Level::Error,
+            fingerprint: Cow::Owned(vec![Cow::Borrowed("the roses of Robin")]),
+            exception: vec![Exception {
+                ty: "error".to_string(),
+                stacktrace: Some(Stacktrace {
+                    frames: vec![frame],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        }
+    }
+
     fn file() -> String {
+        Self::file_of(Self::event())
+    }
+
+    // The bytes of the file that the clean report is written to.
+    fn file_of(event: Event<'static>) -> String {
         let data: TempDir = tempfile::tempdir().unwrap();
         let waiting = ReportBox::new(data.path().to_path_buf());
-        let clean = CleanEvent::of(Self::event(), &Self::facts(), Self::ID);
+        let clean = CleanEvent::of(event, &Self::facts(), Self::ID);
         BoxTransport::new(waiting.clone()).send_envelope(Envelope::from(clean));
         let reports = waiting.waiting();
         assert_eq!(reports.len(), 1);
@@ -170,4 +197,37 @@ fn the_name_of_the_computer_is_not_in_the_report() {
             assert!(!held, "{variable}: {file}");
         }
     }
+}
+
+#[test]
+fn logged_errors_of_two_places_are_two_groups() {
+    for line in [12, 30] {
+        let file = Hostile::file_of(Hostile::logged(line));
+
+        let fingerprint =
+            format!("\"fingerprint\":[\"error\",\"client/src-tauri/src/app_setup.rs:{line}\"]");
+        assert!(file.contains(&fingerprint), "{file}");
+        assert!(!file.contains("roses"), "{file}");
+    }
+}
+
+#[test]
+fn a_crash_with_its_stack_is_grouped_by_the_service() {
+    let file = Hostile::file();
+
+    assert!(!file.contains("fingerprint"), "{file}");
+}
+
+// A person can give the file of the program any name.
+#[test]
+fn the_own_program_is_listed_as_folium_whatever_its_file_is_called() {
+    let program = std::env::current_exe().unwrap();
+    let called = program.file_name().unwrap().to_str().unwrap();
+    let mut event = Hostile::event();
+    event.debug_meta.to_mut().images[0] = Hostile::image(program.to_str().unwrap(), 0x1000);
+
+    let file = Hostile::file_of(event);
+
+    assert!(file.contains("\"name\":\"folium\""), "{file}");
+    assert!(!file.contains(called), "{file}");
 }

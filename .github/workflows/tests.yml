@@ -6,6 +6,7 @@ permissions:
 # Suites run as parallel jobs:
 #   - `scripts`    (Linux)   - the release scripts and the workflow secret rule.
 #   - `common`     (Linux)   - platform-agnostic crate.
+#   - `server`     (Linux)   - the sync server.
 #   - `client-lib` (Windows) - the client crate's `unit` and `integration` targets.
 #   - `frontend`   (Linux)   - vitest against happy-dom.
 #   - `e2e`        (Windows) - the artifact probe and the end-to-end suite against
@@ -107,6 +108,73 @@ jobs:
         with:
           files: lcov-common.info
           flags: common
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+      - name: Skip the coverage upload
+        if: env.HAS_CODECOV_TOKEN != 'true'
+        run: echo "::notice::CODECOV_TOKEN is not set. No coverage upload."
+
+  server:
+    name: Server tests (Linux)
+    runs-on: ubuntu-latest
+    env:
+      HAS_APP_ID: ${{ secrets.APP_ID != '' }}
+      HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
+      HAS_CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN != '' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov
+
+      - name: Setup private cargo deps auth
+        if: env.HAS_APP_ID == 'true' && env.HAS_APP_PRIVATE_KEY == 'true'
+        uses: ./.github/actions/setup-private-cargo-deps
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Skip private cargo deps auth
+        if: env.HAS_APP_ID != 'true' || env.HAS_APP_PRIVATE_KEY != 'true'
+        run: echo "::notice::APP_ID or APP_PRIVATE_KEY is not set. Cargo reads public repositories only."
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          # Instrumented builds must not share a cache entry with other builds.
+          shared-key: test-server-cov
+
+      - name: Install Linux dependencies
+        run: |
+          # The packages.microsoft.com source on some runner images answers 403, which fails
+          # apt-get update. Nothing below installs from it.
+          { sudo grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y pkg-config cmake build-essential
+
+      - name: Server tests (instrumented)
+        run: >
+          cargo llvm-cov nextest -p folium-server --no-fail-fast
+          --remap-path-prefix
+          --lcov --output-path lcov-server.info
+
+      - name: Upload coverage to Codecov
+        if: env.HAS_CODECOV_TOKEN == 'true' && inputs.dry_run != true
+        uses: codecov/codecov-action@v5
+        with:
+          files: lcov-server.info
+          flags: server
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 

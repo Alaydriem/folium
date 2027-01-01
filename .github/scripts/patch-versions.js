@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Usage: node patch-versions.js <version>
 //
-// Patches the version in the client's Cargo.toml, Cargo.lock, tauri.conf.json,
-// Info.ios.plist and package.json.
+// Patches the version in the client's Cargo.toml, tauri.conf.json, Info.ios.plist and
+// package.json, the server's Cargo.toml, and Cargo.lock.
 'use strict';
 
 const fs = require('fs');
@@ -92,6 +92,8 @@ class VersionPatcher {
 
     this.patchCargoToml(path.join(this.rootDir, 'client/src-tauri/Cargo.toml'));
     this.patchCargoLock(path.join(this.rootDir, 'Cargo.lock'), 'folium');
+    this.patchCargoToml(path.join(this.rootDir, 'server/Cargo.toml'));
+    this.patchCargoLock(path.join(this.rootDir, 'Cargo.lock'), 'folium-server');
     this.patchTauriConf(path.join(this.rootDir, 'client/src-tauri/tauri.conf.json'));
     this.patchInfoPlist(path.join(this.rootDir, 'client/src-tauri/Info.ios.plist'));
     this.patchPackageJson(path.join(this.rootDir, 'client/package.json'));

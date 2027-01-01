@@ -7,6 +7,7 @@ import {
     type DecorationSet,
     type ViewUpdate,
 } from "@codemirror/view";
+import type { HtmlBlocks } from "../html/HtmlBlocks";
 import type { LinkCache } from "./LinkCache";
 import type { MediaSource } from "./MediaSource";
 import { PreviewBuilder } from "./PreviewBuilder";
@@ -24,11 +25,21 @@ export class LivePreview {
         showMarks: () => boolean,
         // See `PreviewBuilder`.
         written: ((from: number, to: number) => boolean) | null = null,
+        // Null for a text that is only read.
+        html: HtmlBlocks | null = null,
     ): Extension {
         const plugin = ViewPlugin.define(
             (view) => {
                 const build = (of: EditorView) =>
-                    new PreviewBuilder(of, links, media, tables, showMarks(), written).build();
+                    new PreviewBuilder(
+                        of,
+                        links,
+                        media,
+                        tables,
+                        showMarks(),
+                        written,
+                        html,
+                    ).build();
                 let built = build(view);
                 return {
                     get decorations(): DecorationSet {
@@ -49,6 +60,7 @@ export class LivePreview {
                             update.viewportChanged ||
                             tables?.textShown(update.startState) !==
                                 tables?.textShown(update.state) ||
+                            html?.textShown(update.startState) !== html?.textShown(update.state) ||
                             syntaxTree(update.startState) !== syntaxTree(update.state)
                         ) {
                             built = build(update.view);

@@ -2,6 +2,7 @@ import { syntaxTree } from "@codemirror/language";
 import type { Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import type { HtmlBlocks } from "../html/HtmlBlocks";
 import { BulletWidget } from "./BulletWidget";
 import { CheckboxWidget } from "./CheckboxWidget";
 import { CodeTools } from "./CodeTools";
@@ -47,6 +48,7 @@ export class PreviewBuilder {
         // Given for a text that is only read. A range that it names shows as it is written, and
         // pictures, pages and tables stay text.
         private readonly written: ((from: number, to: number) => boolean) | null = null,
+        private readonly html: HtmlBlocks | null = null,
     ) {}
 
     build(): { all: DecorationSet; atomic: DecorationSet } {
@@ -198,6 +200,12 @@ export class PreviewBuilder {
                     if (!this.#onLine(ref.from)) {
                         this.#replace(ref.from, ref.to, new TextWidget("", "cm-rule"));
                     }
+                } else if (name === "HTMLBlock") {
+                    if (this.html?.isText(state, ref.from) ?? true) {
+                        this.#lines(ref.from, ref.to, () => "cm-html-source");
+                    }
+                    this.#plain.push([ref.from, ref.to]);
+                    return false;
                 } else if (name === "Entity") {
                     this.#entity(ref.from, ref.to);
                 } else if (name === "Table") {
@@ -409,7 +417,8 @@ export class PreviewBuilder {
             if (line.text.includes("[[")) this.#wikiLinks(line.from, line.text);
             // A link that is being typed shows as one.
             const typed = /\[\[[^\[\]\n]*$/.exec(line.text);
-            if (typed) this.#mark("cm-typed-link", line.from + typed.index, line.to);
+            if (typed && !this.#isPlain(line.from + typed.index))
+                this.#mark("cm-typed-link", line.from + typed.index, line.to);
             if (line.text.includes("<") && !TableBlock.WIDTHS.test(line.text)) {
                 this.#stage(line.from, line.text);
             }

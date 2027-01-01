@@ -233,6 +233,9 @@ foreach ($name in "launcher", "launcher-round") {
   Remove-Item -Recurse $out
 }
 
+# The App Store refuses an icon with a transparency channel.
+node ../.github/scripts/opaque-png.js "$made/ios"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Move-Item -Force "$made/ios/*.png" "$icons/Assets.xcassets/AppIcon.appiconset/"
 Remove-Item -Recurse "$made/ios"
 Copy-Item -Recurse -Force "$made/*" $icons

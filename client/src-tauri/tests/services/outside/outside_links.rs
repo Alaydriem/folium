@@ -375,3 +375,28 @@ async fn a_junction_that_leads_out_of_the_top_folder_gives_nothing() {
     assert_eq!(fs::read(elsewhere.join("secret.md")).unwrap(), b"seed\n");
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 2);
 }
+
+#[tokio::test]
+async fn an_outside_picture_in_a_hidden_folder_is_found_by_its_path() {
+    let linked = Linked::new(
+        &[
+            (".github/assets/bed.svg", "<svg/>"),
+            (".github/note.md", "note\n"),
+            (".folium/bed.png", "png"),
+        ],
+        &[],
+        &[],
+    );
+
+    for (raw, found) in [
+        (
+            "![a](../.github/assets/bed.svg)",
+            Some(".github/assets/bed.svg"),
+        ),
+        ("![a](../.folium/bed.png)", None),
+        ("[a](../.github/note.md)", None),
+        ("[[.github/assets/bed.svg]]", None),
+    ] {
+        assert_eq!(linked.path(raw).await.as_deref(), found, "{raw}");
+    }
+}

@@ -271,3 +271,62 @@ async fn link_to_refuses_a_file_that_is_not_there() {
 
     assert!(link.is_err());
 }
+
+#[tokio::test]
+async fn a_picture_in_a_hidden_folder_is_found_by_its_path() {
+    let fixture = LinksFixture::new(&[
+        ("README.md", "![a](.github/assets/bed.svg)"),
+        ("docs/Plan.md", ""),
+        (".github/assets/bed.svg", "<svg/>"),
+        (".github/assets/two beds.PNG", "png"),
+        (".github/page.html", "<p>page</p>"),
+        (".github/note.md", "note"),
+        (".folium/bed.png", "png"),
+        ("docs/.local/seed.png", "png"),
+        (".github/folder.png/note.txt", "a folder"),
+    ]);
+    // `RepoPath`, which the fixture takes, has no such name.
+    let git = fixture.base.on_disk("x").with_file_name(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join("bed.png"), "png").unwrap();
+
+    for (raw, from, found) in [
+        (
+            "![a](.github/assets/bed.svg)",
+            "README.md",
+            Some(".github/assets/bed.svg"),
+        ),
+        (
+            "[](<.github/assets/two beds.PNG>)",
+            "README.md",
+            Some(".github/assets/two beds.PNG"),
+        ),
+        (
+            "![a](../.github/assets/bed.svg)",
+            "docs/Plan.md",
+            Some(".github/assets/bed.svg"),
+        ),
+        (
+            "![a](.local/seed.png)",
+            "docs/Plan.md",
+            Some("docs/.local/seed.png"),
+        ),
+        ("![a](.github/assets/gone.svg)", "README.md", None),
+        ("![a](.folium/bed.png)", "README.md", None),
+        ("![a](.Folium/bed.png)", "README.md", None),
+        ("![a](.git/bed.png)", "README.md", None),
+        ("![a](.GIT/bed.png)", "README.md", None),
+        ("![a](.github/../.git/bed.png)", "README.md", None),
+        ("![a](.github/folder.png)", "README.md", None),
+        ("![a](../bed.png)", "README.md", None),
+        ("[a](.github/page.html)", "README.md", None),
+        ("[a](.github/note.md)", "README.md", None),
+        ("[[bed.svg]]", "README.md", None),
+        ("[[.github/assets/bed.svg]]", "README.md", None),
+    ] {
+        let path = fixture.resolved(raw, from).await;
+        assert_eq!(path.as_deref(), found, "{raw} from {from}");
+    }
+    // It is no file of the notebook, so the note has no link to it.
+    assert_eq!(fixture.targets("README.md").await, [None]);
+}
