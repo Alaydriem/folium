@@ -118,7 +118,7 @@ jobs:
           branch: ${{ github.ref_name }}
           ref: ${{ github.ref }}
           version: ${{ steps.semantic.outputs.new_release_version }}
-          track: ${{ github.ref == 'refs/heads/beta' && 'Beta Early Access' || 'production' }}
+          track: 'internal'
           run_url: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -138,6 +138,43 @@ jobs:
             echo "Dry run: ${{ inputs.dry_run }}"
             echo "Draft: ${{ inputs.draft }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # Tell Sentry about the new build and version
+  notify-sentry:
+    name: Notify Sentry
+    needs: prepare-release
+    if: needs.prepare-release.outputs.new_release == 'true' && inputs.dry_run == false
+    runs-on: ubuntu-latest
+    env:
+      HAS_SENTRY_RELEASE_WEBHOOK_URL: ${{ secrets.SENTRY_RELEASE_WEBHOOK_URL != '' }}
+    steps:
+      - name: Notify Sentry (build)
+        if: env.HAS_SENTRY_RELEASE_WEBHOOK_URL == 'true' && needs.prepare-release.outputs.build_number != ''
+        continue-on-error: true
+        env:
+          SENTRY_RELEASE_WEBHOOK_URL: ${{ secrets.SENTRY_RELEASE_WEBHOOK_URL }}
+        run: |
+          curl "$SENTRY_RELEASE_WEBHOOK_URL" \
+            --fail --silent --show-error \
+            -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"version": "${{ needs.prepare-release.outputs.build_number }}"}'
+
+      - name: Notify Sentry (version)
+        if: env.HAS_SENTRY_RELEASE_WEBHOOK_URL == 'true'
+        continue-on-error: true
+        env:
+          SENTRY_RELEASE_WEBHOOK_URL: ${{ secrets.SENTRY_RELEASE_WEBHOOK_URL }}
+        run: |
+          curl "$SENTRY_RELEASE_WEBHOOK_URL" \
+            --fail --silent --show-error \
+            -X POST \
+            -H 'Content-Type: application/json' \
+            -d '{"version": "${{ needs.prepare-release.outputs.new_version }}"}'
+
+      - name: Skip the Sentry notice
+        if: env.HAS_SENTRY_RELEASE_WEBHOOK_URL != 'true'
+        run: echo "::notice::SENTRY_RELEASE_WEBHOOK_URL is not set. Sentry does not hear about this release."
 
   # Workspace tests (common + client) at the release ref. A red test, also a red
   # artifact probe, stops the upload of the release files.
@@ -162,6 +199,7 @@ jobs:
       ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
       version: ${{ needs.prepare-release.outputs.new_version }}
       build_number: ${{ needs.prepare-release.outputs.build_number }}
+      play_store_track: ${{ !inputs.dry_run && 'internal' || '' }}
     secrets: inherit
 
   # Build iOS client (release mode, signed + TestFlight upload)

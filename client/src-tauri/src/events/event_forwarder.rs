@@ -39,6 +39,7 @@ impl EventForwarder {
                         None => Ok(()),
                     })
             }
+            AppEvent::NoteMarked(marked) => self.handle.emit("note-marked", marked),
             AppEvent::SyncState(changed) => self.handle.emit("sync-state", changed),
             AppEvent::SyncTrouble(changed) => self.handle.emit("sync-trouble", changed),
             // The page reads the list again.

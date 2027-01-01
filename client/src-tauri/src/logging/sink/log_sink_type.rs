@@ -1,9 +1,12 @@
 use tauri_plugin_curia::curia::{Level, LogEvent, Sink};
 use tauri_plugin_curia::{ConsoleSink, FileSink};
 
+use crate::services::reports::ErrorSink;
+
 pub enum LogSinkType {
     Console(ConsoleSink),
     File(FileSink),
+    Errors(ErrorSink),
 }
 
 impl Sink for LogSinkType {
@@ -11,6 +14,7 @@ impl Sink for LogSinkType {
         match self {
             Self::Console(sink) => sink.level(),
             Self::File(sink) => sink.level(),
+            Self::Errors(sink) => sink.level(),
         }
     }
 
@@ -18,6 +22,7 @@ impl Sink for LogSinkType {
         match self {
             Self::Console(sink) => sink.emit(event),
             Self::File(sink) => sink.emit(event),
+            Self::Errors(sink) => sink.emit(event),
         }
     }
 }

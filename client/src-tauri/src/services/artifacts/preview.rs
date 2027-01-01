@@ -1,13 +1,14 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::errors::RendererLost;
-use common::structs::{EntryKind, RepoPath};
+use common::structs::{EntryKind, RepoPath, VersionPlace};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tauri::http::{Request, Response, StatusCode, header};
@@ -19,7 +20,7 @@ use super::{ArtifactGuard, PreviewRenderer};
 use crate::services::files::{AtomicFile, TreeBuilder};
 
 // The library pictures. One picture is kept for each page and each large picture file, until
-// the file's time or length changes.
+// the file's time or length changes. A few pictures of old pages are kept beside them.
 pub struct PreviewService<R: PreviewRenderer> {
     folder: PathBuf,
     renderer: R,
@@ -54,6 +55,13 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
 
     // A page that loses its renderer this often can be the cause, so it is given up.
     const LOSSES: u32 = 3;
+
+    // What marks the name of a picture of an old page. The letters are in no name of a picture
+    // of a page of now.
+    const PAST: &str = "-past-";
+
+    // How many pictures of old pages are kept.
+    const PAST_KEPT: usize = 40;
 
     // The start of a picture name that tells the repo, and the part that tells the page.
     const REPO_KEY: usize = 16;
@@ -172,10 +180,7 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
                 return None;
             }
         }
-        let taken = tokio::time::timeout(Self::LIMIT, self.renderer.render(url))
-            .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("the renderer did not answer")));
-        let kept = match taken {
+        let kept = match self.shot(url).await {
             Ok(picture) => {
                 let (service, name) = (self.clone(), name.clone());
                 let file = file.to_path_buf();
@@ -191,6 +196,62 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
             }
             Err(e) => Err(e),
         };
+        self.settle(name, kept)
+    }
+
+    // The picture of a page as one sync holds it, taken now when none is kept. `url` is the
+    // address of that page. None on a failure, and on a platform that takes none.
+    pub async fn past(
+        self: &Arc<Self>,
+        repo_id: &str,
+        place: &VersionPlace,
+        url: &str,
+    ) -> Option<String> {
+        if !self.taken {
+            return None;
+        }
+        let name = Self::past_name(repo_id, place);
+        if self.used(&name).await {
+            return Some(Self::url(&name));
+        }
+        let mut asks = self.asks.subscribe();
+        // What a list asks for goes first, also when it came while this one waited its turn.
+        let _taking = loop {
+            // The sender is a field, so the wait cannot fail.
+            let _ = asks.wait_for(|count| *count == 0).await;
+            let taking = self.taking.lock().await;
+            if *self.asks.borrow() == 0 {
+                break taking;
+            }
+        };
+        if self.used(&name).await {
+            return Some(Self::url(&name));
+        }
+        if self.failed.lock().contains(&name) || !self.renderer.ready() {
+            return None;
+        }
+        let kept = match self.shot(url).await {
+            Ok(picture) => {
+                let (service, name) = (self.clone(), name.clone());
+                tokio::task::spawn_blocking(move || {
+                    service.keep_past(&name, &picture).map(|()| true)
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.into()))
+            }
+            Err(e) => Err(e),
+        };
+        self.settle(name, kept)
+    }
+
+    async fn shot(&self, url: &str) -> Result<Vec<u8>, anyhow::Error> {
+        tokio::time::timeout(Self::LIMIT, self.renderer.render(url))
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the renderer did not answer")))
+    }
+
+    // The address of the picture that was kept, or the note that it failed.
+    fn settle(&self, name: String, kept: Result<bool, anyhow::Error>) -> Option<String> {
         match kept {
             Ok(kept) => {
                 self.lost.lock().remove(&name);
@@ -207,6 +268,75 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
                 None
             }
         }
+    }
+
+    // Whether the picture of an old page is kept. A kept one counts as used now.
+    async fn used(&self, name: &str) -> bool {
+        let file = self.folder.join(name);
+        tokio::task::spawn_blocking(move || {
+            if !file.is_file() {
+                return false;
+            }
+            // The time of the file is the time of its last use. A failure only makes it go
+            // sooner.
+            if let Ok(open) = File::options().write(true).open(&file) {
+                let _ = open.set_modified(SystemTime::now());
+            }
+            true
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    // Writes the picture of an old page, and removes those used longest ago.
+    fn keep_past(&self, name: &str, picture: &[u8]) -> Result<(), anyhow::Error> {
+        fs::create_dir_all(&self.folder)?;
+        let new = self.folder.join(name);
+        AtomicFile::write(&new, picture)?;
+        let mut others: Vec<(SystemTime, PathBuf)> = self
+            .entries()?
+            .filter_map(Result::ok)
+            .filter(|entry| Self::is_past(&entry.file_name().to_string_lossy()))
+            .filter(|entry| entry.path() != new)
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+            .collect();
+        others.sort_by_key(|(used, _)| Reverse(*used));
+        for (_, file) in others.into_iter().skip(Self::PAST_KEPT - 1) {
+            let _ = fs::remove_file(file);
+        }
+        Ok(())
+    }
+
+    // Removes every picture of a notebook that is gone.
+    pub fn remove(&self, repo_id: &str) {
+        self.sweep(repo_id, &[]);
+        let Ok(entries) = self.entries() else {
+            return;
+        };
+        let start = format!("{}{}", Self::repo_key(repo_id), Self::PAST);
+        for entry in entries.filter_map(Result::ok) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if Self::is_past(&name) && name.starts_with(&start) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    // A sync never changes, so the id and the path name the picture for good.
+    fn past_name(repo_id: &str, place: &VersionPlace) -> String {
+        let mut hash = Sha256::new();
+        hash.update(repo_id.as_bytes());
+        hash.update([0]);
+        hash.update(place.id.as_bytes());
+        hash.update([0]);
+        hash.update(place.path.as_bytes());
+        hash.update(Self::MADE.to_le_bytes());
+        format!(
+            "{}{}{}.jpg",
+            Self::repo_key(repo_id),
+            Self::PAST,
+            Self::hex(&hash.finalize())
+        )
     }
 
     // The key of the page and the name of its picture as the file is now.
@@ -307,6 +437,7 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             if Self::is_name(&name)
+                && !Self::is_past(&name)
                 && name.starts_with(&start)
                 && !kept.contains(&name[..Self::PAGE_KEY])
             {
@@ -435,11 +566,21 @@ impl<R: PreviewRenderer + 'static> PreviewService<R> {
 
     // Only a name that `url` can give, so an address never names another file.
     fn is_name(name: &str) -> bool {
-        name.strip_suffix(".jpg").is_some_and(|stem| {
-            stem.len() == Self::PAGE_KEY + 1 + 64
-                && stem
-                    .bytes()
-                    .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-        })
+        Self::is_past(name)
+            || name.strip_suffix(".jpg").is_some_and(|stem| {
+                stem.len() == Self::PAGE_KEY + 1 + 64
+                    && stem
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+            })
+    }
+
+    fn is_past(name: &str) -> bool {
+        let hex = |part: &str, length: usize| {
+            part.len() == length && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+        };
+        name.strip_suffix(".jpg")
+            .and_then(|stem| stem.split_once(Self::PAST))
+            .is_some_and(|(repo, picture)| hex(repo, Self::REPO_KEY) && hex(picture, 64))
     }
 }

@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { readable } from "svelte/store";
+    import { NoteChangeManager } from "../../js/app/editor/NoteChangeManager";
     import { OutsideFile } from "../../js/app/outside/OutsideFile";
     import { LayoutResets } from "../../js/app/graph/LayoutResets";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
@@ -24,8 +26,19 @@
     const reset = LayoutResets.shared.offered;
 
     const note = $derived(target.kind === "note");
-    // Code, an artifact, a picture, a set and the History of a note have the bar of their screen.
-    const bare = $derived(["code", "artifact", "image", "set", "versions"].includes(target.kind));
+    const { change: offered } = phone;
+    const changed = $derived(
+        note && $offered?.key === NoteGraphRequests.key(target.repoId, target.path ?? "")
+            ? $offered
+            : null,
+    );
+    const mark = $derived(changed?.manager.change ?? readable(null));
+    const showing = $derived(changed?.manager.showing ?? readable(false));
+    // Code, an artifact, a picture, a set, the History of a note and a change of a sync have the
+    // bar of their screen.
+    const bare = $derived(
+        ["code", "artifact", "image", "set", "versions", "change"].includes(target.kind),
+    );
     const read = $derived(
         note && $reading?.key === NoteGraphRequests.key(target.repoId, target.path ?? "")
             ? $reading
@@ -92,6 +105,11 @@
         {/if}
         <RoundButton aria-label="Search" onclick={() => services.search()} />
     {:else if note}
+        {#if $mark}
+            <RoundButton aria-label="What changed" title="What changed" onclick={changed?.show}>
+                {#snippet icon()}<Glyph name="clock" color="var(--color-accent)" />{/snippet}
+            </RoundButton>
+        {/if}
         <RoundButton
             aria-label="Note details"
             onclick={() => phone.showRelations(target.repoId, target.path ?? "")}
@@ -110,6 +128,12 @@
     <div class="bar" {@attach services.drag?.bar}>
         {#if main}
             <PhoneTop kind="home" title={target.kind === "graph" ? "Graph" : "Artifacts"} {end} />
+        {:else if $showing && $mark}
+            <PhoneTop
+                title="What changed"
+                line={NoteChangeManager.line($mark.at_ms, Date.now())}
+                onback={() => void phone.back()}
+            />
         {:else}
             <PhoneTop
                 {title}
@@ -120,7 +144,7 @@
                 {end}
             />
         {/if}
-        {#if note}
+        {#if note && !$showing}
             <div class="progress" aria-hidden="true" data-part={read?.part ?? 0}>
                 <div style:width="{(read?.part ?? 0) * 100}%"></div>
             </div>

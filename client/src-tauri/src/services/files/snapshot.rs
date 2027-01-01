@@ -17,6 +17,18 @@ impl Snapshot {
         snapshot
     }
 
+    pub fn stamp(&self, path: &RepoPath) -> Option<&Stamp> {
+        self.0.get(path.as_str())
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    pub fn stamps(&self) -> impl Iterator<Item = (&str, &Stamp)> {
+        self.0.iter().map(|(path, stamp)| (path.as_str(), stamp))
+    }
+
     // The paths that are new, gone or different in `newer`.
     pub fn changed(&self, newer: &Self) -> Vec<String> {
         let mut paths: Vec<String> = newer

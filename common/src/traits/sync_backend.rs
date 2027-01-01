@@ -2,8 +2,9 @@ use std::path::Path;
 
 use crate::errors::SyncError;
 use crate::structs::sync::backend::{
-    Author, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges, LockState,
-    MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag, VersionContents,
+    Author, ChangeContents, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges,
+    LockState, MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag,
+    VersionContents,
 };
 use crate::structs::{
     GitIdentity, HiddenGroup, HistoryEntry, NoteVersions, RepoPath, VersionPlace,
@@ -67,8 +68,14 @@ pub trait SyncBackend: Sized {
     fn scan(&mut self) -> Result<ScanResult, SyncError>;
 
     // Writes. Commits what the last scan saw, so nothing enters a commit that the caller could
-    // not check. None when there is nothing to commit.
-    fn commit(&mut self, message: &str, device: &str) -> Result<Option<String>, SyncError>;
+    // not check. None when there is nothing to commit. `outside` holds the files that another
+    // program changed; the commit names those that it holds.
+    fn commit(
+        &mut self,
+        message: &str,
+        device: &str,
+        outside: &[String],
+    ) -> Result<Option<String>, SyncError>;
 
     // Writes remote tracking refs only.
     fn fetch(&mut self) -> Result<(), SyncError>;
@@ -128,8 +135,21 @@ pub trait SyncBackend: Sized {
         since: Option<&VersionPlace>,
     ) -> Result<VersionContents, SyncError>;
 
-    // The bytes as a checkout would write them.
+    // Reads only. The file that the sync `id` added or changed at `path`, and the version in the
+    // first parent. NotFound when the sync holds no such change, also when it deleted the file.
+    fn change_contents(&self, id: &str, path: &RepoPath) -> Result<ChangeContents, SyncError>;
+
+    // The bytes of a normal file as a checkout would write them. NotFound for a link, a
+    // submodule, a folder and no entry.
     fn file_at(&self, id: &str, path: &RepoPath) -> Result<Vec<u8>, SyncError>;
+
+    // The size of what `blob_at` gives, without reading it. NotFound as there.
+    fn blob_size_at(&self, id: &str, path: &RepoPath) -> Result<u64, SyncError>;
+
+    // The bytes that git holds for the normal file at `path` in the sync `id`. It writes nothing,
+    // to the disk neither, and it follows no link. None when the file is larger than `limit`,
+    // which is seen before it is read. NotFound for a link, a submodule, a folder and no entry.
+    fn blob_at(&self, id: &str, path: &RepoPath, limit: u64) -> Result<Option<Vec<u8>>, SyncError>;
 
     // Markdown and HTML files that an ignore rule hides.
     fn hidden(&self) -> Result<Vec<HiddenGroup>, SyncError>;

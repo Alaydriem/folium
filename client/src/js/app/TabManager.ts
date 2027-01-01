@@ -307,7 +307,8 @@ export class TabManager {
         const inside = (path?: string) => path === from || !!path?.startsWith(`${from}/`);
         const renamed = (path: string) => to + path.slice(from.length);
         const moved = (target: TabTarget) => {
-            if (target.repoId !== repoId) return target;
+            // A change of a sync is found by the name that the file had then.
+            if (target.repoId !== repoId || target.kind === "change") return target;
             const next = { ...target };
             if (inside(next.path)) next.path = renamed(next.path!);
             if (inside(next.set)) next.set = renamed(next.set!);

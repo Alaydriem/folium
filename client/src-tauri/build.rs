@@ -76,6 +76,7 @@ impl BuildScript {
         "list_hidden",
         "keep_hidden",
         "sync_history",
+        "history_change",
         "note_dates",
         "note_versions",
         "note_version",
@@ -83,9 +84,16 @@ impl BuildScript {
         "undo_bring_back",
         "restore_version",
         "note_left",
+        "note_opened",
+        "note_read",
+        "note_change_text",
+        "bring_back_read_text",
+        "undo_read_text",
         "list_artifacts",
         "artifact_access",
         "artifact_preview",
+        "past_page",
+        "past_picture",
         "restart_needed",
         "artifact_storage_get",
         "artifact_storage_set",
@@ -107,6 +115,7 @@ impl BuildScript {
         Self::refuse_test_root();
         Self::bake_commit();
         Self::bake_build_number();
+        Self::bake_report_keys();
 
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
             Self::sync_android_main_activity();
@@ -150,6 +159,19 @@ impl BuildScript {
         println!("cargo:rerun-if-env-changed=APP_BUILD_NUMBER");
         if let Ok(number) = std::env::var("APP_BUILD_NUMBER") {
             println!("cargo:rustc-env=APP_BUILD_NUMBER={number}");
+        }
+    }
+
+    // A test build reads none of them. A value is one line, so that it adds no other line here.
+    fn bake_report_keys() {
+        for name in ["SENTRY_DSN", "POSTHOG_KEY", "POSTHOG_HOST"] {
+            println!("cargo:rerun-if-env-changed={name}");
+            if let Ok(value) = std::env::var(name)
+                && !value.is_empty()
+                && !value.contains(['\r', '\n'])
+            {
+                println!("cargo:rustc-env={name}={value}");
+            }
         }
     }
 

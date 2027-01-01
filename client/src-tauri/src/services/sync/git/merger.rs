@@ -4,6 +4,7 @@ use common::errors::SyncError;
 use common::structs::RepoPath;
 use common::structs::sync::backend::{Author, MergeReport, SkipReason, SkippedFile};
 use git2::{ErrorCode, Repository};
+use tauri_plugin_curia::curia;
 
 use super::branch_move::BranchMove;
 use super::checkout::Checkout;
@@ -11,6 +12,7 @@ use super::checkout_entry::CheckoutEntry;
 use super::checkout_journal::CheckoutJournal;
 use super::committer::Committer;
 use super::failure::Failure;
+use super::outside_reader::OutsideReader;
 use super::repo_probe::RepoProbe;
 use super::tree_entries::TreeEntries;
 use super::tree_merge::TreeMerge;
@@ -115,16 +117,32 @@ impl<'r, 'a> Merger<'r, 'a> {
             .filter(|e| !new.contains(e.path.as_str()))
             .collect();
         entries.extend(carried);
+        // The marks are an extra: a failure to read them stops no merge.
+        let ours_id = ours.as_ref().map(git2::Commit::id);
+        let outside =
+            OutsideReader::read(self.repo, ours_id, theirs.id(), forward).unwrap_or_else(|_| {
+                curia::warn!("could not read what other programs changed");
+                Vec::new()
+            });
+        // With those of a merge before whose files still wait.
+        report.outside.extend(outside);
+        // This device has commits of its own, whose words the text from before can lack.
+        if !forward {
+            for change in &mut report.outside {
+                change.before = None;
+                change.before_text = None;
+            }
+        }
         let journal = CheckoutJournal {
             to: target.to_string(),
             branch: branch.to_string(),
             device: Committer::device_of(&theirs).unwrap_or_else(|| "other device".to_string()),
             seconds: theirs.time().seconds(),
             entries,
+            outside: report.outside.clone(),
         };
         journal.save(self.repo)?;
-        let expected = ours.as_ref().map(git2::Commit::id);
-        if let Err(e) = BranchMove::advance(self.repo, branch, expected, target) {
+        if let Err(e) = BranchMove::advance(self.repo, branch, ours_id, target) {
             CheckoutJournal::remove(self.repo)?;
             return Err(e);
         }

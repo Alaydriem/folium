@@ -66,9 +66,15 @@ impl<'a> Device<'a> {
     }
 
     pub fn commit(&mut self) -> Option<String> {
+        self.commit_outside(&[])
+    }
+
+    // As after another program changed these files.
+    pub fn commit_outside(&mut self, outside: &[&str]) -> Option<String> {
+        let outside: Vec<String> = outside.iter().map(ToString::to_string).collect();
         self.backend.scan().expect("scan");
         self.backend
-            .commit("Update {files} from {device}", &self.name)
+            .commit("Update {files} from {device}", &self.name, &outside)
             .expect("commit")
     }
 

@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::response::ArtifactAccess;
-use common::structs::RepoPath;
+use common::structs::{RepoPath, VersionPlace};
 use parking_lot::Mutex;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use tauri::http::{Method, Request, Response, StatusCode, header};
 use uuid::Uuid;
 
+use super::past_files::PastFiles;
 use super::{ArtifactGrant, ArtifactGuard, ArtifactKind};
 use crate::services::files::{NoteFolder, PathGuard};
 use crate::services::outside::{OutsideBoard, TrustedFolders};
@@ -83,6 +84,57 @@ impl ArtifactProtocol {
         })
     }
 
+    // What the app needs to show a page as one sync of a notebook holds it. `restart` is for the
+    // window to say. Reads the disk: call it on a blocking thread.
+    pub fn past_access(
+        &self,
+        repo_id: &str,
+        place: &VersionPlace,
+    ) -> Result<ArtifactAccess, anyhow::Error> {
+        let (url, fits) = self.past_url(repo_id, place, false)?;
+        if !fits {
+            anyhow::bail!("the page is too large to open");
+        }
+        Ok(ArtifactAccess {
+            url,
+            external: self.repos.external_content(),
+            restart: false,
+            ask: false,
+        })
+    }
+
+    // The address of an old page for its picture, which never loads external content. None for a
+    // page that is too large to give. Reads the disk: call it on a blocking thread.
+    pub fn past_preview_url(
+        &self,
+        repo_id: &str,
+        place: &VersionPlace,
+    ) -> Result<Option<String>, anyhow::Error> {
+        let (url, fits) = self.past_url(repo_id, place, true)?;
+        Ok(fits.then_some(url))
+    }
+
+    // The address, and whether the page itself is small enough to be given.
+    fn past_url(
+        &self,
+        repo_id: &str,
+        place: &VersionPlace,
+        closed: bool,
+    ) -> Result<(String, bool), anyhow::Error> {
+        let path = RepoPath::new(&place.path)?;
+        Self::check_page(&path)?;
+        // Only a notebook has syncs, so an outside place gets no address.
+        let root = self.repos.root(repo_id)?;
+        let fits = PastFiles::open(&root)?.fits(&place.id, &path)?;
+        let token = self.token(ArtifactGrant::Past {
+            repo_id: repo_id.to_string(),
+            id: place.id.clone(),
+            folder: path.parent(),
+            closed,
+        });
+        Ok((Self::url(&token, path.file_name()), fits))
+    }
+
     // The address of a page for its library picture, which never loads external content.
     pub fn preview_url(&self, repo_id: &str, path: &RepoPath) -> Result<String, anyhow::Error> {
         self.folder_url(repo_id, path, true)
@@ -94,15 +146,7 @@ impl ArtifactProtocol {
         path: &RepoPath,
         closed: bool,
     ) -> Result<String, anyhow::Error> {
-        if path.as_str().split('/').any(|part| part.starts_with('.')) {
-            anyhow::bail!("a page in a hidden folder does not run");
-        }
-        if !matches!(
-            ArtifactKind::of(path.file_name()),
-            Some((ArtifactKind::Page, _))
-        ) {
-            anyhow::bail!("the file is not a page");
-        }
+        Self::check_page(path)?;
         // A page reads the files below its folder, so it must not reach all of these.
         if OutsideBoard::is_outside(repo_id)
             && self.repos.outside().is_wide(&self.repos.place(repo_id)?)
@@ -138,6 +182,19 @@ impl ArtifactProtocol {
         Ok(Self::url(&token, Self::COPY_PAGE))
     }
 
+    fn check_page(path: &RepoPath) -> Result<(), anyhow::Error> {
+        if path.as_str().split('/').any(|part| part.starts_with('.')) {
+            anyhow::bail!("a page in a hidden folder does not run");
+        }
+        if !matches!(
+            ArtifactKind::of(path.file_name()),
+            Some((ArtifactKind::Page, _))
+        ) {
+            anyhow::bail!("the file is not a page");
+        }
+        Ok(())
+    }
+
     fn check_image(path: &RepoPath) -> Result<(), anyhow::Error> {
         if !matches!(
             ArtifactKind::of(path.file_name()),
@@ -168,12 +225,20 @@ impl ArtifactProtocol {
                 closed,
             } => {
                 let (file, name) = self.below(&repo_id, folder.as_ref(), &parts)?;
-                let policy = ArtifactGuard::page_policy(
-                    &format!("{}/{token}/", ArtifactGuard::origin()),
-                    !closed && !self.held.load(Ordering::SeqCst) && self.repos.external_content(),
-                );
-                Some(Self::send(&file, &name, &policy))
+                Some(Self::send(&file, &name, &self.page_policy(token, closed)))
             }
+            ArtifactGrant::Past {
+                repo_id,
+                id,
+                folder,
+                closed,
+            } => self.past(
+                &repo_id,
+                &id,
+                folder.as_ref(),
+                &parts,
+                &self.page_policy(token, closed),
+            ),
             ArtifactGrant::File { repo_id, path } => self.image(&repo_id, path, &parts),
             ArtifactGrant::Copy { repo_id, path } => {
                 if parts == [Self::COPY_PAGE] {
@@ -182,6 +247,42 @@ impl ArtifactProtocol {
                 self.image(&repo_id, path, &parts)
             }
         }
+    }
+
+    // The policy of a page and of its files, which follows the setting of now.
+    fn page_policy(&self, token: &str, closed: bool) -> String {
+        ArtifactGuard::page_policy(
+            &format!("{}/{token}/", ArtifactGuard::origin()),
+            !closed && !self.held.load(Ordering::SeqCst) && self.repos.external_content(),
+        )
+    }
+
+    // A file of an old page, by the same rules for names as a file of a page of now.
+    fn past(
+        &self,
+        repo_id: &str,
+        id: &str,
+        folder: Option<&RepoPath>,
+        parts: &[String],
+        policy: &str,
+    ) -> Option<Response<Vec<u8>>> {
+        if parts.iter().any(|part| part.starts_with('.')) {
+            return None;
+        }
+        let relative = parts.join("/");
+        let path = match folder {
+            Some(folder) => {
+                RepoPath::new(&format!("{folder}/{relative}", folder = folder.as_str()))
+            }
+            None => RepoPath::new(&relative),
+        }
+        .ok()?;
+        let (kind, mime) = ArtifactKind::of(path.file_name())?;
+        let root = self.repos.root(repo_id).ok()?;
+        Some(match PastFiles::open(&root).ok()?.file(id, &path).ok()? {
+            Some(body) => Self::given(kind, mime, policy, body),
+            None => Self::refused(StatusCode::PAYLOAD_TOO_LARGE),
+        })
     }
 
     // The one image of a grant, under its own name only.
@@ -342,6 +443,16 @@ impl ArtifactProtocol {
         {
             return Self::refused(StatusCode::NOT_FOUND);
         }
+        Self::given(kind, mime, policy, body)
+    }
+
+    // The answer that holds a file.
+    fn given(
+        kind: ArtifactKind,
+        mime: &'static str,
+        policy: &str,
+        body: Vec<u8>,
+    ) -> Response<Vec<u8>> {
         let mut response = Self::response(StatusCode::OK, policy, body);
         let headers = response.headers_mut();
         headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(mime));

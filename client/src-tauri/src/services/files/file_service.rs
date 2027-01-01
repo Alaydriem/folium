@@ -128,12 +128,21 @@ impl FileService {
         request: MergeRequest,
     ) -> Result<MergeOutcome, anyhow::Error> {
         let path = request.path.to_string();
-        let (outcome, wrote) = self
+        let (outcome, wrote, taken_in) = self
             .write_in_place(repo_id, move |repo| {
                 Self::refuse_outside_other(&repo, &request.path)?;
-                DocumentStore::new(repo).merge(&request)
+                // Before the write, which puts the file into the snapshot.
+                let changed = repo.changed_by_another(&request.path);
+                let (outcome, wrote) = DocumentStore::new(repo).merge(&request)?;
+                // With a conflict the note keeps only the typed text.
+                let taken_in = changed && wrote && outcome.kept_beside.is_none();
+                Ok((outcome, wrote, taken_in))
             })
             .await?;
+        // The watcher will not see this change any more, and it must come before the save.
+        if taken_in {
+            self.publish(repo_id, vec![path.clone()], ChangeSource::Outside);
+        }
         let mut paths: Vec<String> = wrote.then_some(path).into_iter().collect();
         paths.extend(outcome.kept_beside.clone());
         if !paths.is_empty() {

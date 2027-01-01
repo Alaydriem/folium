@@ -13,6 +13,7 @@ use folium_lib::credentials::TokenStore;
 use folium_lib::events::EventBus;
 use folium_lib::host::{MemoryHost, SyncHostType};
 use folium_lib::services::files::FileService;
+use folium_lib::services::read_notes::ReadNotes;
 use folium_lib::services::repos::RepoService;
 use folium_lib::services::sync::{SyncEngine, Unsent};
 use folium_lib::services::trash::TrashService;
@@ -24,6 +25,7 @@ pub struct EngineApp {
     pub repos: Arc<RepoService>,
     pub trash: Arc<TrashService>,
     pub files: Arc<FileService>,
+    pub read_notes: Arc<ReadNotes>,
     pub engine: Arc<SyncEngine>,
     pub shutdown: CancellationToken,
     pub tokens: Arc<TokenStore>,
@@ -80,6 +82,7 @@ impl EngineApp {
             repos: core.repos.clone(),
             trash: core.trash.clone(),
             files: core.files.clone(),
+            read_notes: core.read_notes.clone(),
             engine: core.sync.clone(),
             shutdown: core.shutdown.clone(),
             tokens: core.tokens.clone(),
@@ -153,10 +156,19 @@ impl EngineApp {
     }
 
     pub fn tell_saved(events: &EventBus, path: &str) {
+        Self::tell(events, path, ChangeSource::Saved);
+    }
+
+    // As the watcher does it for a write of another program.
+    pub fn tell_outside(events: &EventBus, path: &str) {
+        Self::tell(events, path, ChangeSource::Outside);
+    }
+
+    fn tell(events: &EventBus, path: &str, source: ChangeSource) {
         events.publish(AppEvent::RepoChanged(RepoChanged {
             repo_id: Self::REPO.to_string(),
             paths: vec![path.to_string()],
-            source: ChangeSource::Saved,
+            source,
         }));
     }
 

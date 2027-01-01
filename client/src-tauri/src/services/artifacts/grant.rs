@@ -10,6 +10,14 @@ pub enum ArtifactGrant {
         // Never loads external content, whatever the setting says.
         closed: bool,
     },
+    // The files of a folder as one sync of a notebook holds them.
+    Past {
+        repo_id: String,
+        // The id of the sync.
+        id: String,
+        folder: Option<RepoPath>,
+        closed: bool,
+    },
     // One image that a note shows.
     File {
         repo_id: String,

@@ -88,7 +88,10 @@ export class SplitTouchFlow {
     // The note, then the page, which hears the finger only in its own frame.
     async presses(s, finger) {
         for (const name of ["Welcome", "Clock", "Welcome", "Clock"]) {
-            await this.tap(s, finger, await this.sideOf(s, name));
+            const side = await this.sideOf(s, name);
+            // Not the middle of the note: a link can be there, and where depends on the date.
+            const heading = side.getByText("Garden journal", { exact: true });
+            await this.tap(s, finger, name === "Welcome" ? heading : side);
             await s.until(
                 `${name} in use`,
                 async () => (await this.tab(s, name).getAttribute("aria-selected")) === "true",

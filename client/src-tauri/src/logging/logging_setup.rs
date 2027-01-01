@@ -4,6 +4,7 @@ use parking_lot::Mutex;
 use tauri_plugin_curia::curia;
 
 use super::{HumanFormatter, JsonFormatter, LogSinkType};
+use crate::services::reports::ErrorSink;
 
 // A process has one logger, and a second one cannot take its place.
 static INSTALLED: Mutex<bool> = Mutex::new(false);
@@ -29,10 +30,13 @@ impl LoggingSetup {
             return Ok(());
         }
 
-        let mut sinks = vec![LogSinkType::Console(tauri_plugin_curia::ConsoleSink::new(
-            Self::level(),
-            HumanFormatter::new().formatter(),
-        ))];
+        let mut sinks = vec![
+            LogSinkType::Console(tauri_plugin_curia::ConsoleSink::new(
+                Self::level(),
+                HumanFormatter::new().formatter(),
+            )),
+            LogSinkType::Errors(ErrorSink::new()),
+        ];
 
         // An unwritable log directory degrades to the console only.
         let file_error = match self.file_sink() {

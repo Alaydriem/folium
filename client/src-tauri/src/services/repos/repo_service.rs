@@ -942,6 +942,11 @@ impl RepoService {
     }
 
     pub async fn app_settings(&self) -> Result<AppSettings, anyhow::Error> {
+        self.saved_settings()
+    }
+
+    // For a caller that runs before the async runtime is in use.
+    pub fn saved_settings(&self) -> Result<AppSettings, anyhow::Error> {
         Ok(self.load(Self::SETTINGS)?.unwrap_or_else(|| AppSettings {
             device_name: tauri_plugin_os::hostname(),
             ..AppSettings::default()

@@ -9,6 +9,7 @@
     import Glyph from "../look/parts/Glyph.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
     import ArtifactScreen from "../screens/ArtifactScreen.svelte";
+    import ChangeScreen from "../screens/ChangeScreen.svelte";
     import CodeScreen from "../screens/CodeScreen.svelte";
     import GraphScreen from "../screens/GraphScreen.svelte";
     import HistoryScreen from "../screens/HistoryScreen.svelte";
@@ -36,8 +37,8 @@
         // `active`.
         shown?: boolean;
     }
-    // The window keys this by tab, kind, repo and path, so none of these changes while it lives.
-    // The `set` of the target can change.
+    // The window keys this by all of the target but its `set`, which is the one that can change
+    // while it lives.
     let { tabId, target, active, shown: onScreen = active }: Props = $props();
 
     type ScreenProps = {
@@ -46,6 +47,8 @@
         active: boolean;
         shown: boolean;
         set?: string;
+        entry?: string;
+        side?: "before" | "after";
     };
     const screens: Record<TabKind, Component<ScreenProps>> = {
         note: NoteScreen,
@@ -60,6 +63,7 @@
         repos: ReposScreen,
         history: HistoryScreen,
         versions: VersionsScreen,
+        change: ChangeScreen,
     };
 
     const services = ShellContext.use();
@@ -119,7 +123,8 @@
     const missing = $derived(!!repo?.missing && !(ofAll && $repos.length > 1));
     // These have their Back arrow in their screen, which does not show when the file is gone.
     const lost = $derived(
-        ["code", "artifact", "image", "set", "versions"].includes(target.kind) && (gone || missing),
+        ["code", "artifact", "image", "set", "versions", "change"].includes(target.kind) &&
+            (gone || missing),
     );
 
     // A screen that was shown stays, hidden, so that unsaved work is not lost with the file.
@@ -173,6 +178,8 @@
                 repoId={target.repoId}
                 path={target.path ?? ""}
                 set={target.set}
+                entry={target.entry}
+                side={target.side}
                 {active}
                 shown={onScreen}
             />

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use common::structs::RepoPath;
 
-use super::{DiskState, PathGuard, Snapshot};
+use super::{DiskState, PathGuard, Snapshot, Stamp};
 
 // One repo while an operation works on it.
 pub struct OpenRepo {
@@ -15,6 +15,24 @@ pub struct OpenRepo {
 impl OpenRepo {
     pub fn new(id: String, guard: PathGuard, disk: Arc<DiskState>) -> Self {
         Self { id, guard, disk }
+    }
+
+    // Whether the file on disk is not the one that the snapshot holds, which has all writes of
+    // Folium. The caller holds the write lock of the repo.
+    pub fn changed_by_another(&self, path: &RepoPath) -> bool {
+        let Ok(metadata) = path.to_path(self.guard.root()).symlink_metadata() else {
+            return false;
+        };
+        // A snapshot holds no link.
+        if metadata.is_symlink() {
+            return false;
+        }
+        let now = Stamp::of(&metadata);
+        let snapshots = self.disk.lock();
+        snapshots
+            .get(&self.id)
+            .and_then(|snapshot| snapshot.stamp(path))
+            .is_some_and(|known| *known != now)
     }
 
     // Runs a write and takes what it wrote into the snapshot. The caller holds the write lock of

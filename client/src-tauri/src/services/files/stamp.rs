@@ -24,6 +24,13 @@ impl Stamp {
         }
     }
 
+    // None for a folder, and where the system tells no time.
+    pub fn file(&self) -> Option<(u64, SystemTime)> {
+        self.modified
+            .filter(|_| !self.folder)
+            .map(|modified| (self.size, modified))
+    }
+
     pub fn millis(metadata: &Metadata) -> u64 {
         metadata
             .modified()

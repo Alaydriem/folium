@@ -3,6 +3,7 @@ use std::sync::Arc;
 use common::structs::{Link, NoteLinks};
 use folium_lib::services::artifacts::ArtifactStorage;
 use folium_lib::services::links::LinkService;
+use folium_lib::services::read_notes::ReadNotes;
 
 use crate::services::files::fixture::Fixture;
 
@@ -30,6 +31,12 @@ impl LinksFixture {
             base.shutdown.clone(),
             storage.clone(),
             base.data.clone(),
+            ReadNotes::new_shared(
+                base.repos.clone(),
+                base.events.clone(),
+                base.data.clone(),
+                base.shutdown.clone(),
+            ),
         );
         Self {
             base,

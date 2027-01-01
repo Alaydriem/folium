@@ -4,6 +4,7 @@ use std::path::Path;
 
 use common::request::AddRepo;
 use common::structs::{AppEvent, AppSettings, RepoColor};
+use folium_lib::services::reports::Installation;
 
 use super::moved_app::MovedApp;
 use crate::services::files::fixture::Fixture;
@@ -110,6 +111,8 @@ async fn app_settings_are_kept() {
         trusted_folders: Vec::new(),
         author_name: Some("A".to_string()),
         author_email: None,
+        crash_reports: false,
+        usage_data: Some(true),
     };
 
     fixture
@@ -135,6 +138,41 @@ async fn folium_keeps_running_and_does_not_start_by_itself_unless_told() {
     let read = fixture.repos.app_settings().await.unwrap();
     assert!(read.keep_running);
     assert!(!read.start_with_system);
+}
+
+#[tokio::test]
+async fn settings_of_an_older_version_send_crashes_and_no_usage() {
+    let fixture = Fixture::new();
+    let fresh = fixture.repos.app_settings().await.unwrap();
+    assert!(fresh.crash_reports);
+    assert_eq!(fresh.usage_data, None);
+
+    let old = r#"{"device_name":"Desk","show_marks":false,"author_name":null,"author_email":null}"#;
+    fs::write(fixture.data.join("settings.json"), old).unwrap();
+
+    let read = fixture.repos.app_settings().await.unwrap();
+    assert!(read.crash_reports);
+    assert_eq!(read.usage_data, None);
+}
+
+// A new phone is asked again and gets an ID of its own.
+#[tokio::test]
+async fn the_backup_holds_neither_choice_nor_id() {
+    let fixture = Fixture::new();
+    fixture.repos.back_up(true);
+    let id = Installation::new(fixture.data.clone()).id();
+    let settings = AppSettings {
+        crash_reports: false,
+        usage_data: Some(true),
+        ..AppSettings::default()
+    };
+
+    fixture.repos.set_app_settings(settings).await.unwrap();
+
+    let backup = fs::read_to_string(fixture.data.join("backup").join("folium.json")).unwrap();
+    for kept_out in ["crash_reports", "usage_data", &id] {
+        assert!(!backup.contains(kept_out), "{kept_out}: {backup}");
+    }
 }
 
 #[tokio::test]

@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use common::errors::SyncError;
 use common::structs::sync::backend::{
-    Author, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges, LockState,
-    MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag, VersionContents,
+    Author, ChangeContents, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges,
+    LockState, MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag,
+    VersionContents,
 };
 use common::structs::{
     GitIdentity, HiddenGroup, HistoryEntry, NoteVersions, RepoPath, VersionPlace,
@@ -170,11 +171,17 @@ impl SyncBackend for GitBackend {
         Ok(result)
     }
 
-    fn commit(&mut self, message: &str, device: &str) -> Result<Option<String>, SyncError> {
+    fn commit(
+        &mut self,
+        message: &str,
+        device: &str,
+        outside: &[String],
+    ) -> Result<Option<String>, SyncError> {
         RepoProbe::ready(&self.repo)?;
         let snapshot = self.snapshot.take().ok_or(SyncError::NotScanned)?;
         LongPaths::prepare(&self.repo)?;
-        Committer::commit(&self.repo, &snapshot, message, device, self.author.as_ref())
+        let author = self.author.as_ref();
+        Committer::commit(&self.repo, &snapshot, message, device, outside, author)
     }
 
     fn fetch(&mut self) -> Result<(), SyncError> {
@@ -273,10 +280,22 @@ impl SyncBackend for GitBackend {
         VersionReader::contents(&self.repo, path, id, since)
     }
 
+    fn change_contents(&self, id: &str, path: &RepoPath) -> Result<ChangeContents, SyncError> {
+        HistoryReader::change(&self.repo, id, path)
+    }
+
     fn file_at(&self, id: &str, path: &RepoPath) -> Result<Vec<u8>, SyncError> {
         // It stages the file inside .git.
         LongPaths::prepare(&self.repo)?;
         HistoryReader::file_at(&self.repo, id, path)
+    }
+
+    fn blob_at(&self, id: &str, path: &RepoPath, limit: u64) -> Result<Option<Vec<u8>>, SyncError> {
+        HistoryReader::blob_at(&self.repo, id, path, limit)
+    }
+
+    fn blob_size_at(&self, id: &str, path: &RepoPath) -> Result<u64, SyncError> {
+        HistoryReader::blob_size_at(&self.repo, id, path)
     }
 
     fn hidden(&self) -> Result<Vec<HiddenGroup>, SyncError> {

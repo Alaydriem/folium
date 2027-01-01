@@ -35,6 +35,11 @@ export class NoteLeave {
         return () => void this.screens.delete(screen);
     }
 
+    /** Whether another screen than this one shows the note. */
+    elsewhere(screen: object, repoId: string, path: string): boolean {
+        return this.shownElsewhere(screen, NoteLeave.key(repoId, path));
+    }
+
     moved(repoId: string, from: string, to: string): void {
         const note = this.changes.get(NoteLeave.key(repoId, from));
         if (!note || from === to) return;

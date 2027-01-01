@@ -578,7 +578,7 @@
                         onfocusincapture={() => tabbed && choose(tab.id)}
                     >
                         {#if at}
-                            {#key `${at.kind}\n${at.repoId}\n${at.path ?? ""}`}
+                            {#key [at.kind, at.repoId, at.path, at.entry, at.side].join("\n")}
                                 <ScreenHost
                                     tabId={tab.id}
                                     target={at}

@@ -13,6 +13,7 @@ use super::checkout_journal::CheckoutJournal;
 use super::conflict_namer::ConflictNamer;
 use super::content_check::ContentCheck;
 use super::failure::Failure;
+use super::outside_reader::OutsideReader;
 use super::repo_probe::RepoProbe;
 use super::tree_entries::TreeEntries;
 use super::workdir::Workdir;
@@ -70,6 +71,7 @@ impl<'r> Checkout<'r> {
             .entries
             .retain(|entry| files.get(&entry.path).map(|(_, id)| id.to_string()) == entry.new);
         curia::warn!("finishing a merge that stopped", { count: journal.entries.len() });
+        report.outside.extend(journal.outside.iter().cloned());
         self.apply(&journal, report)
     }
 
@@ -175,8 +177,8 @@ impl<'r> Checkout<'r> {
 
         let mut waiting = Vec::new();
         for entry in &removals {
-            if let Err(e) = self.delete(entry, report) {
-                Self::wait(&mut waiting, entry, &e);
+            if self.delete(entry, report).is_err() {
+                Self::wait(&mut waiting, entry);
             }
         }
         let mut left: Vec<&CheckoutEntry> = rules.iter().chain(&others).copied().collect();
@@ -188,7 +190,7 @@ impl<'r> Checkout<'r> {
                     // A second version was made: a retry must not make another.
                     Ok(true) => self.save_left(journal, &waiting, &left)?,
                     Ok(false) => {}
-                    Err(e) => Self::wait(&mut waiting, entry, &e),
+                    Err(_) => Self::wait(&mut waiting, entry),
                 }
             }
             self.save_left(journal, &waiting, &left)?;
@@ -199,14 +201,13 @@ impl<'r> Checkout<'r> {
                 reason: SkipReason::NotWritten,
             });
         }
+        OutsideReader::fill(self.repo, &mut report.outside);
         Ok(waiting)
     }
 
-    fn wait(waiting: &mut Vec<CheckoutEntry>, entry: &CheckoutEntry, error: &SyncError) {
-        curia::warn!("a merged file waits to be written", {
-            path: entry.path.clone(),
-            error: error.to_string()
-        });
+    fn wait(waiting: &mut Vec<CheckoutEntry>, entry: &CheckoutEntry) {
+        // No field: the text of the error holds the path of the file.
+        curia::warn!("a merged file waits to be written");
         waiting.push(entry.clone());
     }
 
@@ -325,6 +326,13 @@ impl<'r> Checkout<'r> {
                 .holds(&entry.path, &bytes, entry.new.as_deref())?
         {
             self.keep_both(journal, entry, &bytes, content, report)?;
+            // The file holds words of this device, which the text from before lacks.
+            for change in &mut report.outside {
+                if change.path.as_str() == entry.path {
+                    change.before = None;
+                    change.before_text = None;
+                }
+            }
             return Ok(true);
         }
         Ok(false)

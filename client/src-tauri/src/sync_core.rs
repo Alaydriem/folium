@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use common::structs::sync::backend::StopFlag;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -8,8 +9,9 @@ use crate::credentials::TokenStore;
 use crate::events::EventBus;
 use crate::host::SyncHostType;
 use crate::services::files::FileService;
+use crate::services::read_notes::ReadNotes;
 use crate::services::repos::RepoService;
-use crate::services::sync::{RepoProvisioner, SyncEngine};
+use crate::services::sync::{RepoProvisioner, RunAnswer, SyncEngine};
 use crate::services::trash::TrashService;
 
 // The core of this process, once something needed it.
@@ -23,6 +25,7 @@ pub struct SyncCore {
     pub repos: Arc<RepoService>,
     pub trash: Arc<TrashService>,
     pub files: Arc<FileService>,
+    pub read_notes: Arc<ReadNotes>,
     pub sync: Arc<SyncEngine>,
     pub host: Arc<SyncHostType>,
     pub shutdown: CancellationToken,
@@ -46,11 +49,20 @@ impl SyncCore {
             events.clone(),
             shutdown.child_token(),
         );
+        let read_notes = ReadNotes::new_shared(
+            repos.clone(),
+            events.clone(),
+            paths.data_dir.clone(),
+            shutdown.child_token(),
+        );
+        // At once, so a run with no window keeps the copies right too.
+        read_notes.listen();
         let sync = SyncEngine::new_shared(
             paths.clone(),
             repos.clone(),
             files.clone(),
             trash.clone(),
+            read_notes.clone(),
             provisioner,
             tokens.clone(),
             events.clone(),
@@ -64,10 +76,19 @@ impl SyncCore {
             repos,
             trash,
             files,
+            read_notes,
             sync,
             host,
             shutdown,
         }
+    }
+
+    // A run with no window.
+    pub async fn run_waiting(&self, stop: StopFlag) -> RunAnswer {
+        let answer = self.sync.run_waiting(stop).await;
+        // The system can freeze the process as soon as the run ends.
+        self.read_notes.settle().await;
+        answer
     }
 
     // A process has one core, because the locks of the repos are in it. The first caller makes

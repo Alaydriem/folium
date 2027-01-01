@@ -5,6 +5,7 @@ mod lens;
 mod listing;
 mod outside_pages;
 mod page_title;
+mod past_page;
 mod preview;
 mod preview_ahead;
 mod preview_capture;

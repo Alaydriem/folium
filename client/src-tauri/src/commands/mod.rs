@@ -5,6 +5,7 @@ pub(crate) mod graph;
 pub(crate) mod link;
 pub(crate) mod look;
 pub(crate) mod outside;
+pub(crate) mod read_note;
 pub(crate) mod relay;
 pub(crate) mod remote_image;
 pub(crate) mod repo;

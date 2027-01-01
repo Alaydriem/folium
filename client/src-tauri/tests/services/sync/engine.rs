@@ -5,7 +5,8 @@ use std::{fs, thread};
 
 use common::request::AddRepo;
 use common::structs::{
-    AppEvent, ChangeSource, ConflictAnswer, DeletionAnswer, RepoChanged, RepoPath, SyncState,
+    AppEvent, ChangeSource, ConflictAnswer, DeletionAnswer, NoteChange, RepoChanged, RepoPath,
+    SyncState, TextChange,
 };
 use git2::ConfigLevel;
 
@@ -770,4 +771,239 @@ async fn keep_brings_back_what_another_program_removed_and_committed() {
         .pc
         .git(&["merge-base", "--is-ancestor", &theirs, "HEAD"]);
     assert_eq!(world.pc.status(), "");
+}
+
+#[tokio::test]
+async fn text_saved_in_folium_gives_no_mark_on_the_other_device() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("a.md", b"first\n")]);
+    let pc = world.app();
+    let phone = EngineApp::new(&sandbox.path().join("phone-app"), &world.phone.root, |_| {});
+    let note = RepoPath::new("a.md").unwrap();
+    let read = phone.read_notes.opened(EngineApp::REPO, note.clone()).await;
+    assert_eq!(read.unwrap(), None);
+
+    world.pc.write("a.md", "typed\n");
+    EngineApp::tell_saved(&pc.events, "a.md");
+    EngineApp::idle(&pc.sync().await);
+    EngineApp::idle(&phone.sync().await);
+    phone.read_notes.settle().await;
+
+    assert_eq!(world.phone.text("a.md"), "typed\n");
+    let mark = phone.read_notes.opened(EngineApp::REPO, note).await;
+    assert_eq!(mark.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_file_of_another_program_gives_a_mark_on_the_other_device() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("a.md", b"first\n")]);
+    let pc = world.app();
+    let phone = EngineApp::new(&sandbox.path().join("phone-app"), &world.phone.root, |_| {});
+    let note = RepoPath::new("a.md").unwrap();
+    let read = phone.read_notes.opened(EngineApp::REPO, note.clone()).await;
+    assert_eq!(read.unwrap(), None);
+
+    world.pc.write("a.md", "from an agent\n");
+    EngineApp::tell_outside(&pc.events, "a.md");
+    EngineApp::idle(&pc.sync().await);
+    EngineApp::idle(&phone.sync().await);
+    phone.read_notes.settle().await;
+
+    let seconds = world.pc.git(&["log", "-1", "--format=%ct"]);
+    let at_ms = seconds.trim().parse::<u64>().unwrap() * 1000;
+    let mark = phone.read_notes.opened(EngineApp::REPO, note).await;
+    assert_eq!(mark.unwrap(), Some(NoteChange { at_ms }));
+    assert!(pc.read_notes.uncommitted(EngineApp::REPO).await.is_empty());
+}
+
+#[tokio::test]
+async fn only_a_file_that_no_commit_could_take_keeps_its_mark() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(
+        &sandbox,
+        &[
+            (".gitattributes", b"*.bin filter=lfs\n"),
+            ("big.bin", b"one\n"),
+            ("page.html", b"<p>one</p>\n"),
+        ],
+    );
+    let app = world.app();
+    world.pc.write("big.bin", "two\n");
+    EngineApp::tell_outside(&app.events, "big.bin");
+    // Written, and then back to what the last commit holds.
+    EngineApp::tell_outside(&app.events, "page.html");
+
+    EngineApp::idle(&app.sync().await);
+
+    let waiting = app.read_notes.uncommitted(EngineApp::REPO).await;
+    assert_eq!(waiting, ["big.bin"]);
+}
+
+#[tokio::test]
+async fn a_commit_that_fails_keeps_the_marks() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("a.md", b"a\n")]);
+    let app = world.app();
+    fs::write(
+        sandbox.path().join("home/.gitconfig"),
+        "[core]\n\tautocrlf = false\n",
+    )
+    .unwrap();
+    world.pc.write("a.md", "changed\n");
+    EngineApp::tell_outside(&app.events, "a.md");
+
+    app.sync().await;
+
+    let waiting = app.read_notes.uncommitted(EngineApp::REPO).await;
+    assert_eq!(waiting, ["a.md"]);
+}
+
+// A PC and a phone that both hold `a.md`, which the phone has read.
+struct Typing<'a> {
+    world: World<'a>,
+    pc: EngineApp,
+    phone: EngineApp,
+}
+
+impl<'a> Typing<'a> {
+    const FIRST: &'static str = "first\n\nmiddle\n\nlast\n";
+    const TYPED: &'static str = "first\n\nmiddle\n\nlast, typed on the PC\n";
+
+    // The PC then saved typed words and synced them.
+    async fn new(sandbox: &'a Sandbox) -> Self {
+        let world = World::new(sandbox, &[("a.md", Self::FIRST.as_bytes())]);
+        let pc = world.app();
+        let phone = EngineApp::new(&sandbox.path().join("phone-app"), &world.phone.root, |_| {});
+        let read = phone.read_notes.opened(EngineApp::REPO, Self::note()).await;
+        assert_eq!(read.unwrap(), None);
+        world.pc.write("a.md", Self::TYPED);
+        EngineApp::tell_saved(&pc.events, "a.md");
+        EngineApp::idle(&pc.sync().await);
+        Self { world, pc, phone }
+    }
+
+    fn note() -> RepoPath {
+        RepoPath::new("a.md").unwrap()
+    }
+
+    async fn agent_writes(&self, text: &str) {
+        self.world.pc.write("a.md", text);
+        EngineApp::tell_outside(&self.pc.events, "a.md");
+        EngineApp::idle(&self.pc.sync().await);
+    }
+
+    async fn kept(&self) -> String {
+        let copy = self
+            .phone
+            .read_notes
+            .text(EngineApp::REPO, Self::note())
+            .await;
+        String::from_utf8(copy.unwrap().unwrap()).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn typed_text_of_an_earlier_sync_is_not_in_the_change() {
+    let sandbox = Sandbox::new(false);
+    let typing = Typing::new(&sandbox).await;
+    let agent = "first, by an agent\n\nmiddle\n\nlast, typed on the PC\n";
+    typing.agent_writes(agent).await;
+
+    EngineApp::idle(&typing.phone.sync().await);
+    typing.phone.read_notes.settle().await;
+
+    assert_eq!(typing.kept().await, Typing::TYPED);
+    let change = typing
+        .phone
+        .engine
+        .note_change_text(EngineApp::REPO, Typing::note())
+        .await
+        .unwrap();
+    let added: String = change
+        .parts
+        .iter()
+        .filter(|part| part.change != TextChange::Same)
+        .map(|part| part.text.as_str())
+        .collect();
+    assert!(added.contains("by an agent"), "{added}");
+    assert!(!added.contains("typed"), "{added}");
+}
+
+#[tokio::test]
+async fn words_of_this_device_that_are_not_synced_are_not_in_the_change() {
+    let sandbox = Sandbox::new(false);
+    let typing = Typing::new(&sandbox).await;
+    typing
+        .agent_writes("first\n\nmiddle, by an agent\n\nlast, typed on the PC\n")
+        .await;
+    let own = "first, typed on the phone\n\nmiddle\n\nlast\n";
+    typing.world.phone.write("a.md", own);
+    EngineApp::tell_saved(&typing.phone.events, "a.md");
+
+    EngineApp::idle(&typing.phone.sync().await);
+    typing.phone.read_notes.settle().await;
+
+    assert_eq!(
+        typing.world.phone.text("a.md"),
+        "first, typed on the phone\n\nmiddle, by an agent\n\nlast, typed on the PC\n"
+    );
+    assert_eq!(typing.kept().await, own);
+}
+
+#[tokio::test]
+async fn a_change_that_was_taken_back_is_not_named() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("a.md", b"first\n")]);
+    let app = world.app();
+    let note = RepoPath::new("a.md").unwrap();
+    app.read_notes
+        .opened(EngineApp::REPO, note.clone())
+        .await
+        .unwrap();
+    world.pc.write("a.md", "by an agent\n");
+    EngineApp::tell_outside(&app.events, "a.md");
+    app.read_notes.settle().await;
+
+    app.engine
+        .bring_back_read_text(EngineApp::REPO, note)
+        .await
+        .unwrap();
+    world.pc.write("a.md", "first\ntyped\n");
+    EngineApp::tell_saved(&app.events, "a.md");
+    EngineApp::idle(&app.sync().await);
+
+    let message = world.pc.git(&["log", "-1", "--format=%B"]);
+    assert!(message.contains("Folium-Device:"), "{message}");
+    assert!(!message.contains("Folium-Outside:"), "{message}");
+}
+
+#[tokio::test]
+async fn an_undo_of_the_bring_back_names_the_file_again() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("a.md", b"first\n")]);
+    let app = world.app();
+    let note = RepoPath::new("a.md").unwrap();
+    app.read_notes
+        .opened(EngineApp::REPO, note.clone())
+        .await
+        .unwrap();
+    world.pc.write("a.md", "by an agent\n");
+    EngineApp::tell_outside(&app.events, "a.md");
+    app.read_notes.settle().await;
+
+    let back = app
+        .engine
+        .bring_back_read_text(EngineApp::REPO, note.clone())
+        .await
+        .unwrap();
+    assert!(app.read_notes.uncommitted(EngineApp::REPO).await.is_empty());
+    let undone = app
+        .engine
+        .undo_read_text(EngineApp::REPO, note, back.version, back.trash_id.unwrap())
+        .await
+        .unwrap();
+
+    assert!(undone);
+    assert_eq!(app.read_notes.uncommitted(EngineApp::REPO).await, ["a.md"]);
 }

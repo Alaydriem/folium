@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use common::response::ArtifactAccess;
-use common::structs::{ArtifactItem, RepoPath};
+use common::structs::{ArtifactItem, RepoPath, VersionPlace};
 use tauri::State;
 
 use crate::app_state::AppState;
@@ -40,6 +40,32 @@ pub(crate) async fn artifact_access(
     state
         .artifacts
         .access(&repo_id, path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn past_page(
+    repo_id: String,
+    place: VersionPlace,
+    state: State<'_, AppState>,
+) -> Result<ArtifactAccess, String> {
+    state
+        .artifacts
+        .past_access(&repo_id, place)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn past_picture(
+    repo_id: String,
+    place: VersionPlace,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    state
+        .artifacts
+        .past_picture(&repo_id, place)
         .await
         .map_err(|e| e.to_string())
 }

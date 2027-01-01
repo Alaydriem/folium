@@ -1,10 +1,12 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use common::errors::SyncError;
 use common::structs::sync::backend::Author;
-use git2::{Commit, ConfigLevel, DiffFindOptions, Repository, Signature};
+use git2::{Commit, ConfigLevel, Delta, DiffFindOptions, Repository, Signature};
 
 use super::failure::Failure;
+use super::outside_lines::OutsideLines;
 use super::repo_probe::RepoProbe;
 use super::scan_snapshot::ScanSnapshot;
 use super::tree_entries::TreeEntries;
@@ -22,6 +24,7 @@ impl Committer {
         snapshot: &ScanSnapshot,
         message: &str,
         device: &str,
+        outside: &[String],
         author: Option<&Author>,
     ) -> Result<Option<String>, SyncError> {
         let workdir = Workdir::new(repo)?;
@@ -102,7 +105,18 @@ impl Committer {
         let subject = message
             .replace("{files}", &count)
             .replace("{device}", device);
-        let message = format!("{subject}\n\n{}\n", Self::device_line(device));
+        let outside: HashSet<&str> = outside.iter().map(String::as_str).collect();
+        let named: Vec<&str> = diff
+            .deltas()
+            .filter(|delta| delta.status() != Delta::Deleted)
+            .filter_map(|delta| delta.new_file().path()?.to_str())
+            .filter(|path| outside.contains(path))
+            .collect();
+        let message = format!(
+            "{subject}\n\n{}{}\n",
+            Self::device_line(device),
+            OutsideLines::write(&named)
+        );
         // The index first: if another program holds it, nothing has happened yet.
         index.write().map_err(Failure::git)?;
         let parents: Vec<&Commit<'_>> = parent.iter().collect();
@@ -146,6 +160,10 @@ impl Committer {
         // One line, whatever the name holds.
         let name: String = device.chars().filter(|c| !c.is_control()).collect();
         format!("{DEVICE_LINE} {name}")
+    }
+
+    pub fn is_device_line(line: &str) -> bool {
+        line.starts_with(DEVICE_LINE)
     }
 
     pub fn device_of(commit: &Commit<'_>) -> Option<String> {

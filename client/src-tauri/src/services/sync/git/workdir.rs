@@ -157,13 +157,19 @@ impl<'r> Workdir<'r> {
         for path in paths.iter().filter(|p| unique.insert(p.as_str())) {
             checkout.path(path.as_str());
         }
-        self.repo
+        let bytes = self
+            .repo
             .checkout_tree(tree.as_object(), Some(&mut checkout))
-            .map_err(Failure::git)?;
-        let bytes = paths
-            .iter()
-            .map(|path| fs::read(stage.join(path)).map_err(|e| Failure::io(format!("{path}: {e}"))))
-            .collect();
+            .map_err(Failure::git)
+            .and_then(|()| {
+                paths
+                    .iter()
+                    .map(|path| {
+                        fs::read(stage.join(path)).map_err(|e| Failure::io(format!("{path}: {e}")))
+                    })
+                    .collect()
+            });
+        // Also after a failure, which can leave a part of the files.
         self.clear(&stage)?;
         bytes
     }

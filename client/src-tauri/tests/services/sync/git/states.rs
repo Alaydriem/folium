@@ -19,7 +19,7 @@ fn a_lock_from_another_program_stops_every_write_and_stays() {
     pc.write(".git/index.lock", "");
 
     let busy = Err(SyncError::Busy(BusyState::IndexLocked));
-    assert_eq!(pc.backend.commit("Update", "PC"), busy);
+    assert_eq!(pc.backend.commit("Update", "PC", &[]), busy);
     assert_eq!(
         pc.try_merge().map(|_| ()),
         Err(SyncError::Busy(BusyState::IndexLocked))
@@ -47,7 +47,7 @@ fn a_merge_in_progress_is_left_alone() {
     );
     pc.scan();
     assert_eq!(
-        pc.backend.commit("Update", "PC"),
+        pc.backend.commit("Update", "PC", &[]),
         Err(SyncError::Busy(BusyState::Merge))
     );
     assert_eq!(pc.text("a.md"), "half merged\n");
@@ -72,7 +72,10 @@ fn a_detached_head_and_another_branch_are_reported() {
     pc.scan();
 
     assert_eq!(pc.backend.lock_state().expect("state").branch, None);
-    assert_eq!(pc.backend.commit("Update", "PC"), Err(SyncError::Detached));
+    assert_eq!(
+        pc.backend.commit("Update", "PC", &[]),
+        Err(SyncError::Detached)
+    );
 }
 
 #[test]
@@ -85,11 +88,16 @@ fn a_new_local_repo_commits_and_has_no_remote() {
     assert_eq!(state.branch.as_deref(), Some("main"));
     assert!(backend.history(10).expect("history").is_empty());
     backend.scan().expect("scan");
-    assert_eq!(backend.commit("Update", "PC"), Ok(None));
+    assert_eq!(backend.commit("Update", "PC", &[]), Ok(None));
     std::fs::write(root.join("a.md"), "a\n").expect("write");
     backend.scan().expect("scan");
 
-    assert!(backend.commit("Update", "PC").expect("commit").is_some());
+    assert!(
+        backend
+            .commit("Update", "PC", &[])
+            .expect("commit")
+            .is_some()
+    );
     backend.fetch().expect("fetch");
     assert_eq!(backend.incoming().expect("incoming").tip, None);
     let tip = backend.outgoing().expect("outgoing").tip.expect("a commit");
@@ -129,7 +137,7 @@ fn a_missing_author_is_asked_for() {
     pc.scan();
 
     assert_eq!(
-        pc.backend.commit("Update", "PC"),
+        pc.backend.commit("Update", "PC", &[]),
         Err(SyncError::AuthorMissing)
     );
     pc.backend.set_author(Some(Author {
@@ -137,7 +145,12 @@ fn a_missing_author_is_asked_for() {
         email: "asked@example.invalid".into(),
     }));
     pc.scan();
-    assert!(pc.backend.commit("Update", "PC").expect("commit").is_some());
+    assert!(
+        pc.backend
+            .commit("Update", "PC", &[])
+            .expect("commit")
+            .is_some()
+    );
 }
 
 #[test]

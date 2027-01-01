@@ -7,4 +7,8 @@ export interface TabTarget {
     path?: string;
     // The set that a file was opened from, whose files it steps through.
     set?: string;
+    // The sync whose change of the file a tab shows.
+    entry?: string;
+    // The old version of that change that is open. Without it the change itself shows.
+    side?: "before" | "after";
 }

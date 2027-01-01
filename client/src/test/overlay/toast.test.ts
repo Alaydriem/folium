@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Toast } from "../../js/app/overlay/Toast";
 
@@ -44,6 +45,26 @@ describe("toast", () => {
         expect(run).toHaveBeenCalledOnce();
         expect(shown()).not.toHaveClass("is-on");
         expect(shown().querySelector("button")).toBeNull();
+    });
+
+    // A focus that leaves a text can move the message before the press is let go.
+    it("leaves the focus where it is when its button is pressed, and takes the keys", async () => {
+        vi.useRealTimers();
+        const user = userEvent.setup();
+        const field = host.appendChild(document.createElement("input"));
+        const run = vi.fn();
+        field.focus();
+
+        toast.show("Brought back", { label: "Undo", run });
+        await user.click(shown().querySelector("button")!);
+        expect(run).toHaveBeenCalledOnce();
+        expect(document.activeElement).toBe(field);
+
+        toast.show("Brought back", { label: "Undo", run });
+        await user.tab();
+        expect(document.activeElement).toBe(shown().querySelector("button"));
+        await user.keyboard("{Enter}");
+        expect(run).toHaveBeenCalledTimes(2);
     });
 
     it("drops the action when it hides and for the next message", () => {

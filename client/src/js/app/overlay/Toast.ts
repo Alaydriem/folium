@@ -56,6 +56,9 @@ export class Toast {
         button.type = "button";
         button.className = "folium-toast-action";
         button.textContent = action.label;
+        // The focus stays in the text. A field that loses it can move the message before the
+        // press is let go, and the press then misses the button.
+        button.addEventListener("mousedown", (event) => event.preventDefault());
         button.addEventListener("click", () => {
             this.#hide();
             action.run();

@@ -17,16 +17,19 @@ import type {
     GraphLayout,
     GraphLayoutChange,
     HiddenGroup,
+    HistoryChange,
     HistoryEntry,
     LinkAnswer,
     LookData,
     MergeOutcome,
     MergeRequest,
+    NoteChange,
     NoteDates,
     NoteLinks,
     OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
+    OldTextBack,
     OpenedFile,
     OutsideInfo,
     VersionPlace,
@@ -392,6 +395,14 @@ export class Api {
         return invoke("sync_history", { repo_id: repoId });
     }
 
+    /**
+     * What one sync did to a file. `entryId` and `path` are those of the history. `before` is the
+     * version that `bringBackVersion` takes.
+     */
+    historyChange(repoId: string, entryId: string, path: string): Promise<HistoryChange> {
+        return invoke("history_change", { repo_id: repoId, entry_id: entryId, path });
+    }
+
     /** When the note was made and last changed, as git and the disk know it. */
     noteDates(repoId: string, path: string): Promise<NoteDates> {
         return invoke("note_dates", { repo_id: repoId, path });
@@ -460,6 +471,34 @@ export class Api {
         return invoke("note_left", { repo_id: repoId });
     }
 
+    /** The change of a note by another program since it was last read, or `null`. */
+    noteOpened(repoId: string, path: string): Promise<NoteChange | null> {
+        return invoke("note_opened", { repo_id: repoId, path });
+    }
+
+    /** The note was read as it is now. */
+    noteRead(repoId: string, path: string): Promise<void> {
+        return invoke("note_read", { repo_id: repoId, path });
+    }
+
+    /** The note on disk with the marks of what changed since it was last read. */
+    noteChangeText(repoId: string, path: string): Promise<VersionText> {
+        return invoke("note_change_text", { repo_id: repoId, path });
+    }
+
+    /**
+     * Writes the text that was last read as the note. The text that was replaced is in the trash.
+     * It rejects for a note with no change.
+     */
+    bringBackReadText(repoId: string, path: string): Promise<OldTextBack> {
+        return invoke("bring_back_read_text", { repo_id: repoId, path });
+    }
+
+    /** `false` when the note changed since it was brought back. Nothing changes then. */
+    undoReadText(repoId: string, path: string, version: string, trashId: string): Promise<boolean> {
+        return invoke("undo_read_text", { repo_id: repoId, path, version, trash_id: trashId });
+    }
+
     listArtifacts(repoId: string): Promise<ArtifactItem[]> {
         return invoke("list_artifacts", { repo_id: repoId });
     }
@@ -474,6 +513,16 @@ export class Api {
      */
     artifactPreview(repoId: string, path: string): Promise<string | null> {
         return invoke("artifact_preview", { repo_id: repoId, path });
+    }
+
+    /** As `artifactAccess`, for a page of a notebook as one sync holds it. */
+    pastPage(repoId: string, place: VersionPlace): Promise<ArtifactAccess> {
+        return invoke("past_page", { repo_id: repoId, place });
+    }
+
+    /** The address of the picture of such a page. `null` when no picture can be made. */
+    pastPicture(repoId: string, place: VersionPlace): Promise<string | null> {
+        return invoke("past_picture", { repo_id: repoId, place });
     }
 
     /** Whether the window must be made again to follow the external content setting. */

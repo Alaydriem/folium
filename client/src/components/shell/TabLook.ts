@@ -12,6 +12,7 @@ export class TabLook {
         repos: ["Settings", "settings"],
         history: ["Sync history", "clock"],
         versions: [null, "clock"],
+        change: ["Sync history", "clock"],
     };
 
     static label(target: TabTarget | null): string {

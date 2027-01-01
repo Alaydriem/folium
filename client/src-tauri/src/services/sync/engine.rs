@@ -5,9 +5,9 @@ use std::time::Duration;
 use common::request::ConnectSync;
 use common::structs::sync::backend::StopFlag;
 use common::structs::{
-    AppEvent, BroughtBack, ChangeSource, ConflictAnswer, DeletionAnswer, HiddenGroup, HistoryEntry,
-    NoteDates, NoteVersions, RepoPath, SetupOutcome, SyncState, SyncTrouble, VersionPlace,
-    VersionText,
+    AppEvent, BroughtBack, ChangeSource, ConflictAnswer, DeletionAnswer, HiddenGroup,
+    HistoryChange, HistoryEntry, NoteDates, NoteVersions, OldTextBack, RepoPath, SetupOutcome,
+    SyncState, SyncTrouble, VersionPlace, VersionText,
 };
 use parking_lot::Mutex;
 use tauri_plugin_curia::curia;
@@ -32,6 +32,7 @@ use crate::credentials::TokenStore;
 use crate::events::EventBus;
 use crate::host::SyncHostType;
 use crate::services::files::FileService;
+use crate::services::read_notes::ReadNotes;
 use crate::services::repos::RepoService;
 use crate::services::trash::TrashService;
 
@@ -60,6 +61,7 @@ impl SyncEngine {
         repos: Arc<RepoService>,
         files: Arc<FileService>,
         trash: Arc<TrashService>,
+        read_notes: Arc<ReadNotes>,
         _provisioner: Arc<RepoProvisioner>,
         tokens: Arc<TokenStore>,
         events: EventBus,
@@ -70,6 +72,7 @@ impl SyncEngine {
             repos,
             files,
             trash,
+            read_notes,
             tokens,
             events,
             shutdown,
@@ -93,6 +96,7 @@ impl SyncEngine {
         repos: Arc<RepoService>,
         files: Arc<FileService>,
         trash: Arc<TrashService>,
+        read_notes: Arc<ReadNotes>,
         provisioner: Arc<RepoProvisioner>,
         tokens: Arc<TokenStore>,
         events: EventBus,
@@ -104,6 +108,7 @@ impl SyncEngine {
             repos,
             files,
             trash,
+            read_notes,
             provisioner,
             tokens,
             events,
@@ -412,6 +417,17 @@ impl SyncEngine {
         RepoActions::new(&self.context, repo_id).history().await
     }
 
+    pub async fn history_change(
+        &self,
+        repo_id: &str,
+        entry_id: &str,
+        path: RepoPath,
+    ) -> Result<HistoryChange, anyhow::Error> {
+        RepoActions::new(&self.context, repo_id)
+            .history_change(entry_id, path)
+            .await
+    }
+
     pub async fn note_dates(
         &self,
         repo_id: &str,
@@ -469,6 +485,41 @@ impl SyncEngine {
     ) -> Result<bool, anyhow::Error> {
         VersionKeeper::new(&self.context, repo_id)
             .undo(path, id, version_path, trash_id)
+            .await
+    }
+
+    // The words that changed since the note was last read.
+    pub async fn note_change_text(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+    ) -> Result<VersionText, anyhow::Error> {
+        VersionKeeper::new(&self.context, repo_id)
+            .change_text(path)
+            .await
+    }
+
+    // Writes the text that was last read as the note. Only for a note with a mark.
+    pub async fn bring_back_read_text(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+    ) -> Result<OldTextBack, anyhow::Error> {
+        VersionKeeper::new(&self.context, repo_id)
+            .bring_back_read(path)
+            .await
+    }
+
+    // False when the note does not have `version` any more.
+    pub async fn undo_read_text(
+        &self,
+        repo_id: &str,
+        path: RepoPath,
+        version: String,
+        trash_id: String,
+    ) -> Result<bool, anyhow::Error> {
+        VersionKeeper::new(&self.context, repo_id)
+            .undo_read(path, version, trash_id)
             .await
     }
 

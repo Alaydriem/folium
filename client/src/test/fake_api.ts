@@ -19,17 +19,20 @@ import type {
     GraphLayout,
     GraphLayoutChange,
     HiddenGroup,
+    HistoryChange,
     HistoryEntry,
     Link,
     LinkAnswer,
     LookData,
     MergeOutcome,
     MergeRequest,
+    NoteChange,
     NoteDates,
     NoteLinks,
     OpenWithOutcome,
     NoteVersions,
     NotebookPlace,
+    OldTextBack,
     OpenedFile,
     OutsideInfo,
     VersionPlace,
@@ -87,6 +90,8 @@ export class FakeApi implements Api {
         show_marks: false,
         external_content: false,
         keep_running: true,
+        crash_reports: true,
+        usage_data: null,
         start_with_system: false,
         sync_paused: false,
         relay_address: null,
@@ -1072,11 +1077,34 @@ export class FakeApi implements Api {
                 device: "Phone",
                 message: "Update 2 files from Phone",
                 files: [
-                    { path: "Garden/Herbs.md", change: "Modified", from: null },
-                    { path: "Kitchen/Jam.md", change: "Renamed", from: "Kitchen/Preserves.md" },
+                    { path: "Garden/Herbs.md", change: "Modified", from: null, lines: 4 },
+                    {
+                        path: "Kitchen/Jam.md",
+                        change: "Renamed",
+                        from: "Kitchen/Preserves.md",
+                        lines: 1,
+                    },
                 ],
             },
         ];
+    }
+
+    /** What `historyChange` answers. A test sets its own. */
+    historyChangeAnswer: HistoryChange = {
+        before: { id: "7c41d0e", path: "Garden/Herbs.md" },
+        after: { id: "1f0c2a9", path: "Garden/Herbs.md" },
+        text: {
+            parts: [
+                { change: "Removed", text: "Water the mint weekly." },
+                { change: "Added", text: "Water the mint daily." },
+                { change: "Same", text: "\n" },
+            ],
+        },
+        present: true,
+    };
+
+    async historyChange(_repoId: string, _entryId: string, _path: string): Promise<HistoryChange> {
+        return this.historyChangeAnswer;
     }
 
     async noteDates(repoId: string, path: string): Promise<NoteDates> {
@@ -1138,6 +1166,55 @@ export class FakeApi implements Api {
         return true;
     }
 
+    /** What `noteOpened` answers, by path. A test sets its own. */
+    noteChanges = new Map<string, NoteChange>();
+
+    /** What `noteChangeText` answers for a path with a change. A test sets its own. */
+    noteChangeVersion: VersionText = {
+        parts: [
+            { change: "Removed", text: "Water the mint weekly." },
+            { change: "Added", text: "Water the mint daily." },
+            { change: "Same", text: "\n" },
+        ],
+    };
+
+    /** The paths that the page said were opened, and those that it said were read. */
+    notesOpened: string[] = [];
+    notesRead: string[] = [];
+
+    async noteOpened(_repoId: string, path: string): Promise<NoteChange | null> {
+        this.notesOpened.push(path);
+        return this.noteChanges.get(path) ?? null;
+    }
+
+    async noteRead(_repoId: string, path: string): Promise<void> {
+        this.notesRead.push(path);
+        this.noteChanges.delete(path);
+    }
+
+    async noteChangeText(_repoId: string, path: string): Promise<VersionText> {
+        if (!this.noteChanges.has(path)) throw "There is no earlier text of this note.";
+        return this.noteChangeVersion;
+    }
+
+    /** Writes `broughtText`. The version is that text itself, which no page looks into. */
+    async bringBackReadText(repoId: string, path: string): Promise<OldTextBack> {
+        if (!this.noteChanges.has(path)) throw "This note has no change to take back.";
+        const { trash_id } = await this.bringBackVersion(repoId, path, "", "");
+        this.noteChanges.delete(path);
+        return { trash_id, version: this.broughtText };
+    }
+
+    async undoReadText(
+        repoId: string,
+        path: string,
+        version: string,
+        trashId: string,
+    ): Promise<boolean> {
+        if (version !== this.broughtText) return false;
+        return this.undoBringBack(repoId, path, "", "", trashId);
+    }
+
     async restoreVersion(repoId: string, _entryId: string, path: string): Promise<void> {
         this.write(repoId, path, this.existing(repoId, path).text, "Action");
     }
@@ -1165,6 +1242,16 @@ export class FakeApi implements Api {
     async artifactAccess(repoId: string, path: string): Promise<ArtifactAccess> {
         const url = this.dataUrl(path, this.existing(repoId, path).text);
         return { url, external: this.settings.external_content, restart: false, ask: false };
+    }
+
+    async pastPage(_repoId: string, place: VersionPlace): Promise<ArtifactAccess> {
+        const url = this.dataUrl(place.path, `<p>${place.id}</p>`);
+        return { url, external: this.settings.external_content, restart: false, ask: false };
+    }
+
+    /** The fake takes no pictures. A test sets its own answer. */
+    async pastPicture(_repoId: string, _place: VersionPlace): Promise<string | null> {
+        return null;
     }
 
     async textHead(repoId: string, path: string): Promise<string | null> {

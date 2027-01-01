@@ -1,12 +1,9 @@
 <script lang="ts">
-    import { NoteHeading } from "../../js/app/editor/NoteHeading";
-    import { VersionView } from "../../js/app/editor/VersionView";
     import type { Api } from "../../js/app/services/Api";
     import type { VersionRow } from "../../js/app/VersionRow";
     import type { VersionText } from "../../js/bindings";
-    import NoteText from "../look/panels/NoteText.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
-    import { TabLook } from "../shell/TabLook";
+    import ChangeText from "./ChangeText.svelte";
 
     interface Props {
         api: Api;
@@ -38,29 +35,12 @@
         onretry,
     }: Props = $props();
 
-    let holder = $state<HTMLElement>();
-    const title = $derived(TabLook.name(path));
-    // The text of this version, without what it removed.
-    const kept = $derived(
-        (text?.parts ?? [])
-            .filter((part) => part.change !== "Removed")
-            .map((part) => part.text)
-            .join(""),
-    );
-    // A text that starts with its title as a heading needs no title above it.
-    const repeated = $derived(NoteHeading.repeats(kept, title));
     const marks = $derived(
         row.first ? "This is the first version." : "The marks show what changed in this version.",
     );
     const saved = $derived(
         row.device === null ? "Saved by another program." : `Saved on ${device}.`,
     );
-
-    $effect(() => {
-        if (!holder || !text) return;
-        const view = new VersionView(holder, api, repoId, path, text.parts);
-        return () => view.destroy();
-    });
 </script>
 
 {#snippet legend()}
@@ -102,9 +82,7 @@
                     <PillButton kind="quiet" label="Try again" onclick={onretry} />
                 </div>
             {:else if text}
-                <NoteText title={repeated ? "" : title} folder={TabLook.folders(path)}>
-                    <div bind:this={holder}></div>
-                </NoteText>
+                <ChangeText {api} {repoId} {path} parts={text.parts} />
             {/if}
         </div>
     </div>

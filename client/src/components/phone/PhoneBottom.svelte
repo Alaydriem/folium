@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { readable } from "svelte/store";
     import { CodeKeysState } from "../../js/app/code/CodeKeysState";
     import { NoteGraphRequests } from "../../js/app/graph/NoteGraphRequests";
     import { TreeDrag } from "../../js/app/files/TreeDrag";
@@ -33,6 +34,14 @@
     const canUndo = $derived($keys?.canUndo);
     const dragView = TreeDrag.shared.view;
     const format = $derived($current?.view);
+    const { change: offered } = phone;
+    // The page of a change has its own button at the bottom.
+    const changeShows = $derived(
+        (target?.kind === "note" &&
+        $offered?.key === NoteGraphRequests.key(target.repoId, target.path ?? "")
+            ? $offered.manager.showing
+            : null) ?? readable(false),
+    );
     // The graph of a note lies over its text, so there is no text to tap.
     const covered = $derived(
         !!target && $graphs.has(NoteGraphRequests.key(target.repoId, target.path ?? "")),
@@ -81,7 +90,7 @@
 
 {#if $dragView?.pointer === "touch"}
     <PhoneDrop />
-{:else if target?.kind === "note"}
+{:else if target?.kind === "note" && !$changeShows}
     {#if editing}
         <div class={["edit", { raised }]} data-bar="edit">
             <EditBar

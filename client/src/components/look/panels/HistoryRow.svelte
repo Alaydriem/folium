@@ -12,6 +12,8 @@
         actionLabel?: string;
         busy?: boolean;
         onaction?: () => void;
+        // Makes the whole row a button, with an arrow in place of its own.
+        onopen?: () => void;
         icon?: Snippet;
         action?: Snippet;
     }
@@ -22,26 +24,38 @@
         actionLabel = "Bring back",
         busy = false,
         onaction,
+        onopen,
         icon,
         action,
     }: Props = $props();
 </script>
 
-<div class="history-row">
+{#snippet about()}
     {#if icon}{@render icon()}{:else}<Glyph name="trash" color="var(--color-quiet)" />{/if}
-    <div class="words">
-        <div class="name">
+    <span class="words">
+        <span class="name">
             <span class="title">{title}</span>
             {#if folder}<span class="folder">{folder}</span>{/if}
-        </div>
+        </span>
         <span class="detail">{detail}</span>
+    </span>
+{/snippet}
+
+{#if onopen}
+    <button type="button" class="history-row open" onclick={onopen}>
+        {@render about()}
+        <Glyph name="right" color="var(--color-quiet)" />
+    </button>
+{:else}
+    <div class="history-row">
+        {@render about()}
+        {#if action}
+            {@render action()}
+        {:else}
+            <PillButton kind="quiet" label={actionLabel} disabled={busy} onclick={onaction} />
+        {/if}
     </div>
-    {#if action}
-        {@render action()}
-    {:else}
-        <PillButton kind="quiet" label={actionLabel} disabled={busy} onclick={onaction} />
-    {/if}
-</div>
+{/if}
 
 <style>
     .history-row {
@@ -51,6 +65,22 @@
         gap: var(--size-14);
         width: 100%;
         padding: var(--size-11) var(--size-12) var(--size-11) var(--size-16);
+    }
+
+    .open {
+        color: inherit;
+        font: inherit;
+        text-align: left;
+    }
+
+    @media (hover: hover) {
+        .open:hover {
+            background: var(--color-lift);
+        }
+    }
+
+    .open:active {
+        background: var(--color-hair);
     }
 
     .words {

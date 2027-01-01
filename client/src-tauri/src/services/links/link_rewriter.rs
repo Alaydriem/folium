@@ -20,6 +20,7 @@ use crate::services::files::{
 };
 use crate::services::graph::LayoutFile;
 use crate::services::look::LookFile;
+use crate::services::read_notes::ReadNotes;
 use crate::services::repos::RepoService;
 
 // Moves a file or a folder, updates the links that would break and takes the places in the graph
@@ -31,6 +32,7 @@ pub struct LinkRewriter {
     events: EventBus,
     storage: Arc<ArtifactStorage>,
     journal: Arc<RenameJournal>,
+    read_notes: Arc<ReadNotes>,
 }
 
 impl LinkRewriter {
@@ -41,6 +43,7 @@ impl LinkRewriter {
         events: EventBus,
         storage: Arc<ArtifactStorage>,
         journal: Arc<RenameJournal>,
+        read_notes: Arc<ReadNotes>,
     ) -> Self {
         Self {
             index,
@@ -49,6 +52,7 @@ impl LinkRewriter {
             events,
             storage,
             journal,
+            read_notes,
         }
     }
 
@@ -201,6 +205,10 @@ impl LinkRewriter {
             });
         }
         done?;
+        self.read_notes.moved(&repo_id, &from, &to).await;
+        for step in &attachments {
+            self.read_notes.moved(&repo_id, &step.from, &step.to).await;
+        }
         // After the journal, because a second move would remove what the first one moved.
         if cleared.is_ok() {
             self.move_storage(&repo_id, &from, &to).await;
@@ -307,6 +315,10 @@ impl LinkRewriter {
             self.move_items(repo_id, &plan.from, &plan.to).await?;
             self.changed(repo_id, paths);
             self.journal.clear(repo_id)?;
+            self.read_notes.moved(repo_id, &plan.from, &plan.to).await;
+            for step in &plan.attachments {
+                self.read_notes.moved(repo_id, &step.from, &step.to).await;
+            }
             self.move_storage(repo_id, &plan.from, &plan.to).await;
             return Ok(());
         }

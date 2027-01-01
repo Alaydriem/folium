@@ -5,6 +5,7 @@ import type { ShellServices } from "../shell/ShellServices";
 import type { TabKind } from "../shell/TabKind";
 import { TabState } from "../shell/TabState";
 import type { TabTarget } from "../shell/TabTarget";
+import type { PhoneChange } from "./PhoneChange";
 import type { PhonePlace } from "./PhonePlace";
 import type { PhoneReading } from "./PhoneReading";
 import { PhoneStack } from "./PhoneStack";
@@ -22,6 +23,7 @@ export class PhoneShell {
         "library",
         "set",
         "versions",
+        "change",
     ];
 
     private readonly stack = new PhoneStack();
@@ -37,6 +39,11 @@ export class PhoneShell {
     private readonly relationsStore: Writable<string | null> = writable(null);
     public readonly relations: Readable<string | null> = {
         subscribe: this.relationsStore.subscribe,
+    };
+
+    private readonly changeStore: Writable<PhoneChange | null> = writable(null);
+    public readonly change: Readable<PhoneChange | null> = {
+        subscribe: this.changeStore.subscribe,
     };
 
     private readonly readingStore: Writable<PhoneReading | null> = writable(null);
@@ -182,6 +189,12 @@ export class PhoneShell {
     // The note that was asked has it now.
     takePicker(): void {
         this.pickerStore.set(null);
+    }
+
+    // For the note in use, whose bars lie outside its screen. The result takes it away again.
+    offerChange(offered: PhoneChange): () => void {
+        this.changeStore.set(offered);
+        return () => this.changeStore.update((now) => (now === offered ? null : now));
     }
 
     read(reading: PhoneReading): void {

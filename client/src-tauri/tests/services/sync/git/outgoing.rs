@@ -103,7 +103,7 @@ fn a_repo_with_no_remote_has_nothing_to_send() {
     let mut backend = SyncBackendType::init(&root).expect("init");
     std::fs::write(root.join("a.md"), "a\n").expect("write");
     backend.scan().expect("scan");
-    backend.commit("Update", "PC").expect("commit");
+    backend.commit("Update", "PC", &[]).expect("commit");
 
     let changes = backend.outgoing().expect("outgoing");
     assert!(changes.tip.is_some());

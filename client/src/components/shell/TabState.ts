@@ -16,7 +16,11 @@ export class TabState {
 
     static same(a: TabTarget | null, b: TabTarget | null): boolean {
         return (
-            a?.kind === b?.kind && a?.repoId === b?.repoId && (a?.path ?? "") === (b?.path ?? "")
+            a?.kind === b?.kind &&
+            a?.repoId === b?.repoId &&
+            (a?.path ?? "") === (b?.path ?? "") &&
+            a?.entry === b?.entry &&
+            a?.side === b?.side
         );
     }
 }

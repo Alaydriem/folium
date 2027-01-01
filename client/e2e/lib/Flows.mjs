@@ -57,6 +57,7 @@ import { TableFlow } from "../flows/TableFlow.mjs";
 import { TrashFlow } from "../flows/TrashFlow.mjs";
 import { TroubleFlow } from "../flows/TroubleFlow.mjs";
 import { VersionsFlow } from "../flows/VersionsFlow.mjs";
+import { WhatChangedFlow } from "../flows/WhatChangedFlow.mjs";
 import { WindowFlow } from "../flows/WindowFlow.mjs";
 import { WriteFlow } from "../flows/WriteFlow.mjs";
 
@@ -120,6 +121,7 @@ export class Flows {
             new ExternalContentFlow(),
             new RareStatesFlow(),
             new LostTextFlow(),
+            new WhatChangedFlow(),
             new MeasureFlow(),
             new OpeningFlow(),
             new TroubleFlow(),

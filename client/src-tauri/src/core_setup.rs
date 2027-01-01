@@ -5,6 +5,7 @@ use crate::app_paths::AppPaths;
 use crate::credentials::TokenStore;
 use crate::host::SyncHostType;
 use crate::logging::LoggingSetup;
+use crate::services::reports::{ReportKeys, ReportService};
 use crate::sync_core::SyncCore;
 
 // Makes the core of this process, for the window or for a run with no window.
@@ -66,13 +67,20 @@ impl CoreSetup {
 
     pub(crate) fn core(&self) -> Result<Arc<SyncCore>, anyhow::Error> {
         SyncCore::shared(|| {
+            // First, so that a fault of the rest of the start is reported.
+            let reports = ReportService::install(self.paths.data_dir.clone(), &ReportKeys::baked());
             LoggingSetup::new(self.log_dir.clone()).install()?;
             self.install_transport();
-            Ok(SyncCore::new(
+            let core = SyncCore::new(
                 self.paths.clone(),
                 Arc::new(TokenStore::keyring(self.keyring_service.clone())),
                 Arc::new(Self::host()),
-            ))
+            );
+            // Also for a run with no window, which writes reports too.
+            if let Ok(settings) = core.repos.saved_settings() {
+                reports.follow(&settings);
+            }
+            Ok(core)
         })
     }
 

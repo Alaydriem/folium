@@ -51,6 +51,7 @@ import { TableFlow } from "../flows/TableFlow.mjs";
 import { TrashFlow } from "../flows/TrashFlow.mjs";
 import { TroubleFlow } from "../flows/TroubleFlow.mjs";
 import { VersionsFlow } from "../flows/VersionsFlow.mjs";
+import { WhatChangedFlow } from "../flows/WhatChangedFlow.mjs";
 import { WindowFlow } from "../flows/WindowFlow.mjs";
 import { WriteFlow } from "../flows/WriteFlow.mjs";
 import { Flows } from "./Flows.mjs";
@@ -113,6 +114,7 @@ export class Groups {
             PhoneBarFlow,
             ExternalContentFlow,
             LostTextFlow,
+            WhatChangedFlow,
         ],
     };
 

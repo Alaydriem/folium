@@ -24,6 +24,8 @@ impl Typed {
             trusted_folders: Vec::new(),
             author_name: Some("Typed Person".to_string()),
             author_email: Some("typed@example.invalid".to_string()),
+            crash_reports: true,
+            usage_data: None,
         }
     }
 }

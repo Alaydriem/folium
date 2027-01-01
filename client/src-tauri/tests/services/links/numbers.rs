@@ -11,6 +11,7 @@ use common::structs::{AppEvent, ChangeSource, RepoChanged};
 use common::structs::{SearchField, SearchKind};
 use folium_lib::services::graph::GraphService;
 use folium_lib::services::links::LinkService;
+use folium_lib::services::read_notes::ReadNotes;
 use folium_lib::services::search::SearchService;
 
 use super::links_fixture::LinksFixture;
@@ -106,6 +107,12 @@ impl Numbers {
             base.shutdown.clone(),
             self.fixture.storage.clone(),
             base.data.clone(),
+            ReadNotes::new_shared(
+                base.repos.clone(),
+                base.events.clone(),
+                base.data.clone(),
+                base.shutdown.clone(),
+            ),
         )
     }
 

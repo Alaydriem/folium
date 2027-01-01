@@ -31,10 +31,20 @@ pub struct AppSettings {
     // Used for commits when git config has no name.
     pub author_name: Option<String>,
     pub author_email: Option<String>,
+    // Crashes and errors are reported until the person turns this off.
+    #[serde(default = "AppSettings::reports_crashes")]
+    pub crash_reports: bool,
+    // Usage is sent only after a yes. None: the person was not asked.
+    #[serde(default)]
+    pub usage_data: Option<bool>,
 }
 
 impl AppSettings {
     fn keeps_running() -> bool {
+        true
+    }
+
+    fn reports_crashes() -> bool {
         true
     }
 }
@@ -53,6 +63,8 @@ impl Default for AppSettings {
             trusted_folders: Vec::new(),
             author_name: None,
             author_email: None,
+            crash_reports: Self::reports_crashes(),
+            usage_data: None,
         }
     }
 }

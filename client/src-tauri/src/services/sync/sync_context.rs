@@ -34,6 +34,7 @@ use crate::events::EventBus;
 use crate::host::SyncHostType;
 use crate::services::files::{FileService, RepoRecovery};
 use crate::services::links::RenameJournal;
+use crate::services::read_notes::ReadNotes;
 use crate::services::repos::RepoService;
 use crate::services::trash::TrashService;
 
@@ -42,6 +43,7 @@ pub(crate) struct SyncContext {
     pub repos: Arc<RepoService>,
     pub files: Arc<FileService>,
     pub trash: Arc<TrashService>,
+    pub read_notes: Arc<ReadNotes>,
     pub tokens: Arc<TokenStore>,
     pub events: EventBus,
     pub shutdown: CancellationToken,
@@ -81,6 +83,7 @@ impl SyncContext {
         repos: Arc<RepoService>,
         files: Arc<FileService>,
         trash: Arc<TrashService>,
+        read_notes: Arc<ReadNotes>,
         tokens: Arc<TokenStore>,
         events: EventBus,
         shutdown: CancellationToken,
@@ -91,6 +94,7 @@ impl SyncContext {
             repos,
             files,
             trash,
+            read_notes,
             tokens,
             events,
             shutdown,

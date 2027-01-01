@@ -20,6 +20,7 @@ use crate::events::EventBus;
 use crate::services::artifacts::ArtifactStorage;
 use crate::services::files::{FileRetry, FileService, NoteFolder, SourceText, TreeBuilder};
 use crate::services::outside::{OutsideBoard, OutsideLinks};
+use crate::services::read_notes::ReadNotes;
 use crate::services::repos::RepoService;
 
 pub struct LinkService {
@@ -30,6 +31,7 @@ pub struct LinkService {
     index: Arc<IndexKeeper>,
     storage: Arc<ArtifactStorage>,
     journal: Arc<RenameJournal>,
+    read_notes: Arc<ReadNotes>,
 }
 
 impl LinkService {
@@ -43,6 +45,7 @@ impl LinkService {
         shutdown: CancellationToken,
         storage: Arc<ArtifactStorage>,
         data_dir: PathBuf,
+        read_notes: Arc<ReadNotes>,
     ) -> Self {
         let journal = Arc::new(RenameJournal::new(&data_dir));
         let index = IndexKeeper::new_shared(repos.clone(), &events);
@@ -54,6 +57,7 @@ impl LinkService {
             index,
             storage,
             journal,
+            read_notes,
         }
     }
 
@@ -64,8 +68,11 @@ impl LinkService {
         shutdown: CancellationToken,
         storage: Arc<ArtifactStorage>,
         data_dir: PathBuf,
+        read_notes: Arc<ReadNotes>,
     ) -> Arc<Self> {
-        Arc::new(Self::new(repos, files, events, shutdown, storage, data_dir))
+        Arc::new(Self::new(
+            repos, files, events, shutdown, storage, data_dir, read_notes,
+        ))
     }
 
     // Finishes the renames that did not end, builds the index of every repo, and follows the
@@ -121,6 +128,7 @@ impl LinkService {
             self.events.clone(),
             self.storage.clone(),
             self.journal.clone(),
+            self.read_notes.clone(),
         )
     }
 

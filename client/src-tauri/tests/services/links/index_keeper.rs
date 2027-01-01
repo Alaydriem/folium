@@ -5,6 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use common::structs::AppEvent;
 use folium_lib::services::links::LinkService;
+use folium_lib::services::read_notes::ReadNotes;
 use rusqlite::Connection;
 
 use super::links_fixture::LinksFixture;
@@ -41,6 +42,12 @@ impl LinksFixture {
             self.base.shutdown.clone(),
             self.storage.clone(),
             self.base.data.clone(),
+            ReadNotes::new_shared(
+                self.base.repos.clone(),
+                self.base.events.clone(),
+                self.base.data.clone(),
+                self.base.shutdown.clone(),
+            ),
         )
     }
 

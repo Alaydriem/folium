@@ -1,7 +1,8 @@
 use common::request::ConnectSync;
 use common::structs::{
-    BroughtBack, ConflictAnswer, DeletionAnswer, HiddenGroup, HistoryEntry, NoteDates,
-    NoteVersions, RepoPath, SetupOutcome, SyncState, SyncTrouble, VersionPlace, VersionText,
+    BroughtBack, ConflictAnswer, DeletionAnswer, HiddenGroup, HistoryChange, HistoryEntry,
+    NoteDates, NoteVersions, RepoPath, SetupOutcome, SyncState, SyncTrouble, VersionPlace,
+    VersionText,
 };
 use common::traits::SyncHost;
 use tauri::State;
@@ -114,6 +115,20 @@ pub(crate) async fn sync_history(
     state
         .sync
         .history(&repo_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub(crate) async fn history_change(
+    repo_id: String,
+    entry_id: String,
+    path: RepoPath,
+    state: State<'_, AppState>,
+) -> Result<HistoryChange, String> {
+    state
+        .sync
+        .history_change(&repo_id, &entry_id, path)
         .await
         .map_err(|e| e.to_string())
 }

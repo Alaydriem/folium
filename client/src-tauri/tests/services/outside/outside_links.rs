@@ -4,6 +4,7 @@ use std::sync::Arc;
 use common::structs::{Repo, RepoSettings, ResolvedLink};
 use folium_lib::services::artifacts::ArtifactStorage;
 use folium_lib::services::links::LinkService;
+use folium_lib::services::read_notes::ReadNotes;
 
 use super::soil_logger::SoilLogger;
 use crate::services::files::fixture::Fixture;
@@ -51,6 +52,12 @@ impl Linked {
             base.shutdown.clone(),
             storage,
             base.data.clone(),
+            ReadNotes::new_shared(
+                base.repos.clone(),
+                base.events.clone(),
+                base.data.clone(),
+                base.shutdown.clone(),
+            ),
         );
         Self { soil, links }
     }

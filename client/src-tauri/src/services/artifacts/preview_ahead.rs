@@ -125,7 +125,7 @@ impl<R: PreviewRenderer + 'static> PreviewAhead<R> {
     // The pictures of a repo that is gone go with it.
     async fn forget(&self, repo_id: String) {
         let previews = self.previews.clone();
-        let swept = tokio::task::spawn_blocking(move || previews.sweep(&repo_id, &[]));
+        let swept = tokio::task::spawn_blocking(move || previews.remove(&repo_id));
         if let Err(e) = swept.await {
             curia::warn!("could not remove old previews", { "error": e.to_string() });
         }

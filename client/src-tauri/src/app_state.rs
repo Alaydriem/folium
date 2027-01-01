@@ -17,8 +17,10 @@ use crate::services::graph::GraphService;
 use crate::services::links::{FoliumLinkFinder, LinkService};
 use crate::services::look::LookService;
 use crate::services::outside::{OutsideFinder, OutsideWatcher};
+use crate::services::read_notes::ReadNotes;
 use crate::services::relay::{RelayService, RelayTimes};
 use crate::services::remote_images::RemoteImageService;
+use crate::services::reports::{ReportService, SendTimes};
 use crate::services::repos::RepoService;
 use crate::services::search::SearchService;
 use crate::services::sync::SyncEngine;
@@ -32,6 +34,7 @@ use crate::tray::{LoginEntry, LoginItem, LoginStart};
 pub struct AppState {
     pub repos: Arc<RepoService>,
     pub files: Arc<FileService>,
+    pub read_notes: Arc<ReadNotes>,
     pub trash: Arc<TrashService>,
     pub links: Arc<LinkService>,
     pub search: Arc<SearchService>,
@@ -56,6 +59,7 @@ impl AppState {
             repos,
             trash,
             files,
+            read_notes,
             sync,
             host,
             shutdown,
@@ -77,6 +81,7 @@ impl AppState {
             shutdown.child_token(),
             storage.clone(),
             paths.data_dir.clone(),
+            read_notes.clone(),
         );
         let search = SearchService::new_shared(repos.clone(), links.clone(), files.clone());
         let graph = GraphService::new_shared(repos.clone(), links.clone(), events.clone());
@@ -105,6 +110,7 @@ impl AppState {
             relay,
             repos: repos.clone(),
             files: files.clone(),
+            read_notes: read_notes.clone(),
             trash: trash.clone(),
             links,
             search,
@@ -125,6 +131,7 @@ impl AppState {
     pub async fn start(&self) {
         // First, so that no save goes without its mark while the notes are read.
         self.sync.listen();
+        self.send_reports().await;
         // Its first round waits, and it hears the changes from here on.
         let ahead = self
             .artifacts
@@ -135,10 +142,24 @@ impl AppState {
         self.repos.settle_backup().await;
         self.files.start().await;
         self.links.start().await;
+        // After the links, which finish a rename that was cut off.
+        self.read_notes.start().await;
         self.artifacts.sweep().await;
         self.sync.start().await;
         // A phone that was started unseen waits for its screen.
         self.relay.screen(self.sync.surface().is_some()).await;
+    }
+
+    // Only the process with the window sends. The saved switches come first, so that nothing
+    // goes out against them.
+    async fn send_reports(&self) {
+        let Some(reports) = ReportService::installed() else {
+            return;
+        };
+        if let Ok(settings) = self.repos.app_settings().await {
+            reports.follow(&settings);
+        }
+        tokio::spawn(reports.run(SendTimes::default(), self.shutdown.child_token()));
     }
 
     // The network block of the window follows the setting at once.
@@ -152,6 +173,10 @@ impl AppState {
         LoginStart::new(&LoginEntry::of(window.app_handle())).follow(settings.start_with_system)?;
         let paused = self.repos.sync_paused();
         let saved = self.repos.set_app_settings(settings).await?;
+        // A switch that went off deletes what waits, at once.
+        if let Some(reports) = ReportService::installed() {
+            reports.follow(&saved);
+        }
         if saved.sync_paused != paused {
             self.sync.paused_changed().await;
             self.relay.paused_changed().await;
@@ -250,6 +275,8 @@ impl AppState {
         // token that all services share.
         self.sync.stop().await;
         self.shutdown.cancel();
+        // After the last writes, so that their stamps are kept for the next start.
+        self.read_notes.stop().await;
         self.relay.stop().await;
     }
 }

@@ -3,6 +3,7 @@ import type {
     BranchMissing,
     CloneProgress,
     LookChanged,
+    NoteMarked,
     PreviewTaken,
     RepoChanged,
     SetupProgress,
@@ -30,6 +31,17 @@ export class FakeApiEvents implements ApiEvents {
     async onRepoChanged(handler: (changed: RepoChanged) => void): Promise<UnlistenFn> {
         this.repoHandlers.add(handler);
         return () => void this.repoHandlers.delete(handler);
+    }
+
+    private readonly markHandlers = new Set<(marked: NoteMarked) => void>();
+
+    async onNoteMarked(handler: (marked: NoteMarked) => void): Promise<UnlistenFn> {
+        this.markHandlers.add(handler);
+        return () => void this.markHandlers.delete(handler);
+    }
+
+    emitNoteMarked(marked: NoteMarked): void {
+        this.markHandlers.forEach((handler) => handler(marked));
     }
 
     async onReposChanged(handler: () => void): Promise<UnlistenFn> {

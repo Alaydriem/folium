@@ -1,16 +1,18 @@
 <script lang="ts">
-    import { onDestroy, untrack } from "svelte";
+    import { onDestroy, tick, untrack } from "svelte";
     import { SyncManager } from "../../js/app/SyncManager";
     import HistoryRow from "../look/panels/HistoryRow.svelte";
     import RowGroup from "../look/panels/RowGroup.svelte";
     import Glyph from "../look/parts/Glyph.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
+    import { ScreenContext } from "../shell/ScreenContext";
     import { RelativeAge } from "../look/parts/RelativeAge";
     import { ShellContext } from "../shell/ShellContext";
     import { TabLook } from "../shell/TabLook";
+    import { HistoryPlaces } from "../sync/HistoryPlaces";
     import { HistoryText } from "../sync/HistoryText";
     import { SyncText } from "../sync/SyncText";
-    import { SyncTime } from "../sync/SyncTime";
+    import { VersionWords } from "../versions/VersionWords";
 
     interface Props {
         repoId: string;
@@ -31,7 +33,11 @@
     );
     const { history, trash, busy, failure, loaded } = manager;
 
-    let open = $state<Record<string, boolean>>({});
+    // The tab keeps this place while it shows a change of one of the files.
+    const place = `${ScreenContext.use().tabId}\n${repo}`;
+    let open = $state<Record<string, boolean>>(HistoryPlaces.opened(place));
+    let scroller = $state<HTMLDivElement>();
+    let restored = false;
     let now = $state(Date.now());
 
     onDestroy(() => manager.cleanup());
@@ -41,6 +47,24 @@
         now = Date.now();
         untrack(() => void manager.loadHistory());
     });
+
+    // Only a history that is read is long enough to scroll.
+    $effect(() => {
+        if (restored || !onScreen || !$loaded) return;
+        restored = true;
+        void tick().then(() => {
+            if (scroller) scroller.scrollTop = HistoryPlaces.scroll(place);
+        });
+    });
+
+    function showAll(entry: string): void {
+        open[entry] = true;
+        HistoryPlaces.open(place, entry);
+    }
+
+    function openChange(entry: string, path: string): void {
+        void services.tabs.open({ kind: "change", repoId: repo, path, entry });
+    }
 
     async function bringBack(id: string): Promise<void> {
         const path = await manager.restoreTrash(id);
@@ -54,7 +78,11 @@
     }
 </script>
 
-<div class="history">
+<div
+    class="history"
+    bind:this={scroller}
+    onscroll={() => restored && HistoryPlaces.keep(place, scroller!.scrollTop)}
+>
     <div class="column">
         <h1>Sync history</h1>
         {#if $failure}<p class="failure" role="alert">{$failure}</p>{/if}
@@ -98,7 +126,7 @@
                     <div class="sync">
                         <h3>{entry.message}</h3>
                         <p class="quiet">
-                            {SyncTime.at(entry.at_ms, now)}{entry.device
+                            {VersionWords.when(entry.at_ms, now)}{entry.device
                                 ? `, ${entry.device}`
                                 : ""},
                             {SyncText.files(entry.files.length)}
@@ -107,18 +135,35 @@
                     <RowGroup>
                         <ul>
                             {#each shown as file (file.path)}
+                                {const page = $derived(HistoryText.page(file))}
                                 <li title={HistoryText.path(file)}>
-                                    <HistoryRow
-                                        title={HistoryText.path(file)}
-                                        detail={HistoryText.change(file)}
-                                        actionLabel={HistoryText.restore(file)}
-                                        busy={$busy}
-                                        onaction={() => restore(entry.id, file.path)}
-                                    >
-                                        {#snippet icon()}
-                                            <Glyph name="sync" color="var(--color-quiet)" />
-                                        {/snippet}
-                                    </HistoryRow>
+                                    {#if page}
+                                        <HistoryRow
+                                            title={TabLook.name(file.path)}
+                                            folder={TabLook.folders(file.path)}
+                                            detail={HistoryText.change(file)}
+                                            onopen={() => openChange(entry.id, file.path)}
+                                        >
+                                            {#snippet icon()}
+                                                <Glyph
+                                                    name={page === "note" ? "note" : "artifact"}
+                                                    color="var(--color-quiet)"
+                                                />
+                                            {/snippet}
+                                        </HistoryRow>
+                                    {:else}
+                                        <HistoryRow
+                                            title={HistoryText.path(file)}
+                                            detail={HistoryText.change(file)}
+                                            actionLabel={HistoryText.restore(file)}
+                                            busy={$busy}
+                                            onaction={() => restore(entry.id, file.path)}
+                                        >
+                                            {#snippet icon()}
+                                                <Glyph name="sync" color="var(--color-quiet)" />
+                                            {/snippet}
+                                        </HistoryRow>
+                                    {/if}
                                 </li>
                             {/each}
                         </ul>
@@ -128,7 +173,7 @@
                             <PillButton
                                 kind="quiet"
                                 label="Show more files"
-                                onclick={() => (open[entry.id] = true)}
+                                onclick={() => showAll(entry.id)}
                             />
                         </div>
                     {:else if entry.files.length > shown.length}

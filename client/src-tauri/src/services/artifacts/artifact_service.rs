@@ -13,7 +13,7 @@ use crate::events::EventBus;
 use crate::services::files::{FileService, TreeBuilder};
 use crate::services::repos::RepoService;
 use common::response::ArtifactAccess;
-use common::structs::{ArtifactItem, EntryKind, RepoPath};
+use common::structs::{ArtifactItem, EntryKind, RepoPath, VersionPlace};
 use tauri::http::{Request, Response};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_curia::curia;
@@ -194,6 +194,38 @@ impl ArtifactService {
         let mut access = tokio::task::spawn_blocking(move || protocol.access(&id, &path)).await??;
         access.restart = self.window_differs(access.external);
         Ok(access)
+    }
+
+    // As `access`, for a page as one sync of a notebook holds it.
+    pub async fn past_access(
+        &self,
+        repo_id: &str,
+        place: VersionPlace,
+    ) -> Result<ArtifactAccess, anyhow::Error> {
+        let protocol = self.protocol.clone();
+        let id = repo_id.to_string();
+        let mut access =
+            tokio::task::spawn_blocking(move || protocol.past_access(&id, &place)).await??;
+        access.restart = self.window_differs(access.external);
+        Ok(access)
+    }
+
+    // The address of the picture of an old page. None when no picture can be made.
+    pub async fn past_picture(
+        &self,
+        repo_id: &str,
+        place: VersionPlace,
+    ) -> Result<Option<String>, anyhow::Error> {
+        if !self.previews.takes() {
+            return Ok(None);
+        }
+        let protocol = self.protocol.clone();
+        let (id, asked) = (repo_id.to_string(), place.clone());
+        let url = tokio::task::spawn_blocking(move || protocol.past_preview_url(&id, &asked));
+        let Some(url) = url.await?? else {
+            return Ok(None);
+        };
+        Ok(self.previews.past(repo_id, &place, &url).await)
     }
 
     pub async fn storage_get(

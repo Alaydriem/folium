@@ -203,6 +203,8 @@ describe("picking in the library", () => {
         const made = await library();
 
         await fireEvent.contextMenu(await card("Clay pots"));
+        // The menu waits for the notes that link to the page.
+        await waitFor(() => expect(labels(made)).toContain("Select"));
         const all = labels(made);
         expect(all.indexOf("Copy link for other apps")).toBe(all.indexOf("Copy link") + 1);
         expect(all.indexOf("Select")).toBe(all.indexOf("Copy link for other apps") + 1);

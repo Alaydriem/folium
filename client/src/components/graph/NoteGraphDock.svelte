@@ -22,6 +22,13 @@
     // Measured here: a size container would hold the pickers and sheets that cover the window.
     let width = $state(0);
     const over = $derived(docked && width > 0 && width < BESIDE);
+    let panel = $state<HTMLElement>();
+
+    /** Whether the graph shows and covers the note. */
+    export function liesOver(): boolean {
+        // The rule for a narrow window is only in the styles, so the page is asked.
+        return !!panel && (over || getComputedStyle(panel).position === "absolute");
+    }
 </script>
 
 <div class="dock" data-over={over ? "" : undefined} bind:clientWidth={width}>
@@ -29,7 +36,7 @@
         {@render children()}
     </div>
     {#if docked}
-        <aside class="panel" aria-label="Graph of this note">
+        <aside class="panel" aria-label="Graph of this note" bind:this={panel}>
             <NoteGraphPanel
                 repo={repoId}
                 {path}

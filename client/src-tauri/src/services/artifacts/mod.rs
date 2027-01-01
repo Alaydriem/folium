@@ -6,6 +6,7 @@ pub mod guard;
 pub mod kind;
 pub mod listing;
 pub mod page_title;
+mod past_files;
 mod picture_work;
 pub mod platform_block;
 pub mod preview;

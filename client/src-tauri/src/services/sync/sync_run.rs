@@ -318,6 +318,9 @@ impl<'a> SyncRun<'a> {
     ) -> Result<Option<RunOutcome>, SyncError> {
         // A count of an earlier round says nothing about the files of this one.
         self.waiting = None;
+        // What was published before this sync is marked now. Before the lock, so that a save
+        // does not wait for it.
+        self.context.read_notes.settle().await;
         let lock = self.context.repos.write_lock(&self.repo.id);
         let _held = lock.lock().await;
         if let Some(stop) = self.ready(backend).await? {
@@ -329,6 +332,8 @@ impl<'a> SyncRun<'a> {
             .load(&self.repo.id)
             .map_or(0, |mark| mark.change);
         self.read_ms = SyncContext::now_ms();
+        // Before the scan, so that the scan sees the change behind each of these marks.
+        let outside = self.context.read_notes.uncommitted(&self.repo.id).await;
         let mut scan = self.scan(backend).await?;
         self.context.reached(SyncStep::Scanned);
         if self.holds_no_file(&scan) {
@@ -368,14 +373,36 @@ impl<'a> SyncRun<'a> {
         }
         let message = self.repo.settings.commit_message.clone();
         let device = self.device.clone();
-        backend.call(move |b| b.commit(&message, &device)).await?;
+        let named = outside.clone();
+        backend
+            .call(move |b| b.commit(&message, &device, &named))
+            .await?;
+        self.end_marks(outside, &scan).await;
         self.record.author_missing = false;
         self.end_keep(backend).await?;
         Ok(None)
     }
 
+    // The commit holds these files, or they no longer differ from the last one. A file that the
+    // scan left out keeps its mark.
+    async fn end_marks(&self, mut marked: Vec<String>, scan: &ScanResult) {
+        marked.retain(|path| {
+            !scan.skipped.iter().any(|skipped| {
+                // A skipped folder leaves out all that is in it.
+                path.strip_prefix(&skipped.path)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        });
+        self.context
+            .read_notes
+            .committed(&self.repo.id, &marked)
+            .await;
+    }
+
     // Safety check and merge, under one hold of the write lock.
     async fn merge_remote(&mut self, backend: &mut BackendSlot) -> Result<MergeStep, SyncError> {
+        // A save that is not heard yet must not be taken for the text that the merge writes.
+        self.context.read_notes.settle().await;
         let lock = self.context.repos.write_lock(&self.repo.id);
         let _held = lock.lock().await;
         if let Some(stop) = self.ready(backend).await? {
@@ -400,7 +427,7 @@ impl<'a> SyncRun<'a> {
         };
         let report = backend.call(move |b| b.merge(&device, &tip)).await?;
         let again = !report.blocked.is_empty() && report.commit.is_none();
-        self.take_in(report);
+        self.take_in(report).await;
         if again {
             return Ok(MergeStep::Again);
         }
@@ -410,18 +437,25 @@ impl<'a> SyncRun<'a> {
     // A scan first finishes a merge that stopped, which writes files and can find conflicts.
     async fn scan(&mut self, backend: &mut BackendSlot) -> Result<ScanResult, SyncError> {
         let mut scan = backend.call(|b| b.scan()).await?;
-        self.take_in(std::mem::take(&mut scan.recovered));
+        self.take_in(std::mem::take(&mut scan.recovered)).await;
         Ok(scan)
     }
 
     // Tells the watcher and the page what a merge wrote, and keeps its conflicts.
-    fn take_in(&mut self, report: MergeReport) {
+    async fn take_in(&mut self, report: MergeReport) {
         // A name that this system cannot hold stays in git and is not an error.
         if !report.skipped.is_empty() {
             curia::info!("some incoming files were not written here", {
                 "repo_id": self.repo.id.clone(),
                 "count": report.skipped.len(),
             });
+        }
+        // Before the event of the sync, which would else take the new text for the one read.
+        if !report.outside.is_empty() {
+            self.context
+                .read_notes
+                .arrived(&self.repo.id, &report.outside)
+                .await;
         }
         let written: Vec<String> = report
             .updated

@@ -19,8 +19,8 @@ export class PhoneStack {
             return `files\n${place.at.repoId}\n${place.at.path}`;
         }
         if (place.view !== "screen") return place.view;
-        const { kind, repoId, path } = place.target;
-        return `${kind}\n${repoId}\n${path ?? ""}`;
+        const { kind, repoId, path, entry, side } = place.target;
+        return `${kind}\n${repoId}\n${path ?? ""}\n${entry ?? ""}\n${side ?? ""}`;
     }
 
     get under(): PhonePlace {

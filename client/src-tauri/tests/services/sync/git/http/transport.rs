@@ -55,7 +55,7 @@ impl Phone {
     fn send(&self, backend: &mut SyncBackendType, bytes: &[u8]) -> Result<PushResult, SyncError> {
         std::fs::write(self.sandbox.path().join("phone/b.md"), bytes).expect("write");
         backend.scan().expect("scan");
-        backend.commit("Update", "Phone").expect("commit");
+        backend.commit("Update", "Phone", &[]).expect("commit");
         let tip = backend.outgoing().expect("outgoing").tip.expect("a commit");
         backend.push(&tip, &PushWatch::silent())
     }

@@ -3,6 +3,7 @@ import type {
     BranchMissing,
     CloneProgress,
     LookChanged,
+    NoteMarked,
     PreviewTaken,
     RepoChanged,
     SetupProgress,
@@ -14,6 +15,11 @@ import type {
 export class ApiEvents {
     onRepoChanged(handler: (changed: RepoChanged) => void): Promise<UnlistenFn> {
         return listen<RepoChanged>("repo-changed", (event) => handler(event.payload));
+    }
+
+    /** Another program changed a note since it was last read. */
+    onNoteMarked(handler: (marked: NoteMarked) => void): Promise<UnlistenFn> {
+        return listen<NoteMarked>("note-marked", (event) => handler(event.payload));
     }
 
     /** A repo was added, removed or changed. */

@@ -8,7 +8,7 @@
     import type { StorageTicket } from "../../js/app/artifact/StorageTicket";
     import { RestartOffer } from "../../js/app/RestartOffer";
     import { Api } from "../../js/app/services/Api";
-    import type { ArtifactAccess } from "../../js/bindings";
+    import type { ArtifactAccess, VersionPlace } from "../../js/bindings";
 
     interface Props {
         repoId: string;
@@ -22,6 +22,8 @@
         // Where a click that loads a page is kept. Without it each frame asks again.
         pages?: LoadedPages;
         onwaits?: (waits: boolean) => void;
+        // Shows the page as one sync holds it. It reads and writes no stored data.
+        past?: VersionPlace;
     }
     let {
         repoId,
@@ -32,6 +34,7 @@
         onaccess,
         pages,
         onwaits,
+        past,
     }: Props = $props();
 
     // Inside a note the page is laid out this wide and scaled down to the column, so its own
@@ -71,15 +74,17 @@
         untrack(() => onwaits?.(now));
     });
 
-    async function load(request: () => Promise<ArtifactAccess>): Promise<void> {
+    async function load(): Promise<void> {
         const mine = ++latest;
         dropped = false;
-        const [repo, page] = [repoId, path];
+        const [repo, page, version] = [repoId, path, past];
         failed = false;
         hosts = [];
         try {
-            const answer = await request();
-            const ticket = await storedData(repo, page, answer.url);
+            const answer = version
+                ? await api.pastPage(repo, version)
+                : await api.artifactAccess(repo, page);
+            const ticket = version ? null : await storedData(repo, page, answer.url);
             if (mine !== latest) return;
             stored = ticket && { repo, page, ticket };
             access = answer;
@@ -134,11 +139,11 @@
             dropped = true;
             return;
         }
-        void load(() => api.artifactAccess(repoId, path));
+        void load();
     }
 
     $effect(() => {
-        if (active && dropped) void load(() => api.artifactAccess(repoId, path));
+        if (active && dropped) void load();
     });
 
     $effect(() => {
@@ -163,9 +168,9 @@
     }
 
     $effect(() => {
-        const [repo, page] = [repoId, path];
+        // `load` reads the props before it first waits, so a change of one loads again.
         access = null;
-        void load(() => api.artifactAccess(repo, page));
+        void load();
     });
 </script>
 
@@ -207,10 +212,7 @@
                 <PillButton label="Load" onclick={run} />
             {:else if failed}
                 <p role="alert">This page did not open.</p>
-                <PillButton
-                    label="Try again"
-                    onclick={() => load(() => api.artifactAccess(repoId, path))}
-                />
+                <PillButton label="Try again" onclick={load} />
             {/if}
         </div>
     {/if}

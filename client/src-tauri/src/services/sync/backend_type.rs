@@ -2,8 +2,9 @@ use std::path::Path;
 
 use common::errors::SyncError;
 use common::structs::sync::backend::{
-    Author, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges, LockState,
-    MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag, VersionContents,
+    Author, ChangeContents, CloneWatch, Credentials, FileHistory, HelperLogin, IncomingChanges,
+    LockState, MergeReport, PushResult, PushWatch, RemoteLook, ScanResult, StopFlag,
+    VersionContents,
 };
 use common::structs::{
     GitIdentity, HiddenGroup, HistoryEntry, NoteVersions, RepoPath, VersionPlace,
@@ -96,9 +97,14 @@ impl SyncBackend for SyncBackendType {
         }
     }
 
-    fn commit(&mut self, message: &str, device: &str) -> Result<Option<String>, SyncError> {
+    fn commit(
+        &mut self,
+        message: &str,
+        device: &str,
+        outside: &[String],
+    ) -> Result<Option<String>, SyncError> {
         match self {
-            Self::Git(b) => b.commit(message, device),
+            Self::Git(b) => b.commit(message, device, outside),
         }
     }
 
@@ -189,9 +195,27 @@ impl SyncBackend for SyncBackendType {
         }
     }
 
+    fn change_contents(&self, id: &str, path: &RepoPath) -> Result<ChangeContents, SyncError> {
+        match self {
+            Self::Git(b) => b.change_contents(id, path),
+        }
+    }
+
     fn file_at(&self, id: &str, path: &RepoPath) -> Result<Vec<u8>, SyncError> {
         match self {
             Self::Git(b) => b.file_at(id, path),
+        }
+    }
+
+    fn blob_at(&self, id: &str, path: &RepoPath, limit: u64) -> Result<Option<Vec<u8>>, SyncError> {
+        match self {
+            Self::Git(b) => b.blob_at(id, path, limit),
+        }
+    }
+
+    fn blob_size_at(&self, id: &str, path: &RepoPath) -> Result<u64, SyncError> {
+        match self {
+            Self::Git(b) => b.blob_size_at(id, path),
         }
     }
 

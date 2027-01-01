@@ -1,10 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
 
+use common::errors::SyncError;
 use common::structs::sync::backend::FileHistory;
 use common::structs::{
-    AppEvent, ChangeSource, HiddenGroup, HistoryEntry, NoteDates, NoteVersions, RepoChanged,
-    RepoPath, VersionPlace, VersionText,
+    AppEvent, ChangeSource, HiddenGroup, HistoryChange, HistoryEntry, NoteDates, NoteVersions,
+    RepoChanged, RepoPath, VersionPlace, VersionText,
 };
 use common::traits::SyncBackend;
 
@@ -36,6 +37,46 @@ impl<'a> RepoActions<'a> {
     pub async fn history(&self) -> Result<Vec<HistoryEntry>, anyhow::Error> {
         self.with_backend(|backend| Ok(backend.history(RepoFiles::HISTORY)?))
             .await
+    }
+
+    // As `note_dates`, it takes no lock.
+    pub async fn history_change(
+        &self,
+        entry_id: &str,
+        path: RepoPath,
+    ) -> Result<HistoryChange, anyhow::Error> {
+        let (id, wanted) = (entry_id.to_string(), path.clone());
+        let (before, text) = self
+            .with_backend(move |backend| {
+                let found = backend.change_contents(&id, &wanted).map_err(|e| match e {
+                    SyncError::NotFound => {
+                        anyhow::anyhow!("This change of the file was not found.")
+                    }
+                    e => e.into(),
+                })?;
+                let text = found.note.map(|note| {
+                    let after = String::from_utf8_lossy(&note.after);
+                    let before = note.before.as_deref().map(String::from_utf8_lossy);
+                    let parts = VersionDiff::parts(before.as_deref().unwrap_or(""), &after);
+                    VersionText { parts }
+                });
+                Ok((found.before, text))
+            })
+            .await?;
+        let file = self
+            .context
+            .files
+            .absolute(self.repo_id, path.clone())
+            .await?;
+        Ok(HistoryChange {
+            before,
+            after: VersionPlace {
+                id: entry_id.to_string(),
+                path: path.to_string(),
+            },
+            text,
+            present: file.symlink_metadata().is_ok_and(|found| found.is_file()),
+        })
     }
 
     // It waits for no sync: the write lock of the repo is not taken.

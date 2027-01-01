@@ -25,6 +25,7 @@
     import NoteSide from "../editor/NoteSide.svelte";
     import PickerList from "../editor/PickerList.svelte";
     import SaveProblems from "../editor/SaveProblems.svelte";
+    import NoteChangePage from "../editor/NoteChangePage.svelte";
     import NotePage from "../look/frames/NotePage.svelte";
     import MetaLine from "../look/groups/MetaLine.svelte";
     import NoteText from "../look/panels/NoteText.svelte";
@@ -46,6 +47,7 @@
     import { DropGuard } from "../../js/app/files/DropGuard";
     import { FormatBarState } from "../../js/app/editor/FormatBarState";
     import { FileActions } from "../../js/app/FileActions";
+    import { NoteChangeManager } from "../../js/app/editor/NoteChangeManager";
     import { NoteCounts } from "../../js/app/editor/NoteCounts";
     import { NoteCover } from "../../js/app/editor/NoteCover";
     import { NoteDatesReader } from "../../js/app/editor/NoteDatesReader";
@@ -94,6 +96,7 @@
     let layer = $state<HTMLElement>();
     let body = $state<HTMLElement>();
     let scroller = $state<HTMLElement>();
+    let under = $state<HTMLElement>();
     let failed = $state(false);
     let unsaved = $state(false);
     // The note was gone from the disk, and the save of its edits made it again.
@@ -137,6 +140,51 @@
     const actions = new FileActions(shell);
     // The title can still ask for a rename when this screen is gone, and then no prop holds.
     const own = untrack(() => ({ repoId, path }));
+
+    // What another program changed in this note since it was read.
+    const changes = new NoteChangeManager(
+        api,
+        events,
+        own.repoId,
+        own.path,
+        () => shell.flushes.flushRepo(own.repoId),
+        (message, action) => overlays.toast.show(message, action),
+        () => leaves.elsewhere(itself, own.repoId, own.path),
+    );
+    const { change, showing, text: changedText, failed: changeFailed, busy: changeBusy } = changes;
+    void changes.start();
+    onDestroy(() => changes.cleanup());
+
+    function showChange(): void {
+        picking = null;
+        peeking = false;
+        choosing = false;
+        // A graph that lies over the note would lie over the change too.
+        if (dock?.liesOver()) graphs.close(repoId, path);
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && scroller?.contains(focused)) focused.blur();
+        changes.show();
+    }
+
+    let dock = $state<ReturnType<typeof NoteGraphDock>>();
+
+    // After the page of a change is gone, the keys belong to the note again.
+    let showed = false;
+    $effect(() => {
+        const now = $showing;
+        untrack(() => {
+            const ended = showed && !now;
+            showed = now;
+            if (!ended || !active || away) return;
+            const focused = document.activeElement;
+            if (focused && focused !== document.body && focused.isConnected) return;
+            // On a phone or a tablet the focus of the text would bring up the keyboard.
+            if (shell.platform.mobile) under?.focus({ preventScroll: true });
+            else editor?.view.focus();
+        });
+    });
+
+    const changeLine = $derived($change ? NoteChangeManager.line($change.at_ms, Date.now()) : "");
 
     async function rename(name: string, withEnter: boolean): Promise<boolean> {
         entered = withEnter;
@@ -210,6 +258,19 @@
     });
     $effect(() => {
         if (inSheet && !active) phone!.closeRelations();
+    });
+
+    // A phone shows the clock and the head of the change in its own bar.
+    $effect(() => {
+        if (!phone || !active) return;
+        const key = NoteGraphRequests.key(repoId, path);
+        return untrack(() => phone.offerChange({ key, manager: changes, show: showChange }));
+    });
+    // The Back of the phone closes the change first.
+    $effect(() => {
+        if ($showing && active && phone) {
+            return untrack(() => phone.over(() => void changes.done()));
+        }
     });
 
     // The picker over the note. `typed` means that the choice replaces the `[[` words.
@@ -337,6 +398,7 @@
     }
 
     function dragOver(event: DragEvent): void {
+        if ($showing) return;
         const drop = NoteDrop.concerns(event) ? editor?.drop : null;
         const data = event.dataTransfer;
         if (drop?.takes(event)) {
@@ -369,7 +431,7 @@
 
     function drop(event: DragEvent): void {
         dragEnd();
-        if (!NoteDrop.concerns(event)) return;
+        if ($showing || !NoteDrop.concerns(event)) return;
         event.preventDefault();
         if (editor?.drop?.takes(event)) void editor.drop.drop(event);
     }
@@ -488,6 +550,8 @@
                 // Before the editor goes, so that a last save that fails says nothing.
                 const last = made;
                 void leaves.leave(itself, repo, last.path || note, () => last.flush());
+                // Now, while the editor is still among those that a save reaches.
+                void changes.left();
             }
             tools?.destroy();
             if (format === tools) format = null;
@@ -660,8 +724,14 @@
             untrack(() => {
                 save();
                 leave();
+                void changes.left();
             });
         }
+    });
+
+    // A note is read when its text shows, so not before it is open.
+    $effect(() => {
+        if (!away && opened) untrack(() => changes.arrive());
     });
 
     $effect(() => {
@@ -690,7 +760,12 @@
 
     onMount(async () => {
         const escape = (event: KeyboardEvent) => {
-            if (event.key === "Escape" && peeks) peeking = false;
+            if (event.key !== "Escape") return;
+            if (peeks) peeking = false;
+            // An open menu, question or panel takes the key for itself.
+            else if (active && !event.defaultPrevented && !$openMenu && !$question && !$panel) {
+                void changes.done();
+            }
         };
         window.addEventListener("keydown", escape);
         const hidden = () => {
@@ -791,12 +866,18 @@
 {/snippet}
 
 {#snippet panelButton()}
+    {#if $change && !$showing}
+        <RoundButton aria-label="What changed" title="What changed" onclick={showChange}>
+            {#snippet icon()}<Glyph name="clock" color="var(--color-accent)" />{/snippet}
+        </RoundButton>
+    {/if}
     {#if !graphShown}
         {#if !$small && opened && !failed && !outside}
             <RoundButton
                 aria-label="Add to this note"
                 title="Add to this note"
                 aria-haspopup="menu"
+                disabled={$showing}
                 onclick={addToNote}
             >
                 {#snippet icon()}<Glyph name="plus" color="var(--color-quiet)" />{/snippet}
@@ -806,6 +887,7 @@
             aria-label="Note details"
             title="Note details"
             aria-expanded={fits ? $panelOpen : peeks}
+            disabled={$showing}
             onclick={turn}
         >
             {#snippet icon()}<Glyph name="info" color="var(--color-quiet)" />{/snippet}
@@ -876,7 +958,7 @@
     ></div>
 {/snippet}
 
-<NoteGraphDock {repoId} {path} {active} shown={onScreen}>
+<NoteGraphDock bind:this={dock} {repoId} {path} {active} shown={onScreen}>
     <div
         class={[
             "page",
@@ -892,15 +974,40 @@
         ondragleave={dragLeave}
         ondrop={drop}
     >
-        <NotePage
-            withCover={!!coverUrl}
-            cover={coverPicture}
-            {note}
-            relations={onScreen && !graphShown && $panelOpen ? beside : undefined}
-            onfit={(now) => (fits = now)}
-            bind:scroller
-        />
-        {#if scroller && opened}
+        <!-- The editor stays, so that it keeps its text and its place. -->
+        <div
+            bind:this={under}
+            tabindex="-1"
+            class={["under", { covered: $showing }]}
+            inert={$showing}
+            aria-hidden={$showing}
+        >
+            <NotePage
+                withCover={!!coverUrl}
+                cover={coverPicture}
+                {note}
+                relations={onScreen && !graphShown && $panelOpen ? beside : undefined}
+                onfit={(now) => (fits = now)}
+                bind:scroller
+            />
+        </div>
+        {#if $showing}
+            <NoteChangePage
+                {api}
+                {repoId}
+                {path}
+                {notebook}
+                small={!!$small}
+                line={changeLine}
+                text={$changedText}
+                failed={$changeFailed}
+                busy={$changeBusy}
+                onbringback={() => void changes.bringBack()}
+                ondone={() => void changes.done()}
+                onretry={() => changes.retry()}
+            />
+        {/if}
+        {#if scroller && opened && !$showing}
             <LengthMarks
                 {outline}
                 {scroller}
@@ -943,7 +1050,8 @@
                 onclose={closePicker}
             />
         {/if}
-        {#if !failed && !outside}
+        <!-- It would lie over "Done" of a change and take the press. -->
+        {#if !failed && !outside && !$showing}
             <NoteCoverChooser
                 {repoId}
                 {path}
@@ -961,6 +1069,22 @@
         width: 100%;
         height: 100%;
         min-height: 0;
+    }
+
+    .under {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+    }
+
+    /* It takes the focus only to hold it for the note. */
+    .under:focus {
+        outline: none;
+    }
+
+    .covered {
+        visibility: hidden;
     }
 
     /* The frame lies over the page, so that a cover does not hide it. */

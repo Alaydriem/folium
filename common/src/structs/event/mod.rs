@@ -1,6 +1,7 @@
 pub mod branch_missing;
 pub mod change_source;
 pub mod look_changed;
+pub mod note_marked;
 pub mod preview_taken;
 pub mod repo_changed;
 pub mod sync_state_changed;
@@ -9,6 +10,7 @@ pub mod sync_trouble_changed;
 pub use branch_missing::BranchMissing;
 pub use change_source::ChangeSource;
 pub use look_changed::LookChanged;
+pub use note_marked::NoteMarked;
 pub use preview_taken::PreviewTaken;
 pub use repo_changed::RepoChanged;
 pub use sync_state_changed::SyncStateChanged;
@@ -20,6 +22,8 @@ use crate::structs::{CloneProgress, SetupProgress};
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
     RepoChanged(RepoChanged),
+    // A note got a mark. The page cannot tell by itself when that is.
+    NoteMarked(NoteMarked),
     SyncState(SyncStateChanged),
     SyncTrouble(SyncTroubleChanged),
     RepoAdded { repo_id: String },

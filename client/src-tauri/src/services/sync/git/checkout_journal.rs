@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use common::errors::SyncError;
+use common::structs::sync::backend::OutsideChange;
 use git2::Repository;
 use serde::{Deserialize, Serialize};
 use tauri_plugin_curia::curia;
@@ -23,6 +24,9 @@ pub(crate) struct CheckoutJournal {
     pub device: String,
     pub seconds: i64,
     pub entries: Vec<CheckoutEntry>,
+    // What the merge says that another program changed, for who finishes it.
+    #[serde(default)]
+    pub outside: Vec<OutsideChange>,
 }
 
 impl CheckoutJournal {

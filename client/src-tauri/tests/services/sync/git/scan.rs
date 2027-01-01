@@ -148,7 +148,7 @@ fn a_commit_holds_only_what_the_last_scan_saw() {
     // Deleted after the safety check could look at it.
     pc.remove("b.md");
 
-    pc.backend.commit("Update", "PC").expect("commit");
+    pc.backend.commit("Update", "PC", &[]).expect("commit");
 
     assert_eq!(pc.git(&["ls-files"]), "a.md\nb.md\n");
     assert_eq!(pc.scan().deleted.len(), 1);

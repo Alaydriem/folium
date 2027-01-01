@@ -7,6 +7,8 @@ impl TestInstance {
     pub const VARIABLE: &str = "FOLIUM_TEST_INSTANCE";
     pub const PORT: &str = "FOLIUM_TEST_PORT";
     pub const ALSO: &str = "FOLIUM_TEST_ALSO";
+    // The server on this device that gets the reports. Without it, none are made.
+    pub const REPORTS: &str = "FOLIUM_TEST_REPORTS";
     const TEST: &str = ".e2e";
     // The probe takes one layer away at a time, to see that the others hold.
     const ALLOWED: [&str; 2] = ["--no-proxy-server", "--ignore-certificate-errors"];

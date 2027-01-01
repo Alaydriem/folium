@@ -127,7 +127,7 @@ fn a_sparse_checkout_is_refused_before_anything_is_written() {
 
     assert_eq!(pc.backend.scan(), Err(SyncError::SparseCheckout));
     assert_eq!(
-        pc.backend.commit("Update", "PC"),
+        pc.backend.commit("Update", "PC", &[]),
         Err(SyncError::SparseCheckout)
     );
     assert_eq!(pc.backend.fetch(), Err(SyncError::SparseCheckout));
@@ -244,15 +244,15 @@ fn a_commit_without_a_fresh_scan_is_refused() {
     sandbox.seed(&[("a.md", b"a\n"), ("b.md", b"b\n")]);
     let mut pc = sandbox.device("PC");
     assert_eq!(
-        pc.backend.commit("Update", "PC"),
+        pc.backend.commit("Update", "PC", &[]),
         Err(SyncError::NotScanned)
     );
     pc.scan();
-    pc.backend.commit("Update", "PC").expect("nothing");
+    pc.backend.commit("Update", "PC", &[]).expect("nothing");
     pc.remove("a.md");
 
     assert_eq!(
-        pc.backend.commit("Update", "PC"),
+        pc.backend.commit("Update", "PC", &[]),
         Err(SyncError::NotScanned)
     );
     assert!(pc.git(&["ls-files"]).contains("a.md"));

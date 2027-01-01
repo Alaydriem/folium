@@ -2,8 +2,8 @@
 
 // Usage: node release-lock.js acquire|release
 //
-// The release lock holds the id of the run that took it, and only that run
-// deletes it. Reads REDIS_URL, REDIS_TOKEN, OWNER and TTL.
+// The release lock holds the id of the run that took it. A second run fails to
+// take it, and only the run that holds it deletes it. Reads REDIS_URL, REDIS_TOKEN, OWNER and TTL.
 class ReleaseLock {
   static KEY = 'folium:release-lock';
 
@@ -22,8 +22,11 @@ class ReleaseLock {
   }
 
   async acquire(owner, ttl) {
-    const result = await this.command('set', ReleaseLock.KEY, owner, 'ex', ttl);
-    if (result !== 'OK') throw new Error(`Failed to acquire the release lock: ${result}`);
+    if ((await this.command('set', ReleaseLock.KEY, owner, 'nx', 'ex', ttl)) === 'OK') return;
+    const holder = await this.command('get', ReleaseLock.KEY);
+    // A run that is started again keeps its id, and its first try can still hold the lock.
+    if (holder !== owner) throw new Error(`The release lock is held by run ${holder}. Wait for that run to end.`);
+    await this.command('set', ReleaseLock.KEY, owner, 'ex', ttl);
   }
 
   async release(owner) {

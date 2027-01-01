@@ -10,4 +10,5 @@ export type TabKind =
     | "setup"
     | "repos"
     | "history"
-    | "versions";
+    | "versions"
+    | "change";

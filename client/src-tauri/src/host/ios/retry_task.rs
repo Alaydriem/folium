@@ -78,7 +78,7 @@ impl RetryTask {
             let core = CoreSetup::of_bundle().and_then(|setup| setup.core());
             let again = match core {
                 Ok(core) => {
-                    let answer = core.sync.run_waiting(running.stop()).await;
+                    let answer = core.run_waiting(running.stop()).await;
                     curia::info!("a retry of the system ended", {
                         "again": answer == RunAnswer::Again,
                     });

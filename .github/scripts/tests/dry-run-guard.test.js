@@ -63,6 +63,30 @@ test('a job that needs the success of a guarded job is guarded', () => {
   assert.deepStrictEqual(DryRunGuard.check({ 'release.yml': release(jobs) }), []);
 });
 
+test('a Google Play upload needs a track that is empty in a dry run', () => {
+  const play = (condition) => upload(condition).replace('softprops/action-gh-release@v2', 'r0adkll/upload-google-play@v1');
+  const condition = ["        if: steps.play-track.outputs.value != ''"];
+  const track = (value) => call([`      play_store_track: ${value}`]);
+  const empty = "${{ !inputs.dry_run && 'internal' || '' }}";
+
+  assert.strictEqual(check(call(), play([])).length, 1);
+  assert.strictEqual(check(track("'internal'"), play(condition)).length, 1);
+  assert.deepStrictEqual(check(track(empty), play(condition)), []);
+});
+
+test('a release notice to Sentry in a dry run fails', () => {
+  const jobs = (condition) => release([
+    '  notify:',
+    ...condition,
+    '    steps:',
+    '      - name: Notify',
+    '        run: curl "$SENTRY_RELEASE_WEBHOOK_URL" -X POST',
+  ]);
+  const check = (condition) => DryRunGuard.check({ 'release.yml': jobs(condition) });
+  assert.strictEqual(check([]).length, 1);
+  assert.deepStrictEqual(check(['    if: inputs.dry_run == false']), []);
+});
+
 test('a release lock in a dry run fails', () => {
   const jobs = [
     '  prepare:',

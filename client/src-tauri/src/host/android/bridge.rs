@@ -73,7 +73,7 @@ impl AndroidBridge {
         let core = self.setup.core()?;
         curia::info!("a job of the system began");
         let stop = JOBS.begin(id);
-        let answer = tauri::async_runtime::block_on(core.sync.run_waiting(stop.clone()));
+        let answer = tauri::async_runtime::block_on(core.run_waiting(stop.clone()));
         let again = matches!(answer, RunAnswer::Again);
         curia::info!("a job of the system ended", {
             "again": again,

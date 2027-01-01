@@ -11,7 +11,9 @@ class DryRunGuard {
     /uses: softprops\/action-gh-release/,
     /uses: peaceiris\/actions-gh-pages/,
     /uses: apple-actions\/upload-testflight-build/,
+    /uses: r0adkll\/upload-google-play/,
     /uses: codecov\/codecov-action/,
+    /curl .*SENTRY_RELEASE_WEBHOOK_URL/,
     /\bgit (push|tag)\b|\bgh release\b|notarytool submit/,
   ];
 
@@ -21,6 +23,9 @@ class DryRunGuard {
     'inputs.dry_run != true': ['dry_run: ${{ inputs.dry_run }}'],
     'inputs.dry_run == false': ['dry_run: ${{ inputs.dry_run }}'],
     'inputs.testflight_upload == true': ['testflight_upload: ${{ !inputs.dry_run }}'],
+    "steps.play-track.outputs.value != ''": [
+      "play_store_track: ${{ !inputs.dry_run && 'internal' || '' }}",
+    ],
     "inputs.version == ''": ['version: ${{ needs.prepare-release.outputs.new_version }}'],
   };
 
