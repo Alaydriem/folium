@@ -11,14 +11,23 @@ export class HtmlTags {
         ...["sub", "sup", "span"],
     ]);
 
-    // These go with all that is in them. Of any other tag the words stay.
+    // Of these the tag goes and the words stay. Any other name in angle brackets is words itself.
+    static readonly PLAIN: ReadonlySet<string> = new Set([
+        ...["section", "article", "header", "footer", "main", "nav", "aside", "figure"],
+        ...["figcaption", "font", "big", "small", "u", "ins", "strike", "tt", "samp", "var"],
+        ...["mark", "abbr", "cite", "q", "dfn", "time", "address", "label", "nobr", "wbr"],
+        ...["dl", "dt", "dd", "colgroup", "col", "source", "video", "audio", "track"],
+        ...["html", "body", "ruby", "rt", "rp", "bdi", "bdo", "fieldset", "legend", "marquee"],
+    ]);
+
+    // These go with all that is in them.
     static readonly DROPPED: ReadonlySet<string> = new Set([
         ...["script", "style", "iframe", "object", "embed", "svg", "math", "template"],
         ...["noscript", "form", "input", "textarea", "select", "button"],
     ]);
 
     // Elements with no end tag.
-    static readonly ALONE: ReadonlySet<string> = new Set(["img", "br", "hr"]);
+    static readonly ALONE: ReadonlySet<string> = new Set(["img", "br", "hr", "input", "embed"]);
 
     static knows(name: string): boolean {
         return HtmlTags.BLOCK.has(name) || HtmlTags.INLINE.has(name);

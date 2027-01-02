@@ -135,6 +135,7 @@ export class NoteEditor {
         );
         this.#menu = menu;
         const failed = (message: string) => this.options.failed?.(message);
+        const drawingOwner = (of: EditorView) => new HtmlNoteOwner(of, media, links, opener);
         const tables = new TableBlocks(
             opener,
             menu,
@@ -143,13 +144,10 @@ export class NoteEditor {
                 void this.flush().catch(() => {});
             },
             (raw) => links.isGone(raw),
+            drawingOwner,
         );
         this.#tables = tables;
-        const html = new HtmlBlocks(
-            (view) => new HtmlNoteOwner(view, media, links, opener),
-            menu,
-            () => this.#showMarks,
-        );
+        const html = new HtmlBlocks(drawingOwner, menu, () => this.#showMarks);
         const paste = new PasteHandler(this.options.importer, repoId, document.path, failed);
         this.#paste = paste;
         const picker = new LinkPicker(

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -14,6 +15,8 @@ pub struct Says {
     pub rings: Vec<u16>,
     // Takes each ring and never answers it.
     pub deaf_to_rings: bool,
+    // How long the server takes to answer a device that leaves.
+    pub leave_takes: Duration,
 }
 
 // A server that says what a test wants, also what a broken or hostile one would.
@@ -108,6 +111,10 @@ impl FakeServer {
         requests.lock().push(request.clone());
         if request.starts_with("POST /ring/") && says.lock().deaf_to_rings {
             std::future::pending::<()>().await;
+        }
+        if request.starts_with("DELETE /me") {
+            let takes = says.lock().leave_takes;
+            tokio::time::sleep(takes).await;
         }
         let plain = |status: u16, body: &str| {
             format!(

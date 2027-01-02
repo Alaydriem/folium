@@ -180,7 +180,10 @@ export class TableHandles {
                 if (!cell) return null;
                 const head = TableHandles.#element(dom, { row: 0, column: position.column })!;
                 const heading = head.getBoundingClientRect();
-                const words = head.querySelector(".cm-cell-text, .cm-cell-sizer") ?? head;
+                const words =
+                    head.querySelector(".cm-cell-sizer") ??
+                    head.querySelector(".cm-cell-text") ??
+                    head;
                 // Beside its words, or in the empty edge of a heading that is full.
                 const arrow = Math.min(
                     words.getBoundingClientRect().right + TableHandles.GAP,
@@ -191,6 +194,7 @@ export class TableHandles {
                 const box = cell.getBoundingClientRect();
                 const middle = box.left + box.width / 2;
                 return {
+                    width: scroll.width,
                     // Its touch area stays in the block, so that the page does not get wider.
                     left: Math.max(
                         TableHandles.REACH,
@@ -212,6 +216,8 @@ export class TableHandles {
             write: (place) => {
                 const parts = this.#parts.get(dom);
                 if (!place || !parts) return;
+                // The strips lie at the edge of the table, which can end before the note does.
+                if (place.width > 0) dom.style.setProperty("--table-width", `${place.width}px`);
                 parts.column.style.left = `${place.left}px`;
                 parts.column.style.visibility = place.away ? "hidden" : "";
                 parts.row.style.top = `${place.top}px`;

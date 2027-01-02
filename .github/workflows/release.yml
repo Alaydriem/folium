@@ -195,6 +195,7 @@ jobs:
     if: needs.prepare-release.outputs.new_release == 'true'
     uses: ./.github/workflows/build-android.yml
     with:
+      dry_run: ${{ inputs.dry_run }}
       build_mode: release
       ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
       version: ${{ needs.prepare-release.outputs.new_version }}
@@ -209,6 +210,7 @@ jobs:
     if: needs.prepare-release.outputs.new_release == 'true'
     uses: ./.github/workflows/build-ios.yml
     with:
+      dry_run: ${{ inputs.dry_run }}
       build_mode: release
       ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
       version: ${{ needs.prepare-release.outputs.new_version }}
@@ -223,6 +225,7 @@ jobs:
     if: needs.prepare-release.outputs.new_release == 'true'
     uses: ./.github/workflows/build-client.yml
     with:
+      dry_run: ${{ inputs.dry_run }}
       build_mode: release
       ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
       version: ${{ needs.prepare-release.outputs.new_version }}
@@ -250,6 +253,7 @@ jobs:
     if: needs.prepare-release.outputs.new_release == 'true'
     uses: ./.github/workflows/build-linux-client.yml
     with:
+      dry_run: ${{ inputs.dry_run }}
       build_mode: release
       ref: ${{ inputs.dry_run && github.ref || needs.prepare-release.outputs.new_tag }}
       version: ${{ needs.prepare-release.outputs.new_version }}

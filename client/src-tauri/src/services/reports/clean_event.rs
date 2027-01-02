@@ -5,7 +5,7 @@ use sentry::protocol::{
     OsContext, Stacktrace, SymbolicDebugImage, User,
 };
 
-use super::{DeviceFacts, FramePath};
+use super::{DeviceFacts, FramePath, PageReport};
 
 // The report that leaves the device. It is made new from the fields that are allowed, so a field
 // that is not named here cannot be in it.
@@ -29,12 +29,13 @@ impl CleanEvent {
             .collect();
         let images = Self::images(&event.debug_meta.images, &exceptions);
         let fingerprint = Self::fingerprint(&exceptions);
+        let platform = Self::platform(&exceptions);
 
         let mut clean = Event {
             event_id: event.event_id,
             timestamp: event.timestamp,
             level: event.level,
-            platform: Cow::Borrowed("native"),
+            platform: Cow::Borrowed(platform),
             release: Some(Cow::Owned(format!("folium@{}", facts.version))),
             environment: Some(Cow::Borrowed(if cfg!(debug_assertions) {
                 "development"
@@ -71,6 +72,17 @@ impl CleanEvent {
         let column = place.colno.map_or_else(String::new, |at| format!(":{at}"));
         let place = format!("{}:{}{column}", place.filename.as_ref()?, place.lineno?);
         Some(vec![Cow::Owned(exception.ty.clone()), Cow::Owned(place)])
+    }
+
+    // The service names the lines of a page report only when its platform is JavaScript.
+    fn platform(exceptions: &[Exception]) -> &'static str {
+        let page = exceptions
+            .iter()
+            .filter_map(|exception| exception.stacktrace.as_ref())
+            .flat_map(|stack| &stack.frames)
+            .filter_map(|frame| frame.filename.as_deref())
+            .any(|file| file.starts_with(PageReport::BUILT));
+        if page { "javascript" } else { "native" }
     }
 
     fn kind(written: &str) -> String {

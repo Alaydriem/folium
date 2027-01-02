@@ -210,7 +210,7 @@ impl Background {
         }
         // A window that gets no focus would else not say that the person is back.
         if away && let Some(state) = app.try_state::<AppState>() {
-            state.resumed();
+            state.came_back();
         }
     }
 
@@ -225,8 +225,11 @@ impl Background {
             window.minimize()?;
         }
         window.hide()?;
-        app.try_state::<AppState>()
-            .inspect(|state| state.sync.window_hidden(true));
+        app.try_state::<AppState>().inspect(|state| {
+            state.sync.window_hidden(true);
+            // Not in front from now, also when no loss of the focus is told.
+            state.backgrounded();
+        });
         window.as_ref().hide()
     }
 

@@ -1,4 +1,6 @@
-import { undo } from "@codemirror/commands";
+import { HtmlBlock } from "../../js/app/html/HtmlBlock";
+import { deleteLine, undo } from "@codemirror/commands";
+import { EditorSelection } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoteEditorOptions } from "../../js/app/editor/NoteEditorOptions";
 import { VersionView } from "../../js/app/editor/VersionView";
@@ -89,6 +91,54 @@ describe("a block of HTML in a note", () => {
         expect(drawn(note)).not.toBeNull();
     });
 
+    it.each([
+        ["Delete", `${BLOCK}\n\nend`, 0, {}],
+        ["Backspace", `top\n\n${BLOCK}`, TO, {}],
+        ["Delete", `${BLOCK}\n\nend`, 0, { ctrlKey: true }],
+        ["Backspace", `top\n\n${BLOCK}`, TO, { ctrlKey: true }],
+    ])("is only chosen by the first %s at its edge: %s", async (key, text, caret, modifiers) => {
+        const note = await open(text);
+        note.select(caret);
+        note.key(key, modifiers);
+        expect(note.text()).toBe(text);
+        const from = text.indexOf(BLOCK);
+        expect(chosen(note)).toEqual([from, from + BLOCK.length]);
+
+        note.key(key);
+        expect(note.text()).not.toContain("<div");
+        undo(note.editor.view);
+        expect(note.text()).toBe(text);
+    });
+
+    it("loses no line to the command that deletes the line beside it", async () => {
+        const text = `${BLOCK}\n\nend`;
+        const note = await open(text);
+        deleteLine(note.editor.view);
+
+        expect(note.text()).toBe(text);
+        expect(chosen(note)).toEqual([0, BLOCK.length]);
+    });
+
+    it("stays when words are chosen elsewhere and a second cursor is at its edge", async () => {
+        const text = `${BLOCK}\n\nend`;
+        const note = await open(text);
+        const { view } = note.editor;
+        const end = EditorSelection.range(text.length - 3, text.length);
+        view.dispatch({ selection: EditorSelection.create([end, EditorSelection.cursor(0)], 0) });
+        expect(view.state.selection.ranges).toHaveLength(2);
+        note.key("Delete");
+
+        expect(note.text()).toBe(text);
+    });
+
+    it("goes with the text around it that is chosen", async () => {
+        const note = await open();
+        note.select(0, TO + 2);
+        note.key("Delete");
+
+        expect(note.text()).toBe("end");
+    });
+
     it("is chosen by an arrow from the line beside it, and left by the next", async () => {
         const note = await open();
         note.select(4);
@@ -161,6 +211,38 @@ describe("a block of HTML in a note", () => {
         expect(note.text()).toBe(NOTE);
     });
 
+    it("stays drawn in a note that is only read, also where the marks show", async () => {
+        const api = new FakeApi();
+        const read = api.openDocument.bind(api);
+        api.openDocument = async (...given) => ({
+            ...(await read(...given)),
+            read_only: "made up" as never,
+        });
+        const note = await open(NOTE, { showMarks: true }, api);
+        note.select(FROM);
+
+        expect(drawn(note)).not.toBeNull();
+    });
+
+    it("follows a change from the disk, drawn and as text", async () => {
+        const note = await open();
+        const fromDisk = async (text: string) => {
+            note.api.changeOnDisk(FakeApi.REPO_ID, OpenNote.PATH, text);
+            await note.editor.changedOnDisk([OpenNote.PATH], "Sync");
+        };
+        await fromDisk(NOTE.replace("Beds", "Paths"));
+        expect(drawn(note)!.querySelector("strong")!.textContent).toBe("Paths");
+
+        drawn(note)!.querySelector<HTMLElement>("button")!.click();
+        expect(drawn(note)).toBeNull();
+        const text = `more\n${NOTE.replace("Beds", "Paths")}`;
+        await fromDisk(text);
+        expect(drawn(note)).toBeNull();
+        expect(note.text()).toBe(text);
+        note.select(0);
+        expect(drawn(note)).not.toBeNull();
+    });
+
     it("gives its text to a copy", async () => {
         const note = await open();
         press(drawn(note)!);
@@ -206,6 +288,16 @@ describe("what stays text", () => {
         expect(content(note).textContent).toContain(block.split("\n")[0]);
     });
 
+    it.each(["<a>\n**bold**", '<img alt="x">\n**bold**'])(
+        "starts no block at a tag with no address: %s",
+        async (text) => {
+            const note = await open(`${text}\n\nend`);
+
+            expect(content(note).textContent).toContain("bold");
+            expect(content(note).textContent).not.toContain("**");
+        },
+    );
+
     it("keeps words in angle brackets and the format under them", async () => {
         const note = await open("<looking at the camera>\n**bold**");
 
@@ -216,11 +308,36 @@ describe("what stays text", () => {
         expect(content(note).textContent).not.toContain("**");
     });
 
+    it("mutes the tags of a block that cannot be drawn, and not its words", async () => {
+        const note = await open('top\n\n<div align="center">\nwords\n\n**bold**\n\n</div>');
+        const muted = [...content(note).querySelectorAll(".cm-stage")];
+
+        expect(muted.map((part) => part.textContent)).toEqual(['<div align="center">', "</div>"]);
+    });
+
+    it("draws a block again when there is less HTML before it", async () => {
+        const big = `<p>${"word ".repeat(19_000)}</p>\n\n`;
+        const last = "<p>last</p>";
+        const note = await open(`${last}\n\n${big.repeat(6)}${last}`);
+        const { state } = note.editor.view;
+        const before = HtmlBlock.all(state, HtmlBlock.all(state));
+        expect(before.map((block) => block.shows)).toEqual([
+            true,
+            ...Array(5).fill(true),
+            false,
+            false,
+        ]);
+
+        const shorter = state.update({ changes: { from: 13, to: 13 + big.length } }).state;
+        const after = HtmlBlock.all(shorter, before);
+        expect(after.map((block) => block.shows)).toEqual(Array(7).fill(true));
+    });
+
     it("formats nothing in a block that shows its text", async () => {
         const note = await open("top\n\n<details>\n**a** [[b]] <kbd>c</kbd>\n\nend");
 
         expect(content(note).textContent).toContain("**a** [[b]] <kbd>c</kbd>");
-        expect(content(note).querySelector(".cm-link, .cm-stage")).toBeNull();
+        expect(content(note).querySelector(".cm-link, .cm-kbd")).toBeNull();
     });
 
     it("shows the text in the view of a version", () => {

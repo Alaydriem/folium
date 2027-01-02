@@ -6,16 +6,25 @@
         id?: string;
         title?: string;
         text?: string;
+        // A small control right after the text, such as one that copies it.
+        beside?: Snippet;
         // The control at the end, such as a switch.
         end?: Snippet;
     }
-    let { id, title = "", text = "", end }: Props = $props();
+    let { id, title = "", text = "", beside, end }: Props = $props();
 </script>
 
 <div class="setting">
     <div class="words">
         <span class="title" id={id && `${id}-title`}>{title}</span>
-        {#if text}<p id={id && `${id}-text`}>{text}</p>{/if}
+        {#if beside}
+            <div class="beside">
+                <p id={id && `${id}-text`}>{text}</p>
+                {@render beside()}
+            </div>
+        {:else if text}
+            <p id={id && `${id}-text`}>{text}</p>
+        {/if}
     </div>
     {@render end?.()}
 </div>
@@ -36,6 +45,12 @@
         flex-direction: column;
         gap: var(--size-1);
         min-width: 0;
+    }
+
+    .beside {
+        display: flex;
+        align-items: center;
+        gap: var(--size-8);
     }
 
     .title {

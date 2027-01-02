@@ -16,6 +16,7 @@ import { FoliumLinkFlow } from "../flows/FoliumLinkFlow.mjs";
 import { FormatFlow } from "../flows/FormatFlow.mjs";
 import { GraphFlow } from "../flows/GraphFlow.mjs";
 import { GraphMapFlow } from "../flows/GraphMapFlow.mjs";
+import { HtmlFlow } from "../flows/HtmlFlow.mjs";
 import { InfoFlow } from "../flows/InfoFlow.mjs";
 import { LengthFlow } from "../flows/LengthFlow.mjs";
 import { LineEndFlow } from "../flows/LineEndFlow.mjs";
@@ -38,6 +39,7 @@ import { QuickFlow } from "../flows/QuickFlow.mjs";
 import { RareStatesFlow } from "../flows/RareStatesFlow.mjs";
 import { RelationsFlow } from "../flows/RelationsFlow.mjs";
 import { RelayFlow } from "../flows/RelayFlow.mjs";
+import { ReportsFlow } from "../flows/ReportsFlow.mjs";
 import { ScreensFlow } from "../flows/ScreensFlow.mjs";
 import { SearchFlow } from "../flows/SearchFlow.mjs";
 import { SelectEmbedFlow } from "../flows/SelectEmbedFlow.mjs";
@@ -76,6 +78,7 @@ export class Flows {
             new PictureFlow(),
             new SelectEmbedFlow(),
             new TableFlow(),
+            new HtmlFlow(),
             new GraphFlow(),
             new GraphMapFlow(),
             new LineEndFlow(),
@@ -128,6 +131,7 @@ export class Flows {
             new ProbeFlow(),
             new NotebooksFlow(),
             new NotebooksSpeedFlow(),
+            new ReportsFlow(),
         ];
     }
 }

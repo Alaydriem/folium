@@ -45,6 +45,9 @@ impl AppSetup {
         let setup = CoreSetup::new(paths, app.path().app_log_dir()?, service);
         let core = setup.core()?;
 
+        #[cfg(feature = "test-instance")]
+        crate::test_instance::TestInstance::fault();
+
         #[cfg(target_os = "android")]
         crate::host::android::AndroidBridge::compare(&setup);
         #[cfg(target_os = "ios")]

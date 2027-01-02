@@ -16,6 +16,7 @@ import { FoliumLinkFlow } from "../flows/FoliumLinkFlow.mjs";
 import { FormatFlow } from "../flows/FormatFlow.mjs";
 import { GraphFlow } from "../flows/GraphFlow.mjs";
 import { GraphMapFlow } from "../flows/GraphMapFlow.mjs";
+import { HtmlFlow } from "../flows/HtmlFlow.mjs";
 import { InfoFlow } from "../flows/InfoFlow.mjs";
 import { LengthFlow } from "../flows/LengthFlow.mjs";
 import { LineEndFlow } from "../flows/LineEndFlow.mjs";
@@ -32,6 +33,7 @@ import { PinFlow } from "../flows/PinFlow.mjs";
 import { ProbeFlow } from "../flows/ProbeFlow.mjs";
 import { RelationsFlow } from "../flows/RelationsFlow.mjs";
 import { RelayFlow } from "../flows/RelayFlow.mjs";
+import { ReportsFlow } from "../flows/ReportsFlow.mjs";
 import { ScreensFlow } from "../flows/ScreensFlow.mjs";
 import { SearchFlow } from "../flows/SearchFlow.mjs";
 import { SelectEmbedFlow } from "../flows/SelectEmbedFlow.mjs";
@@ -74,12 +76,15 @@ export class Groups {
         // The sync server holds a second ring for a minute, so its flow is long. It makes its own
         // repo.
         relay: [RelayFlow],
+        // Needs an app with no notebook, and starts it again several times.
+        reports: [ReportsFlow],
         files: [
             WriteFlow,
             PasteFlow,
             AddFilesFlow,
             LinkFlow,
             TableFlow,
+            HtmlFlow,
             LineEndFlow,
             TrashFlow,
             SearchFlow,

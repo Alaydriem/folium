@@ -1,12 +1,13 @@
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import {
+    EditorState,
     Prec,
     StateEffect,
     StateField,
-    type EditorState,
     type Extension,
     type Transaction,
+    type TransactionSpec,
 } from "@codemirror/state";
 import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
 import { BlockLines } from "../editor/BlockLines";
@@ -58,6 +59,7 @@ export class HtmlBlocks implements HtmlBlockWidgetOwner {
                     { key: "ArrowUp", run: (view) => this.#step(view, -1) },
                 ]),
             ),
+            EditorState.transactionFilter.of((made) => this.#guarded(made)),
             EditorView.atomicRanges.of((view) => view.state.field(this.#field).shown),
             // The caret would show as a bar beside the block.
             EditorView.editorAttributes.compute(["selection", this.#field], (state) => ({
@@ -113,6 +115,34 @@ export class HtmlBlocks implements HtmlBlockWidgetOwner {
         this.menus.openText(view, event);
     }
 
+    // A key beside a block would take all of it, because the caret cannot go into it. So the first
+    // one chooses the block, and the next one removes it.
+    #guarded(made: Transaction): Transaction | TransactionSpec {
+        const { startState: state } = made;
+        if (!made.isUserEvent("delete")) return made;
+        const { blocks, text } = state.field(this.#field);
+        // What is chosen goes, as with any text.
+        const chosen = (block: HtmlBlock) =>
+            state.selection.ranges.some(({ from, to }) => from < block.to && to > block.from);
+        let taken: HtmlBlock | undefined;
+        made.changes.iterChangedRanges((from, to) => {
+            taken ??= blocks.find(
+                (block) =>
+                    block.shows &&
+                    block.from !== text &&
+                    from < block.to &&
+                    to > block.from &&
+                    !chosen(block),
+            );
+        });
+        if (!taken) return made;
+        return {
+            selection: { anchor: taken.from, head: taken.to },
+            scrollIntoView: true,
+            userEvent: "select",
+        };
+    }
+
     #next(value: HtmlState, made: Transaction): HtmlState {
         const { state } = made;
         const grown = syntaxTree(made.startState) !== syntaxTree(state);
@@ -132,7 +162,7 @@ export class HtmlBlocks implements HtmlBlockWidgetOwner {
         const cut = made.selection && blocks.find((block) => block.cut(from, to));
         if (cut) return cut.from;
         const at = (block: HtmlBlock) => block.from <= head && head <= block.to;
-        if (made.selection && empty && this.showMarks()) {
+        if (made.selection && empty && this.showMarks() && !state.readOnly) {
             const here = blocks.find(at);
             if (here) return here.from;
         }

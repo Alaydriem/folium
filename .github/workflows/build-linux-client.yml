@@ -24,6 +24,11 @@ on:
         required: false
         default: ''
         type: string
+      dry_run:
+        description: 'Send nothing to a service'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       build_mode:
@@ -61,6 +66,12 @@ jobs:
       HAS_APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY != '' }}
       HAS_TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
       HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
+      HAS_SENTRY_DSN: ${{ secrets.SENTRY_DSN != '' }}
+      HAS_POSTHOG_KEY: ${{ secrets.POSTHOG_KEY != '' }}
+      HAS_POSTHOG_HOST: ${{ secrets.POSTHOG_HOST != '' }}
+      HAS_SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN != '' }}
+      HAS_SENTRY_ORG: ${{ secrets.SENTRY_ORG != '' }}
+      HAS_SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -179,6 +190,48 @@ jobs:
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
 
+      - name: Say which report keys are missing
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_SENTRY_DSN != 'true' || env.HAS_POSTHOG_KEY != 'true' || env.HAS_POSTHOG_HOST != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_DSN, POSTHOG_KEY or POSTHOG_HOST is not set. This build sends nothing to a service whose key is missing."
+
+      - name: Take SENTRY_DSN into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_SENTRY_DSN == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: echo "SENTRY_DSN=$(printf '%s' "$SENTRY_DSN" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      - name: Take POSTHOG_KEY into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_POSTHOG_KEY == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+        run: echo "POSTHOG_KEY=$(printf '%s' "$POSTHOG_KEY" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      - name: Take POSTHOG_HOST into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_POSTHOG_HOST == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          # An https address, such as the one that the PostHog project shows.
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+        run: echo "POSTHOG_HOST=$(printf '%s' "$POSTHOG_HOST" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      # Line tables and source maps, by which Sentry names the lines of a report. Neither ships.
+      - name: Make the debug files
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release'
+        shell: bash
+        run: |
+          # The program is stripped after its debug data is taken out, and before it is packed.
+          {
+            echo "CARGO_PROFILE_RELEASE_DEBUG=line-tables-only"
+            echo "FOLIUM_SOURCEMAPS=1"
+            echo "CARGO_PROFILE_RELEASE_STRIP=none"
+          } >> "$GITHUB_ENV"
+          BIN="$GITHUB_WORKSPACE/target/release/folium"
+          printf '{"build":{"beforeBundleCommand":"objcopy --only-keep-debug %s %s && objcopy --strip-all %s"}}' \
+            "$BIN" "$RUNNER_TEMP/folium.debug" "$BIN" > "$RUNNER_TEMP/split-debug.json"
+
       - name: Build Linux client (debug)
         if: github.event_name == 'pull_request' || inputs.build_mode == 'debug' || inputs.build_mode == '' || inputs.build_mode == null
         working-directory: ./client
@@ -193,7 +246,7 @@ jobs:
           # appimagetool needs libfuse2 or extraction fallback; CI runners lack a
           # mounted FUSE device, so force the extract-and-run path.
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: yarn tauri build
+        run: yarn tauri build --config "$RUNNER_TEMP/split-debug.json"
 
       - name: Build Linux client (release), no updater signature
         if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_TAURI_SIGNING_PRIVATE_KEY != 'true' || env.HAS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD != 'true')
@@ -204,7 +257,25 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: 1
         run: |
           echo "::notice::TAURI_SIGNING_PRIVATE_KEY or its password is not set. Building with no updater signature."
-          yarn tauri build --no-sign
+          yarn tauri build --no-sign --config "$RUNNER_TEMP/split-debug.json"
+
+      - name: Upload the debug files to Sentry
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.dry_run != true && env.HAS_SENTRY_AUTH_TOKEN == 'true' && env.HAS_SENTRY_ORG == 'true' && env.HAS_SENTRY_PROJECT == 'true'
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          # The release name that the app sends.
+          RELEASE="folium@$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          npx --yes @sentry/cli@2.58.6 sourcemaps upload --release "$RELEASE" --url-prefix client/build target/sourcemaps
+          npx --yes @sentry/cli@2.58.6 debug-files upload "$RUNNER_TEMP/folium.debug"
+
+      - name: Skip the upload of the debug files
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_SENTRY_AUTH_TOKEN != 'true' || env.HAS_SENTRY_ORG != 'true' || env.HAS_SENTRY_PROJECT != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT is not set. No debug files are sent, so a report has numbers in place of names."
 
       - name: Prepare Linux artifacts
         working-directory: ./client
@@ -258,6 +329,13 @@ jobs:
               exit 1
             fi
           fi
+
+      - name: Check that no source map and no debug file ships
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release'
+        shell: bash
+        run: |
+          dpkg-deb -x "client/folium-client-linux-${{ matrix.arch }}.deb" "$RUNNER_TEMP/deb"
+          python3 .github/scripts/check_report_files.py client/build "client/folium-linux-${{ matrix.arch }}-release" "$RUNNER_TEMP/deb"
 
       - name: Upload Linux binary
         uses: actions/upload-artifact@v5

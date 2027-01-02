@@ -164,7 +164,7 @@ impl RelayService {
     pub async fn leave(&self) -> Result<bool, anyhow::Error> {
         let mut link = self.link.lock().await;
         self.disconnect(&mut link).await;
-        let mut settings = self.repos.app_settings().await?;
+        let settings = self.repos.app_settings().await?;
         let stored = self.stored(settings.relay_address.as_deref());
         let told = match stored.ok().flatten() {
             Some((address, key)) => match self.stream(&address) {
@@ -175,6 +175,8 @@ impl RelayService {
             None => false,
         };
         self.tokens.delete(Self::KEY)?;
+        // Read again: the server can answer late, and a switch can be turned in that time.
+        let mut settings = self.repos.app_settings().await?;
         settings.relay_address = None;
         self.repos.set_app_settings(settings).await?;
         Ok(told)

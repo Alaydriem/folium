@@ -177,6 +177,7 @@ fn a_path_of_the_person_is_not_in_the_report() {
         "\"lineno\":42",
         "\"function\":\"folium_lib::services::files::FileService::save\"",
         "\"release\":\"folium@1.2.3\"",
+        "\"platform\":\"native\"",
         Hostile::ID,
     ] {
         assert!(file.contains(kept), "{kept}: {file}");

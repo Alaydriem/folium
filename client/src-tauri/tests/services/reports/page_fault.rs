@@ -106,6 +106,19 @@ fn a_page_fault_keeps_its_kind_and_places() {
     assert_eq!(frames[1]["in_app"], true);
 }
 
+// Only a report of this platform gets its lines named from source maps.
+#[test]
+fn a_page_fault_is_a_report_of_javascript() {
+    let device = Device::new();
+
+    device.reports.page_fault(&Device::fault(
+        "TypeError",
+        vec![Device::frame(Device::FILE, 1, None)],
+    ));
+
+    assert_eq!(device.event()["platform"], "javascript");
+}
+
 #[test]
 fn a_kind_that_is_not_known_becomes_error() {
     let device = Device::new();

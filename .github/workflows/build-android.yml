@@ -29,6 +29,11 @@ on:
         required: false
         default: ''
         type: string
+      dry_run:
+        description: 'Send nothing to a service'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       build_mode:
@@ -80,6 +85,12 @@ jobs:
       HAS_SERVICE_ACCOUNT_JSON: ${{ secrets.SERVICE_ACCOUNT_JSON != '' }}
       HAS_UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL != '' }}
       HAS_UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN != '' }}
+      HAS_SENTRY_DSN: ${{ secrets.SENTRY_DSN != '' }}
+      HAS_POSTHOG_KEY: ${{ secrets.POSTHOG_KEY != '' }}
+      HAS_POSTHOG_HOST: ${{ secrets.POSTHOG_HOST != '' }}
+      HAS_SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN != '' }}
+      HAS_SENTRY_ORG: ${{ secrets.SENTRY_ORG != '' }}
+      HAS_SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT != '' }}
 
     steps:
       - name: Checkout code
@@ -394,6 +405,41 @@ jobs:
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
 
+      - name: Say which report keys are missing
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_SENTRY_DSN != 'true' || env.HAS_POSTHOG_KEY != 'true' || env.HAS_POSTHOG_HOST != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_DSN, POSTHOG_KEY or POSTHOG_HOST is not set. This build sends nothing to a service whose key is missing."
+
+      - name: Take SENTRY_DSN into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_SENTRY_DSN == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: echo "SENTRY_DSN=$(printf '%s' "$SENTRY_DSN" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      - name: Take POSTHOG_KEY into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_POSTHOG_KEY == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+        run: echo "POSTHOG_KEY=$(printf '%s' "$POSTHOG_KEY" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      - name: Take POSTHOG_HOST into the build
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_POSTHOG_HOST == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          # An https address, such as the one that the PostHog project shows.
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+        run: echo "POSTHOG_HOST=$(printf '%s' "$POSTHOG_HOST" | tr -d '\r\n')" >> "$GITHUB_ENV"
+
+      # Line tables and source maps, by which Sentry names the lines of a report. Neither ships.
+      - name: Make the debug files
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "FOLIUM_SOURCEMAPS=1" >> "$GITHUB_ENV"
+
       - name: Build Android
         working-directory: ./client
         env:
@@ -431,12 +477,14 @@ jobs:
             -C link-arg=-lc++_shared
             -C link-arg=-Wl,-z,max-page-size=16384
             -L $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/35
+            -C link-arg=-Wl,--build-id=sha1
 
           # ARMv7
           CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS: >-
             -Clinker=armv7a-linux-androideabi35-clang
             -C link-arg=-lc++_shared
             -L $ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/35
+            -C link-arg=-Wl,--build-id=sha1
 
           ANDROID_PLATFORM: "android-36"
           CMAKE_ANDROID_API: "35"
@@ -455,6 +503,24 @@ jobs:
             echo "Building in debug mode"
             yarn tauri android build --debug --target aarch64 armv7
           fi
+
+      - name: Upload the debug files to Sentry
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && inputs.dry_run != true && env.HAS_SENTRY_AUTH_TOKEN == 'true' && env.HAS_SENTRY_ORG == 'true' && env.HAS_SENTRY_PROJECT == 'true'
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          # The release name that the app sends.
+          RELEASE="folium@$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          npx --yes @sentry/cli@2.58.6 sourcemaps upload --release "$RELEASE" --url-prefix client/build target/sourcemaps
+          npx --yes @sentry/cli@2.58.6 debug-files upload target/aarch64-linux-android/release/libfolium_lib.so target/armv7-linux-androideabi/release/libfolium_lib.so
+
+      - name: Skip the upload of the debug files
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && (env.HAS_SENTRY_AUTH_TOKEN != 'true' || env.HAS_SENTRY_ORG != 'true' || env.HAS_SENTRY_PROJECT != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT is not set. No debug files are sent, so a report has numbers in place of names."
 
       - name: Prepare Android artifacts
         working-directory: ./client
@@ -558,6 +624,11 @@ jobs:
             exit 1
           fi
           echo "OK: $CHECKED 64-bit native libraries are 16 KB aligned"
+
+      - name: Check that no source map and no debug file ships
+        if: github.event_name != 'pull_request' && inputs.build_mode == 'release'
+        shell: bash
+        run: python3 .github/scripts/check_report_files.py client/build client/folium-android-release.*
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v5

@@ -36,7 +36,7 @@ export class EditorLook {
                 ".cm-typed-link": { color: "var(--color-accent)" },
                 ".cm-mark": { color: "var(--color-quiet)" },
                 ".cm-placeholder": { color: "var(--color-quiet)" },
-                ".cm-stage": { color: "var(--color-quiet)" },
+                ".cm-stage, .cm-html-source .cm-stage *": { color: "var(--color-quiet)" },
                 ".cm-h": {
                     color: "var(--color-ink)",
                     fontWeight: "700",
@@ -322,13 +322,14 @@ export class EditorLook {
                 },
                 // A wide table scrolls here, and never the page.
                 ".cm-table-scroll": {
+                    width: "fit-content",
+                    maxWidth: "100%",
                     overflowX: "auto",
                     borderRadius: "var(--radius-card)",
                     backgroundColor: "var(--color-base)",
                 },
-                // The editor breaks words anywhere, which would let a column get too narrow.
+                // It is as wide as its words, and at most as wide as the note.
                 ".cm-table": {
-                    width: "100%",
                     borderCollapse: "collapse",
                     color: "var(--color-soft)",
                     fontSize: "var(--type-14)",
@@ -353,13 +354,26 @@ export class EditorLook {
                 ".cm-table td:first-child": { color: "var(--color-ink)", fontWeight: "700" },
                 ".cm-table tr:nth-child(even) td": { backgroundColor: "var(--color-surface)" },
                 ".cm-table .cm-cell-found": { backgroundColor: "var(--color-accent-wash)" },
-                // A column is as wide as its longest text on one line, and only longer text wraps.
+                // Long text takes the width that is free, and wraps where that ends.
                 ".cm-cell-text, .cm-cell-sizer": {
-                    width: "max-content",
-                    maxWidth: "calc(var(--size-300) + var(--size-20))",
+                    width: "fit-content",
                     minHeight: "var(--leading-28)",
-                    overflowWrap: "break-word",
+                    overflowWrap: "anywhere",
                 },
+                // A column never gets narrower than its longest text on one line, or than this.
+                ".cm-cell-floor": {
+                    width: "max-content",
+                    minWidth: "var(--size-26)",
+                    maxWidth: "calc(var(--size-300) + var(--size-20))",
+                },
+                ".cm-cell-floor, .cm-cell-open .cm-cell-text": {
+                    height: "0",
+                    minHeight: "0",
+                    overflow: "hidden",
+                    visibility: "hidden",
+                },
+                ".cm-cell-floor [data-words]::before": { content: "attr(data-words)" },
+                ".cm-cell-room": { display: "inline-block" },
                 // The box of the field lies in the padding of the cell, so that the words do not
                 // move. Its line goes around the whole cell, which can be higher than the text.
                 ".cm-table .cm-cell-open": { position: "relative" },
@@ -373,6 +387,8 @@ export class EditorLook {
                 },
                 ".cm-cell-edit": {
                     position: "relative",
+                    // What is typed makes no column wider: the drawn words do.
+                    contain: "inline-size",
                     margin: "calc(-1 * (var(--size-5) + var(--line-width))) calc(-1 * (var(--size-12) + var(--line-width)))",
                     padding: "var(--size-5) var(--size-12)",
                     border: "var(--line-width) solid transparent",
@@ -401,7 +417,7 @@ export class EditorLook {
                     font: "inherit",
                     letterSpacing: "inherit",
                     whiteSpace: "pre-wrap",
-                    overflowWrap: "break-word",
+                    overflowWrap: "anywhere",
                 },
                 ".cm-table-handle, .cm-table-strip": {
                     position: "absolute",
@@ -470,7 +486,7 @@ export class EditorLook {
                 ".cm-table-add-column": {
                     top: "var(--size-24)",
                     bottom: "var(--size-28)",
-                    left: "calc(100% + var(--size-8))",
+                    left: "calc(var(--table-width, 100%) + var(--size-8))",
                     width: "var(--size-28)",
                 },
                 ".cm-table-add-column::before": {
@@ -479,17 +495,22 @@ export class EditorLook {
                 ".cm-table-add-row": {
                     bottom: "0",
                     left: "0",
-                    right: "0",
+                    width: "var(--table-width, 100%)",
                     height: "var(--size-24)",
                 },
                 ".cm-table-add-row::before": { inset: "0 0 calc(-1 * var(--size-20))" },
                 // A narrow note has a narrow edge on both sides.
                 "@container folium (max-width: 559.98px)": {
+                    // Two columns of long text, or a short and a long one, fit on a phone.
+                    ".cm-cell-floor": { maxWidth: "calc(var(--size-130) + var(--size-20))" },
                     ".cm-table-row-handle": { right: "100%", width: "var(--size-18)" },
                     ".cm-table-row-handle::before": {
                         inset: "calc(-1 * var(--size-5)) calc(-1 * var(--size-18)) calc(-1 * var(--size-5)) calc(-1 * var(--size-8))",
                     },
-                    ".cm-table-add-column": { left: "100%", width: "var(--size-18)" },
+                    ".cm-table-add-column": {
+                        left: "var(--table-width, 100%)",
+                        width: "var(--size-18)",
+                    },
                     ".cm-table-add-column::before": {
                         inset: "0 0 0 calc(-1 * var(--size-26))",
                     },
@@ -616,7 +637,14 @@ export class EditorLook {
                     maxWidth: "100%",
                     objectFit: "contain",
                 },
+                // A share of a cell would let the picture shrink to nothing.
+                ".cm-table .cm-html-image, .cm-table .cm-html-image img": {
+                    maxWidth: "calc(var(--size-300) + var(--size-20))",
+                },
+                ".cm-table .cm-html-image[style*='px'], .cm-table .cm-html-image[style*='px'] img":
+                    { maxWidth: "100%" },
                 ".cm-html-image[style=''] img, .cm-html-image:not([style]) img": { width: "auto" },
+                ".cm-table .cm-html-image-failed": { overflowWrap: "normal" },
                 ".cm-html-image-failed": {
                     color: "var(--color-quiet)",
                     fontSize: "var(--type-13)",

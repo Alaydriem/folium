@@ -45,6 +45,20 @@ describe("the first start", () => {
     beforeEach(() => World.clear());
     afterEach(() => vi.restoreAllMocks());
 
+    // The order on the screen is also the order of the Tab key and of a screen reader.
+    it.each([
+        ["a phone asks before the three ways", 390, true],
+        ["a wide window asks after them", 1280, false],
+    ])("%s", async (_, width, before) => {
+        await start(false, width);
+        const question = await screen.findByText("Share anonymous usage data?");
+        const way = screen.getByRole("button", { name: "Start a notebook" });
+
+        const follows = question.compareDocumentPosition(way) & Node.DOCUMENT_POSITION_FOLLOWING;
+
+        expect(!!follows).toBe(before);
+    });
+
     it("offers Start, then Clone, then Open, and asks for no name first", async () => {
         const world = new World();
         world.api.identity = { name: null, email: null };

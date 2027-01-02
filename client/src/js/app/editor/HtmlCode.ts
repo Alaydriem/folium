@@ -3,7 +3,8 @@ import type { Tree } from "@lezer/common";
 
 /**
  * What stands between `<code>` or `<pre>` and its end. A link there is only text, as it is for
- * the links that Rust reads. The parser of the note knows no HTML, so the tags are read here.
+ * the links that Rust reads. The parser of the note knows only whole blocks of HTML, so the tags
+ * are read here.
  */
 export class HtmlCode {
     private static readonly TAG =

@@ -511,3 +511,52 @@ describe("an edit beside a table", () => {
         expect(seen).toEqual([true]);
     });
 });
+
+describe("the hidden copy that keeps a column wide", () => {
+    const cellOf = (table: Table) => table.cell(1, 0);
+
+    it("holds the words of the cell for the style, and no text that can be read or copied", async () => {
+        const table = await Table.with(NOTE.replace("Bean", "Bean **pod** [[Sow]]"));
+        const floor = cellOf(table).querySelector<HTMLElement>(".cm-cell-floor")!;
+        const words = [...floor.querySelectorAll<HTMLElement>("[data-words]")];
+
+        expect(words.map((part) => part.dataset.words).join("")).toBe("Bean pod**** Sow");
+        expect(floor.textContent).toBe("");
+        expect(floor.getAttribute("aria-hidden")).toBe("true");
+        expect(floor.querySelector(".cm-link")).toBeNull();
+    });
+
+    it("has room for the width that a picture is given, and not for its words", async () => {
+        const table = await Table.with(
+            NOTE.replace("Bean", '<img src="a.png" alt="x" width="48">'),
+        );
+        const floor = cellOf(table).querySelector<HTMLElement>(".cm-cell-floor")!;
+
+        expect(floor.querySelector("img")).toBeNull();
+        expect(floor.querySelector<HTMLElement>(".cm-cell-room")!.style.width).toBe("48px");
+    });
+
+    it("closes the open cell with a press beside the table", async () => {
+        const table = await Table.with();
+        table.click(1, 0);
+        expect(table.field).not.toBeNull();
+        table.press(table.dom.querySelector(".cm-table-block")!);
+
+        expect(table.field).toBeNull();
+        expect(table.text()).toBe(NOTE);
+    });
+
+    it("follows what is typed while the cell is open, and stays when it closes", async () => {
+        const table = await Table.with();
+        const words = () =>
+            cellOf(table).querySelector<HTMLElement>(".cm-cell-floor [data-words]")!.dataset.words;
+        table.click(1, 0);
+        expect(words()).toBe("Bean");
+        table.write("Broad bean");
+        expect(words()).toBe("Broad bean");
+        table.key("Escape");
+        expect(table.field).toBeNull();
+        expect(words()).toBe("Broad bean");
+        expect(cellOf(table).textContent).toBe("Broad bean");
+    });
+});

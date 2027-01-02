@@ -14,7 +14,7 @@ impl PageReport {
     // The folder of the scripts that the build makes.
     const SCRIPTS: &'static str = "_app/immutable/";
     // Where those scripts lie in this repository.
-    const BUILT: &'static str = "client/build/";
+    pub(crate) const BUILT: &'static str = "client/build/";
     const LONGEST_NAME: usize = 128;
     // The names of the errors of JavaScript and of `DOMException`.
     const KINDS: &'static [&'static str] = &[

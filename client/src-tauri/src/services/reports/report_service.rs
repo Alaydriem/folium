@@ -157,7 +157,10 @@ impl ReportService {
     // Sends what waits until the app ends.
     pub async fn run(self: Arc<Self>, times: SendTimes, shutdown: CancellationToken) {
         let rounds = async {
-            tokio::time::sleep(times.first).await;
+            // A version that stops soon after each start would never send why it stops.
+            if !self.waiting.holds_fatal() {
+                tokio::time::sleep(times.first).await;
+            }
             loop {
                 self.send_waiting().await;
                 tokio::select! {

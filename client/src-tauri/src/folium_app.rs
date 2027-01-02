@@ -79,6 +79,10 @@ impl FoliumApp {
                     if let tauri::WindowEvent::Focused(focused) = event
                         && let Some(state) = window.try_state::<AppState>()
                     {
+                        #[cfg(feature = "test-instance")]
+                        if *focused && crate::test_instance::TestInstance::hears_no_focus() {
+                            return;
+                        }
                         if *focused {
                             state.resumed();
                         } else {

@@ -28,6 +28,10 @@ impl ReportKeys {
     // The keys that the build was given.
     #[cfg(not(feature = "test-instance"))]
     pub fn baked() -> Self {
+        // A build for the tests of a phone trusts a test certificate, and no test sends a report.
+        if option_env!("FOLIUM_TEST_ROOT").is_some() {
+            return Self::default();
+        }
         Self::new(
             option_env!("SENTRY_DSN").map(str::to_string),
             option_env!("POSTHOG_KEY").map(str::to_string),

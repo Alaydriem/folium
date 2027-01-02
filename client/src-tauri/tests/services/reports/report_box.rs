@@ -79,3 +79,19 @@ fn a_report_written_after_the_clock_went_back_is_not_removed_at_once() {
     assert_eq!(texts[0], "new");
     assert_eq!(texts[1], "2");
 }
+
+// The system can end the app while a report is written.
+#[test]
+fn a_cleared_kind_takes_the_half_written_files_too() {
+    let waiting = Waiting::new();
+    let reports = waiting.report_box();
+    reports.put(BoxKind::Usage, b"used").unwrap();
+    let folder = waiting.data.path().join("reports").join("waiting");
+    let half = folder.join(".folium-tmp-made-up");
+    fs::write(&half, b"half a report").unwrap();
+
+    reports.clear(BoxKind::Crash);
+
+    assert!(!half.exists());
+    assert_eq!(waiting.texts(), ["used"]);
+}

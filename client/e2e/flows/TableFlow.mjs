@@ -1,3 +1,5 @@
+import fs from "node:fs";
+
 const HEAD = ["Plant", "Bed", "Count"];
 const BEAN = ["Bean", "North", "6"];
 const LEEK = ["Leek", "South", "4"];
@@ -81,6 +83,7 @@ export class TableFlow {
         await this.copyAndSearch(s);
         await this.widths(s);
         await this.wide(s);
+        await this.fitted(s);
         await this.phone(s);
     }
 
@@ -383,6 +386,149 @@ export class TableFlow {
         );
         await box.evaluate((one) => (one.scrollLeft = 0));
         await s.page.keyboard.press("Escape");
+    }
+
+    // Where the note, the table and its columns are.
+    shape(s) {
+        return this.note(s)
+            .locator(".cm-table-block")
+            .evaluate((block) => {
+                const box = block.querySelector(".cm-table-scroll");
+                const cells = [...block.querySelectorAll('[data-row="1"]')];
+                const words = cells.map((cell) => {
+                    const range = document.createRange();
+                    range.selectNodeContents(cell.querySelector(".cm-cell-text"));
+                    return range.getBoundingClientRect().width;
+                });
+                return {
+                    note: block.getBoundingClientRect().width,
+                    table: box.getBoundingClientRect().width,
+                    over: box.scrollWidth - box.clientWidth,
+                    columns: cells.map((cell) => cell.getBoundingClientRect().width),
+                    words,
+                };
+            });
+    }
+
+    // Short columns stay short, and long text takes the width that is free.
+    async fitted(s) {
+        const long =
+            "Water it each evening in a dry week, and keep the leaves dry. Feed it with nettle " +
+            "water when the first flowers open, and tie the stems to a stake before they bend.";
+        const address = `https://example.org/${"a".repeat(280)}`;
+        const notes = {
+            "Long care": [
+                ["Plant", "What it needs"],
+                ["**Tomato**", long],
+                ["**Artichoke**", "A warm wall and **much** room."],
+            ],
+            "Short care": [
+                ["Plant", "Bed"],
+                ["Bean", "North"],
+                ["Leek", "South"],
+            ],
+            "Picture care": [
+                ["Plant", "What it needs"],
+                ['<img src="../.pictures/leaf.svg" alt="A leaf of a very old plant">', long],
+                ['<img src="../.pictures/none.svg" alt="Gone picture">', long],
+            ],
+            "Long address": [
+                ["Plant", "Source"],
+                ["Bean", address],
+            ],
+        };
+        s.write(
+            "garden",
+            ".pictures/leaf.svg",
+            '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80">' +
+                '<rect width="240" height="80" fill="#557755"/></svg>',
+        );
+        for (const [name, rows] of Object.entries(notes)) {
+            s.write("garden", `Notes/${name}.md`, `${TableFlow.text(...rows)}\n`);
+        }
+        await s.page.waitForTimeout(800);
+        for (const name of Object.keys(notes)) {
+            await s.size(null);
+            await s.openNote("garden", `Notes/${name}.md`);
+            const before = s.read("garden", `Notes/${name}.md`);
+            for (const width of [400, 600, 1000, 1400]) {
+                await this.fits(s, name, width);
+            }
+            s.check(s.read("garden", `Notes/${name}.md`) === before, `${name} was changed`);
+        }
+        await s.size(null);
+        // The flows after this one find the list of files as it was.
+        await s.openNote("garden", TableFlow.NOTE);
+        for (const name of Object.keys(notes)) fs.rmSync(s.file("garden", `Notes/${name}.md`));
+        fs.rmSync(s.file("garden", ".pictures"), { recursive: true, force: true });
+        await s.page.waitForTimeout(800);
+    }
+
+    async pictured(s, what, width) {
+        const leaf = this.cell(s, 1, 0).locator(".cm-cell-text .cm-html-image");
+        await s.until(`${what}: the picture at its own width`, async () => {
+            return Math.abs((await leaf.boundingBox()).width - 240) <= 1;
+        });
+        const lost = this.cell(s, 2, 0).locator(".cm-cell-text .cm-html-image");
+        const words = await lost.boundingBox();
+        s.check(words.width > 40, `${what}: the words of a lost picture have ${words.width} px`);
+        await s.shot(`table-picture-care-${width}`);
+    }
+
+    async fits(s, name, width) {
+        const what = `${name} at ${width}`;
+        // The window that gives the note this width, as near as its own limit lets it.
+        await s.size([width, 900]);
+        await this.cell(s, 1, 0).waitFor();
+        await s.page.waitForTimeout(200);
+        const closed = await this.shape(s);
+        const shown = JSON.stringify(closed);
+        s.check(closed.table <= closed.note + 1, `${what} is wider than the note: ${shown}`);
+        s.check((await this.sideways(s)) <= 1, `${what} makes the page scroll sideways`);
+        if (name === "Picture care") return this.pictured(s, what, width);
+        if (width === 400) {
+            const scroll = this.note(s).locator(".cm-table-scroll");
+            const hidden = await scroll.evaluate((one) => one.scrollWidth - one.clientWidth);
+            s.check(hidden <= 1, `${what}: ${hidden} px of the table are out of sight`);
+        }
+        if (name === "Short care") {
+            s.check(closed.table < closed.note - 20, `${what} fills the note: ${shown}`);
+        } else {
+            s.check(closed.columns[0] < 160, `${what} has a wide first column: ${shown}`);
+            const room = closed.note - closed.columns[0] > 420;
+            if (room) s.check(closed.words[1] > 320, `${what} leaves width unused: ${shown}`);
+        }
+        for (const [row, column] of name === "Long care"
+            ? [
+                  [1, 0],
+                  [2, 0],
+                  [2, 1],
+              ]
+            : [[1, 0]]) {
+            await this.open(s, row, column);
+            await s.page.waitForTimeout(100);
+            const opened = await this.shape(s);
+            const moved = opened.columns.map((one, at) => Math.abs(one - closed.columns[at]));
+            s.check(Math.max(...moved) <= 1, `${what}: an open cell moves a column by ${moved}`);
+            if (width >= 1000 || name === "Short care") {
+                const edge = await this.note(s).locator(".cm-table-scroll").boundingBox();
+                const strip = await this.button(s, "Add a column").boundingBox();
+                const gap = strip.x - edge.x - edge.width;
+                s.check(gap >= -1 && gap < 12, `${what}: the strip is ${gap} px from the table`);
+                const below = await this.button(s, "Add a row").boundingBox();
+                s.check(Math.abs(below.width - edge.width) <= 1, `${what}: the row strip is off`);
+            }
+            await s.page.keyboard.press("Escape");
+            await this.field(s).waitFor({ state: "detached" });
+            await s.page.waitForTimeout(100);
+            const again = await this.shape(s);
+            const back = again.columns.map((one, at) => Math.abs(one - closed.columns[at]));
+            s.check(Math.max(...back) <= 1, `${what}: a closed cell moves a column by ${back}`);
+        }
+        // An open cell can have scrolled the table.
+        const box = this.note(s).locator(".cm-table-scroll");
+        await box.evaluate((one) => (one.scrollLeft = 0));
+        await s.shot(`table-${name.toLowerCase().replace(" ", "-")}-${width}`);
     }
 
     async phone(s) {

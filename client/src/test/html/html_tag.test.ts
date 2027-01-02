@@ -38,25 +38,10 @@ describe("one tag of a note", () => {
         expect(HtmlTag.at('</div align="left">', 0)).toBeNull();
     });
 
-    it.each([
-        ["<div><p>a<br>b</p><hr></div>", true],
-        ["<div><!-- </div> --></div>", true],
-        ["<div><script>'<p>'</script></div>", true],
-        ["<p>a < b and <looking away></p>", true],
-        ["<details>", false],
-        ["<div><p>a</div>", false],
-        ["a</div>", false],
-        ["<div><script>a</div>", false],
-        ["<div><!-- a</div>", false],
-    ])("says whether all of %s is closed", (text, closed) => {
-        expect(HtmlTag.allClosed(text)).toBe(closed);
-    });
-
     it("is fast on a long line that is almost a tag", () => {
         const start = performance.now();
         HtmlTag.at(`<a${" b".repeat(20000)}`, 0);
         HtmlTag.at(`<a${" ".repeat(20000)}`, 0);
-        HtmlTag.allClosed('<a b="'.repeat(2000));
         expect(performance.now() - start).toBeLessThan(1000);
     });
 });

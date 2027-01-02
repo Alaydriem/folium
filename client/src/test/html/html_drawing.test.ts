@@ -37,15 +37,22 @@ const names = (drawn: Element) => {
 };
 
 describe("what never comes through", () => {
-    it.each(["script", "style", "iframe", "svg", "form", "object", "textarea", "select", "button"])(
-        "leaves no element and no text of %s",
-        (tag) => {
-            const drawn = draw(`<div>before<${tag}>inside</${tag}>after</div>`)!;
+    it.each([
+        ...["script", "style", "iframe", "object", "svg", "math", "template", "noscript"],
+        ...["form", "textarea", "select", "button"],
+    ])("leaves no element and no text of %s", (tag) => {
+        const drawn = draw(`<div>before<${tag}>inside</${tag}>after</div>`)!;
 
-            expect(drawn.textContent).toBe("beforeafter");
-            expect(names(drawn).elements).toEqual(new Set(["div"]));
-        },
-    );
+        expect(drawn.textContent).toBe("beforeafter");
+        expect(names(drawn).elements).toEqual(new Set(["div"]));
+    });
+
+    it.each(["input", "embed"])("leaves no element of %s", (tag) => {
+        const drawn = draw(`<div>before<${tag} type="text">after</div>`)!;
+
+        expect(drawn.textContent).toBe("beforeafter");
+        expect(names(drawn).elements).toEqual(new Set(["div"]));
+    });
 
     it("leaves no attribute that is not on the list", () => {
         const drawn = draw(
@@ -66,6 +73,7 @@ describe("what never comes through", () => {
         "javascript:alert(1)",
         " JAVASCRIPT:alert(1)",
         "java&#10;script:alert(1)",
+        "&#106avascript:alert(1)",
         "&#1;javascript:alert(1)",
         "data:text/html,x",
         "file:///C:/a.md",
@@ -94,16 +102,76 @@ describe("what never comes through", () => {
         },
     );
 
-    it("keeps the words of a tag that it does not know", () => {
-        const drawn = draw("<div><section><marquee>words</marquee></section></div>")!;
+    it("keeps the words of a tag that it does not show", () => {
+        const drawn = draw("<div><section><font color='red'>words</font></section></div>")!;
 
         expect(drawn.textContent).toBe("words");
         expect(names(drawn).elements).toEqual(new Set(["div"]));
     });
 });
 
+describe("words in angle brackets", () => {
+    it.each([
+        "Hi <looking at the camera> there",
+        "Wait <a long pause> then go",
+        "One <b roll> two",
+        "Go <center stage> now",
+        "Well <sighs> yes",
+        "if x <y and z",
+        "1 < 2 > 0",
+        "a <!doctype> b",
+    ])("stay in a drawing: %s", (words) => {
+        const drawn = draw(`<div><p>${words}</p><p>three</p></div>`)!;
+
+        expect(drawn.textContent).toBe(`${words}three`);
+        expect(names(drawn).elements).toEqual(new Set(["div", "p"]));
+    });
+});
+
+describe("entities", () => {
+    it.each([
+        ["a &amp; b &lt;c&gt; &amp;", "a & b <c> &"],
+        ["&#104;&#x69; &copy; &notanentity; & &;", "hi \u00a9 &notanentity; & &;"],
+    ])("are read as their characters: %s", (html, words) => {
+        expect(draw(`<p>${html}</p>`)!.textContent).toBe(words);
+    });
+
+    it("do not change the parts of a web address", () => {
+        const owner = new Owner();
+        const drawn = draw('<p><a href="https://a.example/?a=1&copy=2&amp;b=3">a</a></p>', owner)!;
+        drawn
+            .querySelector(".cm-link")!
+            .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+
+        expect(owner.followed[0].raw).toContain("https://a.example/?a=1&copy=2&b=3");
+    });
+});
+
+describe("HTML that is made to be slow", () => {
+    const many = (count: number, part: (at: number) => string) =>
+        Array.from({ length: count }, (_, at) => part(at)).join("");
+
+    it.each([
+        ["tags that are not shown", `<div>${many(2000, (at) => `<font a${at}="1">`)}</div>`],
+        ["a start in a paragraph", `<p>${many(90, (at) => `<b title="${at}">`)}`],
+        ["open quotes", '<div><a b="'.repeat(5000)],
+        ["entities", `<div>${"<b>&amp;</b>".repeat(3000)}</div>`],
+        ["comments", "<div><!-- ".repeat(5000)],
+        ["links", `<div>${'<a href="a.md">b</a>'.repeat(3000)}</div>`],
+        ["open links", `<div>${'<a href="a.md">b'.repeat(5000)}</div>`],
+    ])("is drawn or refused at once: %s", (_name, html) => {
+        const start = performance.now();
+        draw(html + "<p>x</p>".repeat(2000));
+        expect(performance.now() - start).toBeLessThan(2000);
+    });
+});
+
 describe("what stays text", () => {
     it.each([
+        ["an element inside another that ends first", "<div><p>a</div></p>"],
+        ["an end with no start", "a</div>"],
+        ["a script with no end", "<div><script>a</div>"],
+        ["a comment with no end", "<div><!-- a</div>"],
         ["a tag that is not closed", "<details>\n<summary>More</summary>"],
         ["nothing to show", "<div>\n  <p>&nbsp;</p>\n</div>"],
         ["only a script", "<div><script>a</script></div>"],
@@ -164,6 +232,37 @@ describe("the blocks of a README", () => {
 });
 
 describe("the other parts", () => {
+    it.each([
+        ["<div>a<input type='checkbox' checked>b</div>", "ab"],
+        ["<div>a<video controls></video>b</div>", "ab"],
+        ["<div>a<!-->b<!-- c -->d</div>", "abd"],
+        ["<div><ruby>a<rt>b</rt></ruby></div>", "ab"],
+    ])("leaves out only the tags of %s", (html, words) => {
+        expect(draw(html)!.textContent).toBe(words);
+    });
+
+    it("reads no tag in a comment or a script", () => {
+        const drawn = draw("<div>a<!-- </div> --><script>'<p>'</script>b</div>")!;
+
+        expect(drawn.textContent).toBe("ab");
+    });
+
+    it("writes the signs of a wiki link in an address as codes", () => {
+        const owner = new Owner();
+        const drawn = draw('<p><a href="[[secret]]">a</a></p>', owner)!;
+        drawn
+            .querySelector(".cm-link")!
+            .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+
+        expect(owner.followed[0].raw).toBe("[a](<%5B%5Bsecret%5D%5D>)");
+    });
+
+    it("keeps the lines and the entities of a pre", () => {
+        const drawn = draw("<pre>\n  a &lt;b&gt;\n  c\n</pre>")!;
+
+        expect(drawn.querySelector("pre")!.textContent).toBe("  a <b>\n  c\n");
+    });
+
     it("gives a link to a file in the form that Rust reads", () => {
         const owner = new Owner();
         owner.gone = ["[gone](<no where.md>)"];

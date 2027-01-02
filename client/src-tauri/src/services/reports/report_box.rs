@@ -2,6 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use sentry::Envelope;
+use sentry::protocol::Level;
 use uuid::Uuid;
 
 use super::{BoxKind, WaitingReport};
@@ -67,6 +69,19 @@ impl ReportBox {
         waiting
     }
 
+    // Whether the report of a crash waits, and not only reports of errors that Folium logged.
+    pub fn holds_fatal(&self) -> bool {
+        self.waiting()
+            .iter()
+            .filter(|report| report.kind() == BoxKind::Crash)
+            .filter_map(|report| Envelope::from_slice(&report.bytes().ok()?).ok())
+            .any(|envelope| {
+                envelope
+                    .event()
+                    .is_some_and(|event| event.level == Level::Fatal)
+            })
+    }
+
     // A file that cannot be removed now stays, and is the oldest the next time too.
     pub fn done(&self, report: &WaitingReport) {
         let _ = fs::remove_file(report.file());
@@ -75,6 +90,20 @@ impl ReportBox {
     pub fn clear(&self, kind: BoxKind) {
         for report in self.waiting().iter().filter(|report| report.kind() == kind) {
             self.done(report);
+        }
+        self.sweep();
+    }
+
+    // A write that the system cut off leaves a file that holds a report, of either kind.
+    fn sweep(&self) {
+        let Ok(entries) = fs::read_dir(&self.folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with(AtomicFile::TEMP_PREFIX) {
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
 }

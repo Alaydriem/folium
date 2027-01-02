@@ -24,7 +24,7 @@ Folium is a living notebook, designed to work with plain text markdown files and
 
 | Part | What you get |
 |---|---|
-| **Write** | Write using plain markdown, but preview and read as finished text. Tables, checklists, code blocks, pictures, links - all as plain markdown. |
+| **Write** | Write using plain markdown, but preview and read as finished text. Tables, checklists, code blocks, pictures, links - all as plain markdown.Markdown that looks finished while you type: tables, checklists, code, pictures and links. The file stays plain text. |
 | **Artifacts** | Embed rich HTML pages run live inside a note and as a separate tab. Group assets and artifacts together to see them all in one simple interface. |
 | **Graph** | Link related notes and ideas together - what goes in your garden bed, how characters related to each other in a story, your project progress and even track your agentic tools progress and notes. |
 | **Search** | Search by name and file contents. |

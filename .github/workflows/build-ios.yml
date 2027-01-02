@@ -29,6 +29,11 @@ on:
         required: false
         default: ''
         type: string
+      dry_run:
+        description: 'Send nothing to a service'
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       build_mode:
@@ -63,6 +68,12 @@ jobs:
       HAS_APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID != '' }}
       HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
       HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
+      HAS_SENTRY_DSN: ${{ secrets.SENTRY_DSN != '' }}
+      HAS_POSTHOG_KEY: ${{ secrets.POSTHOG_KEY != '' }}
+      HAS_POSTHOG_HOST: ${{ secrets.POSTHOG_HOST != '' }}
+      HAS_SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN != '' }}
+      HAS_SENTRY_ORG: ${{ secrets.SENTRY_ORG != '' }}
+      HAS_SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT != '' }}
 
     steps:
       - name: Checkout code
@@ -95,6 +106,7 @@ jobs:
         if: inputs.build_number != ''
         run: |
           node .github/scripts/set-build-number.js "${{ inputs.build_number }}"
+          node .github/scripts/cargo-env.js APP_BUILD_NUMBER
 
       - name: Set up Node.js
         uses: actions/setup-node@v5
@@ -273,6 +285,43 @@ jobs:
         working-directory: ./client
         run: yarn build
 
+      - name: Say which report keys are missing
+        if: env.RELEASE_BUILD == 'true' && (env.HAS_SENTRY_DSN != 'true' || env.HAS_POSTHOG_KEY != 'true' || env.HAS_POSTHOG_HOST != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_DSN, POSTHOG_KEY or POSTHOG_HOST is not set. This build sends nothing to a service whose key is missing."
+
+      # Xcode starts the Rust build with an environment of its own, so the values go to cargo by
+      # its config file.
+      - name: Take SENTRY_DSN into the build
+        if: env.RELEASE_BUILD == 'true' && env.HAS_SENTRY_DSN == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: node .github/scripts/cargo-env.js SENTRY_DSN
+
+      - name: Take POSTHOG_KEY into the build
+        if: env.RELEASE_BUILD == 'true' && env.HAS_POSTHOG_KEY == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+        run: node .github/scripts/cargo-env.js POSTHOG_KEY
+
+      - name: Take POSTHOG_HOST into the build
+        if: env.RELEASE_BUILD == 'true' && env.HAS_POSTHOG_HOST == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          # An https address, such as the one that the PostHog project shows.
+          POSTHOG_HOST: ${{ secrets.POSTHOG_HOST }}
+        run: node .github/scripts/cargo-env.js POSTHOG_HOST
+
+      # Line tables and source maps, by which Sentry names the lines of a report. Neither ships.
+      - name: Make the debug files
+        if: env.RELEASE_BUILD == 'true'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_RELEASE_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+          echo "FOLIUM_SOURCEMAPS=1" >> "$GITHUB_ENV"
+
       - name: Build iOS (debug)
         if: env.RELEASE_BUILD != 'true' && env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
         working-directory: ./client
@@ -283,6 +332,7 @@ jobs:
           yarn tauri ios build --debug --export-method app-store-connect
 
       - name: Build iOS (release)
+        id: build-release
         if: github.event_name != 'pull_request' && inputs.build_mode == 'release' && env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
         working-directory: ./client
         env:
@@ -297,6 +347,24 @@ jobs:
         run: |
           echo "::notice::An Apple signing secret is not set. Compiling with no signing. No signed IPA and no TestFlight build."
           yarn tauri ios build --debug --no-sign
+
+      - name: Upload the debug files to Sentry
+        if: env.RELEASE_BUILD == 'true' && steps.build-release.outcome == 'success' && inputs.dry_run != true && env.HAS_SENTRY_AUTH_TOKEN == 'true' && env.HAS_SENTRY_ORG == 'true' && env.HAS_SENTRY_PROJECT == 'true'
+        shell: bash
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          # The release name that the app sends.
+          RELEASE="folium@$(grep '^version' client/src-tauri/Cargo.toml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          npx --yes @sentry/cli@2.58.6 sourcemaps upload --release "$RELEASE" --url-prefix client/build target/sourcemaps
+          npx --yes @sentry/cli@2.58.6 debug-files upload client/src-tauri/gen/apple/build
+
+      - name: Skip the upload of the debug files
+        if: env.RELEASE_BUILD == 'true' && steps.build-release.outcome == 'success' && (env.HAS_SENTRY_AUTH_TOKEN != 'true' || env.HAS_SENTRY_ORG != 'true' || env.HAS_SENTRY_PROJECT != 'true')
+        shell: bash
+        run: echo "::notice::SENTRY_AUTH_TOKEN, SENTRY_ORG or SENTRY_PROJECT is not set. No debug files are sent, so a report has numbers in place of names."
 
       - name: Prepare iOS artifacts
         if: env.HAS_APPLE_CERTIFICATE_BASE64 == 'true' && env.HAS_APPLE_CERTIFICATE_PASSWORD == 'true' && env.HAS_IOS_PROVISIONING_PROFILE_BASE64 == 'true' && env.HAS_APPLE_TEAM_ID == 'true'
@@ -333,6 +401,18 @@ jobs:
               find src-tauri/gen/apple/build -type f 2>/dev/null | head -50 || echo "Build directory does not exist"
             fi
           fi
+
+      - name: Check that no source map and no debug file ships
+        if: env.RELEASE_BUILD == 'true' && steps.build-release.outcome == 'success'
+        shell: bash
+        run: python3 .github/scripts/check_report_files.py client/build client/folium-ios-release.*
+
+      - name: Check that the program holds the report key
+        if: env.RELEASE_BUILD == 'true' && steps.build-release.outcome == 'success' && env.HAS_SENTRY_DSN == 'true' && inputs.dry_run != true
+        shell: bash
+        env:
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: python3 .github/scripts/check_report_key.py client/folium-ios-release.*
 
       - name: Upload signed iOS IPA artifact
         if: >-

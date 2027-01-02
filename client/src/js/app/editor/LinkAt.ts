@@ -1,4 +1,7 @@
 import type { EditorState } from "@codemirror/state";
+import { HtmlInline } from "../html/HtmlInline";
+import { HtmlLink } from "../html/HtmlLink";
+import { EmbedBlocks } from "./EmbedBlocks";
 import { ParsedState } from "./ParsedState";
 
 /** The link at a position of the text, if there is one. */
@@ -34,6 +37,8 @@ export class LinkAt {
             const shown = label ?? target.slice(target.lastIndexOf("/") + 1);
             return new LinkAt(from, to, match[0], shown, false);
         }
+        const html = LinkAt.#html(state, line.from, line.text, position);
+        if (html) return html;
         const tree = ParsedState.tree(state);
         if (!tree) return null;
         for (let node = tree.resolveInner(position, 1); node.parent;) {
@@ -52,6 +57,21 @@ export class LinkAt {
                 }
             }
             node = node.parent;
+        }
+        return null;
+    }
+
+    // An `a` of HTML around the position.
+    static #html(state: EditorState, start: number, text: string, position: number): LinkAt | null {
+        if (!/<a\s/i.test(text)) return null;
+        for (const element of HtmlInline.find(text, (at) =>
+            EmbedBlocks.inCode(state, start + at),
+        )) {
+            const { tag, from, to, textFrom, textTo } = element;
+            if (tag.name !== "a" || position < start + from || position > start + to) continue;
+            const label = HtmlLink.label(text.slice(textFrom, textTo));
+            const link = HtmlLink.of(tag.attributes.get("href") ?? "", label);
+            if (link) return new LinkAt(start + from, start + to, link.raw, link.label, link.web);
         }
         return null;
     }

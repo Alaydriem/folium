@@ -164,6 +164,35 @@ async fn leave_forgets_the_key_also_when_the_server_cannot_be_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_switch_turned_off_while_the_server_answers_stays_off() {
+    let sandbox = Sandbox::new(false);
+    let world = World::new(&sandbox, &[("beans.md", b"beans")]);
+    let server = FakeServer::open().await;
+    let pc = RelayDevice::started(&world.data, &world.pc.root, RelayDevice::times()).await;
+    pc.joined(&server.address, "code").await;
+    server.says.lock().leave_takes = Duration::from_millis(500);
+
+    let relay = pc.relay.clone();
+    let leaving = tokio::spawn(async move { relay.leave().await });
+    pc.until("the word to the server", || {
+        !server.asked("DELETE /me").is_empty()
+    })
+    .await;
+    let mut settings = pc.app.repos.app_settings().await.expect("settings");
+    settings.crash_reports = false;
+    pc.app
+        .repos
+        .set_app_settings(settings)
+        .await
+        .expect("saved");
+    assert!(leaving.await.expect("task").expect("leave"));
+
+    let settings = pc.app.repos.app_settings().await.expect("settings");
+    assert!(!settings.crash_reports);
+    assert_eq!(settings.relay_address, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_is_not_sent_to_an_address_that_it_was_not_made_for() {
     let sandbox = Sandbox::new(false);
     let world = World::new(&sandbox, &[("beans.md", b"beans")]);

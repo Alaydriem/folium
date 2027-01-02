@@ -40,6 +40,10 @@ impl Usage {
 
     // One run of the app, where the person said this to "Share".
     fn start(&self, share: Option<bool>) -> Arc<ReportService> {
+        self.start_on(DeviceFacts::current(), share)
+    }
+
+    fn start_on(&self, facts: DeviceFacts, share: Option<bool>) -> Arc<ReportService> {
         let keys = ReportKeys::new(
             None,
             Some("phc_madeup".to_string()),
@@ -47,7 +51,7 @@ impl Usage {
         );
         let reports = Arc::new(ReportService::new(
             self.data.path().to_path_buf(),
-            DeviceFacts::current(),
+            facts,
             &keys,
         ));
         reports.follow(&AppSettings {
@@ -236,10 +240,24 @@ fn a_clock_that_moves_back_counts_nothing() {
     reports.app_used(Usage::day(5));
     reports.app_used(Usage::day(4));
     let next = usage.start(Some(true));
-    next.app_used(Usage::day(1));
+    next.app_used(Usage::day(4));
     next.app_used(Usage::day(5));
 
     assert_eq!(Usage::events(&next).len(), 1);
+}
+
+#[test]
+fn a_saved_day_far_ahead_does_not_stop_the_count() {
+    let usage = Usage::new();
+    let reports = usage.start(Some(true));
+
+    // The clock was ahead on this day.
+    reports.app_used(Usage::day(20));
+    let next = usage.start(Some(true));
+    next.app_used(Usage::day(5));
+    next.app_used(Usage::day(5));
+
+    assert_eq!(Usage::events(&next).len(), 2);
 }
 
 // A sign-in that leaves the window away says nothing about the front.
@@ -308,6 +326,32 @@ fn nothing_is_written_before_share() {
         let next = usage.start(Some(true));
         next.app_used(Usage::day(2));
         assert_eq!(Usage::events(&next).len(), 1, "{share:?}");
+    }
+}
+
+// The model goes with a crash only.
+#[test]
+fn no_usage_event_holds_the_model_of_the_device() {
+    let facts = DeviceFacts::from_android(|name| {
+        (name == "ro.product.model").then(|| "Madeup Model 7".to_string())
+    });
+    assert_eq!(facts.model.as_deref(), Some("Madeup Model 7"));
+    let reports = Usage::new().start_on(facts, Some(true));
+
+    reports.app_used(Usage::day(2));
+    reports.usage(UsageEvent::NotebookCloned {
+        seconds: 3,
+        size: 1,
+        outcome: CloneOutcome::Worked,
+    });
+    reports.usage(UsageEvent::SyncServerJoined {
+        outcome: JoinOutcome::Worked,
+    });
+
+    let events = Usage::events(&reports);
+    assert_eq!(events.len(), 3);
+    for event in events {
+        assert!(!event.to_string().contains("Madeup Model"), "{event}");
     }
 }
 

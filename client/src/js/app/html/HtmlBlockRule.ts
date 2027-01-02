@@ -29,6 +29,8 @@ export class HtmlBlockRule {
         if (!first || first.closes) return false;
         if (HtmlTags.BLOCK.has(first.name) && first.name !== "picture") return true;
         if (interrupts || !HtmlBlockRule.PICTURES.has(first.name)) return false;
+        if (first.name === "a" && !first.attributes.has("href")) return false;
+        if (first.name === "img" && !first.attributes.has("src")) return false;
         let at = first.to;
         while (at < line.text.length) {
             const tag = HtmlTag.at(line.text, at);

@@ -1,7 +1,10 @@
 <script lang="ts">
+    import { readable } from "svelte/store";
+    import { PhoneContext } from "../phone/PhoneContext";
     import Cover from "../look/parts/Cover.svelte";
     import PillButton from "../look/parts/PillButton.svelte";
     import StartCard from "./StartCard.svelte";
+    import UsageQuestion from "./UsageQuestion.svelte";
 
     interface Props {
         // False where no folder can be picked, such as on a phone.
@@ -14,6 +17,8 @@
         onback?: () => void;
     }
     let { picker, failure = "", onstart, onclone, onopen, onback }: Props = $props();
+
+    const small = PhoneContext.find()?.small ?? readable(false);
 </script>
 
 <div class="first-start">
@@ -32,6 +37,9 @@
             </p>
             {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
         </div>
+        <!-- Under the ways it is off a phone's first screen. Moved here, and not only drawn
+             here, so that the Tab key finds it in the same order. -->
+        {#if $small}<UsageQuestion />{/if}
         <div class="ways">
             <div class="start">
                 <StartCard
@@ -67,6 +75,7 @@
                 </div>
             {/if}
         </div>
+        {#if !$small}<UsageQuestion />{/if}
     </div>
 </div>
 

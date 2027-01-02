@@ -7,3 +7,4 @@ require('./tests/release-lock.test');
 require('./tests/link-ios-libraries.test');
 require('./tests/msix-package.test');
 require('./tests/opaque-png.test');
+require('./tests/cargo-env.test');

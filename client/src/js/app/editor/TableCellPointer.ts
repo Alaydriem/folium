@@ -1,6 +1,7 @@
 import type { EditorState } from "@codemirror/state";
 import { LinkAt } from "./LinkAt";
 import type { CellPosition, TableBlock } from "./TableBlock";
+import { TableCells } from "./TableCells";
 
 /** What the pointer is on in a cell that is not open. */
 export class TableCellPointer {
@@ -20,8 +21,10 @@ export class TableCellPointer {
         const wanted = before.toString().length;
         // The text has marks that the cell does not show.
         const shown = cell.textContent ?? "";
+        const html = TableCells.html(text);
         let at = 0;
         for (let seen = 0; at < text.length && seen < wanted; at += 1) {
+            if (html.some((element) => element.marks(at))) continue;
             if (text[at] === shown[seen]) seen += 1;
         }
         return at;

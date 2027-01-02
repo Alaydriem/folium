@@ -263,12 +263,18 @@ impl AppState {
         }
     }
 
+    // The window is in front.
     pub fn resumed(&self) {
+        self.came_back();
+        self.front.set(true);
+    }
+
+    // The person is back. A window that was shown with no focus is not in front yet.
+    pub fn came_back(&self) {
         curia::info!("the app came back");
         self.sync.came_back();
         self.events.publish(AppEvent::Resumed);
         self.follow_screen(true);
-        self.front.set(true);
     }
 
     // Saves what waits in memory, because the app can end without a word from here on.

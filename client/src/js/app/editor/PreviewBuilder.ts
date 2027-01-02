@@ -3,6 +3,9 @@ import type { Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, type EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import type { HtmlBlocks } from "../html/HtmlBlocks";
+import { HtmlInline } from "../html/HtmlInline";
+import { HtmlInlineWidget } from "../html/HtmlInlineWidget";
+import { HtmlLink } from "../html/HtmlLink";
 import { BulletWidget } from "./BulletWidget";
 import { CheckboxWidget } from "./CheckboxWidget";
 import { CodeTools } from "./CodeTools";
@@ -203,6 +206,7 @@ export class PreviewBuilder {
                 } else if (name === "HTMLBlock") {
                     if (this.html?.isText(state, ref.from) ?? true) {
                         this.#lines(ref.from, ref.to, () => "cm-html-source");
+                        this.#looseTags(ref.from, ref.to);
                     }
                     this.#plain.push([ref.from, ref.to]);
                     return false;
@@ -420,7 +424,7 @@ export class PreviewBuilder {
             if (typed && !this.#isPlain(line.from + typed.index))
                 this.#mark("cm-typed-link", line.from + typed.index, line.to);
             if (line.text.includes("<") && !TableBlock.WIDTHS.test(line.text)) {
-                this.#stage(line.from, line.text);
+                this.#stage(line.from, line.text, this.#elements(line.from, line.text));
             }
             at = line.to + 1;
         }
@@ -440,9 +444,65 @@ export class PreviewBuilder {
         return this.#plain.some(([from, to]) => at >= from && at < to);
     }
 
-    #stage(start: number, text: string): void {
+    // The tags of a block that cannot be drawn are muted, as all words in angle brackets are. In a
+    // block that a person opened they keep their colors.
+    #looseTags(from: number, to: number): void {
+        const { doc } = this.view.state;
+        if (!this.html || this.html.textShown(this.view.state) === doc.lineAt(from).from) return;
+        const visible = this.view.viewport;
+        const start = Math.max(from, doc.lineAt(visible.from).from);
+        const end = Math.min(to, doc.lineAt(visible.to).to);
+        if (start >= end) return;
+        for (const match of doc.sliceString(start, end).matchAll(/<[^<>\n]+>/g)) {
+            const at = start + match.index;
+            this.#mark("cm-stage", at, at + match[0].length);
+        }
+    }
+
+    // Draws the HTML of a line, and gives what it drew.
+    #elements(start: number, text: string): HtmlInline[] {
+        const { html } = this;
+        if (!html || this.written) return [];
+        const found = HtmlInline.find(text, (at) => this.#isPlain(start + at));
+        for (const element of found) {
+            const [from, to] = [start + element.from, start + element.to];
+            const [textFrom, textTo] = [start + element.textFrom, start + element.textTo];
+            const { tag } = element;
+            if (tag.name === "br" || tag.name === "img") {
+                if (this.#at(from, to)) {
+                    this.#mark("cm-mark", from, to);
+                    continue;
+                }
+                const source = text.slice(element.from, element.to);
+                const widget = new HtmlInlineWidget(
+                    tag,
+                    source,
+                    html.drawingOwner,
+                    this.links.flips,
+                );
+                this.#found.push(Decoration.replace({ widget }).range(from, to));
+                continue;
+            }
+            this.#soft(from, textFrom, from, to);
+            this.#soft(textTo, to, from, to);
+            if (tag.name === "a") this.#htmlLink(element, text, textFrom, textTo);
+            else if (element.look) this.#mark(element.look, textFrom, textTo);
+        }
+        return found;
+    }
+
+    #htmlLink(element: HtmlInline, text: string, from: number, to: number): void {
+        const label = HtmlLink.label(text.slice(element.textFrom, element.textTo));
+        const link = HtmlLink.of(element.tag.attributes.get("href") ?? "", label);
+        if (!link) return;
+        const gone = !link.web && this.links.isGone(link.raw);
+        this.#mark(gone ? "cm-link cm-link-missing" : "cm-link", from, to);
+    }
+
+    #stage(start: number, text: string, drawn: HtmlInline[]): void {
         for (const match of text.matchAll(/<[^<>\n]+>/g)) {
             const from = start + match.index;
+            if (drawn.some((element) => element.marks(match.index))) continue;
             if (!this.#isPlain(from)) this.#mark("cm-stage", from, from + match[0].length);
         }
     }

@@ -1,7 +1,9 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
+import type { HtmlDrawingOwner } from "../html/HtmlDrawingOwner";
 import type { CellPosition, TableBlock } from "./TableBlock";
 import type { OpenCell, TableCellField } from "./TableCellField";
 import type { TableHandles } from "./TableHandles";
+import { TableCellFloor } from "./TableCellFloor";
 import { TableCells } from "./TableCells";
 
 /** What a table on the screen asks of its editor. */
@@ -9,6 +11,7 @@ export interface TableWidgetOwner {
     readonly field: TableCellField;
     readonly handles: TableHandles;
     missing(raw: string): boolean;
+    drawingOwner(view: EditorView): HtmlDrawingOwner;
     press(view: EditorView, dom: HTMLElement, event: MouseEvent): void;
     menu(view: EditorView, dom: HTMLElement, event: MouseEvent): void;
 }
@@ -50,7 +53,7 @@ export class TableWidget extends WidgetType {
         table.append(document.createElement("tbody"));
         block.addEventListener("mousedown", (event) => this.owner.press(view, block, event));
         block.addEventListener("contextmenu", (event) => this.owner.menu(view, block, event));
-        this.#fill(block);
+        this.#fill(block, view);
         if (!view.state.readOnly) this.owner.handles.add(view, block);
         this.owner.handles.update(view, block, this.open);
         return block;
@@ -59,7 +62,7 @@ export class TableWidget extends WidgetType {
     // Cells that stay are changed in place, so that the open field keeps its focus and its caret.
     updateDOM(dom: HTMLElement, view: EditorView): boolean {
         if (!dom.classList.contains("cm-table-block")) return false;
-        this.#fill(dom);
+        this.#fill(dom, view);
         this.owner.handles.update(view, dom, this.open);
         return true;
     }
@@ -72,7 +75,7 @@ export class TableWidget extends WidgetType {
         return true;
     }
 
-    #fill(dom: HTMLElement): void {
+    #fill(dom: HTMLElement, view: EditorView): void {
         const read = this.block.read();
         const body = dom.querySelector("tbody")!;
         while (body.children.length > read.rowCount) body.lastElementChild!.remove();
@@ -87,31 +90,34 @@ export class TableWidget extends WidgetType {
                 line.append(cell);
             }
             for (let column = 0; column < read.columnCount; column += 1) {
-                this.#cell(line.children[column] as HTMLElement, row, column);
+                this.#cell(line.children[column] as HTMLElement, row, column, view);
             }
         }
     }
 
-    #cell(cell: HTMLElement, row: number, column: number): void {
+    #cell(cell: HTMLElement, row: number, column: number, view: EditorView): void {
         const { open, found, owner } = this;
         const here = open?.row === row && open.column === column;
         const text = this.block.read().cell(row, column);
         cell.classList.toggle("cm-cell-open", here);
         cell.classList.toggle("cm-cell-column", row === 0 && open?.column === column);
         cell.classList.toggle("cm-cell-found", found?.row === row && found.column === column);
-        if (here) {
-            if (owner.field.element.parentElement !== cell) {
-                cell.replaceChildren(owner.field.element);
-                delete cell.dataset.text;
-            }
-            owner.field.show(open, text);
-        } else if (cell.dataset.text !== text || cell.dataset.answers !== String(this.answers)) {
+        // The drawn words stay in an open cell too, out of sight, so that no column moves.
+        if (cell.dataset.text !== text || cell.dataset.answers !== String(this.answers)) {
             cell.dataset.text = text;
             cell.dataset.answers = String(this.answers);
             const shown = document.createElement("div");
             shown.className = "cm-cell-text";
-            TableCells.render(text, shown, (raw) => owner.missing(raw));
-            cell.replaceChildren(shown);
+            TableCells.render(text, shown, (raw) => owner.missing(raw), owner.drawingOwner(view));
+            for (const old of cell.querySelectorAll(".cm-cell-text, .cm-cell-floor")) old.remove();
+            cell.append(shown, TableCellFloor.of(shown));
+        }
+        const field = owner.field.element;
+        if (here) {
+            if (field.parentElement !== cell) cell.prepend(field);
+            owner.field.show(open, text);
+        } else if (field.parentElement === cell) {
+            field.remove();
         }
     }
 }

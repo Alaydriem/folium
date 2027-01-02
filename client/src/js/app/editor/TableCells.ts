@@ -1,3 +1,8 @@
+import { HtmlDrawing } from "../html/HtmlDrawing";
+import type { HtmlDrawingOwner } from "../html/HtmlDrawingOwner";
+import { HtmlInline } from "../html/HtmlInline";
+import { HtmlLink } from "../html/HtmlLink";
+
 // One cell of a line. The slot is all between its two bars; from and to hold its text.
 export interface TableSpan {
     slotFrom: number;
@@ -55,22 +60,104 @@ export class TableCells {
         );
     }
 
-    // `gone` says whether a whole link names a file that is not there.
-    static render(cell: string, into: HTMLElement, gone?: (raw: string) => boolean): void {
-        let last = 0;
-        for (const match of cell.matchAll(TableCells.INLINE)) {
-            into.append(cell.slice(last, match.index));
-            const piece = TableCells.#piece(match);
-            // Where a link starts in the text of the cell, for a click on it.
-            if (piece.className === "cm-link") {
-                piece.dataset.at = String(match.index);
-                const raw = match[0].replace(/^!/, "").replaceAll("\\|", "|");
-                if (gone?.(raw)) piece.classList.add("cm-link-missing");
+    /** The HTML in the text of a cell. A tag in code is only text. */
+    static html(cell: string): HtmlInline[] {
+        if (!cell.includes("<")) return [];
+        const code = [...cell.matchAll(/`[^`]+`/g)].map(
+            (match) => [match.index, match.index + match[0].length] as const,
+        );
+        return HtmlInline.find(cell, (at) => code.some(([from, to]) => at >= from && at < to));
+    }
+
+    /**
+     * Draws the text of a cell. `gone` says whether a whole link names a file that is not there.
+     * Without an `owner`, a picture of HTML shows its words.
+     */
+    static render(
+        cell: string,
+        into: HTMLElement,
+        gone?: (raw: string) => boolean,
+        owner?: HtmlDrawingOwner,
+    ): void {
+        const html = TableCells.html(cell);
+        // The part of the cell from one place to another.
+        const draw = (from: number, to: number, inside: HTMLElement): void => {
+            let at = from;
+            while (at < to) {
+                const match = TableCells.#next(cell, at, to);
+                const element = html.find((found) => found.from >= at && found.to <= to);
+                if (element && (!match || element.from <= match.index)) {
+                    inside.append(cell.slice(at, element.from));
+                    const made = TableCells.#element(element, cell, gone, owner);
+                    if (made instanceof HTMLElement) draw(element.textFrom, element.textTo, made);
+                    inside.append(made);
+                    at = element.to;
+                } else if (match) {
+                    inside.append(cell.slice(at, match.index));
+                    inside.append(TableCells.#markdown(match, html, gone, draw));
+                    at = match.index + match[0].length;
+                } else {
+                    inside.append(cell.slice(at, to));
+                    at = to;
+                }
             }
-            into.append(piece);
-            last = match.index + match[0].length;
+        };
+        draw(0, cell.length, into);
+    }
+
+    static #next(cell: string, from: number, to: number): RegExpExecArray | null {
+        const pattern = new RegExp(TableCells.INLINE);
+        pattern.lastIndex = from;
+        const match = pattern.exec(cell);
+        return match && match.index + match[0].length <= to ? match : null;
+    }
+
+    static #markdown(
+        match: RegExpExecArray,
+        html: HtmlInline[],
+        gone: ((raw: string) => boolean) | undefined,
+        draw: (from: number, to: number, into: HTMLElement) => void,
+    ): HTMLElement {
+        const piece = TableCells.#piece(match);
+        const [text, code, , , , wiki] = match;
+        // Where a link starts in the text of the cell, for a click on it.
+        if (piece.className === "cm-link") {
+            piece.dataset.at = String(match.index);
+            const raw = text.replace(/^!/, "").replaceAll("\\|", "|");
+            if (gone?.(raw)) piece.classList.add("cm-link-missing");
         }
-        into.append(cell.slice(last));
+        // The words between the marks can hold HTML.
+        const start = match.index + text.indexOf(piece.textContent ?? "");
+        const end = start + (piece.textContent ?? "").length;
+        if (!code && !wiki && html.some(({ from, to }) => from >= start && to <= end)) {
+            piece.replaceChildren();
+            draw(start, end, piece);
+        }
+        return piece;
+    }
+
+    static #element(
+        element: HtmlInline,
+        cell: string,
+        gone?: (raw: string) => boolean,
+        owner?: HtmlDrawingOwner,
+    ): HTMLElement | Text {
+        const { tag } = element;
+        if (tag.name === "br") return document.createElement("br");
+        if (tag.name === "img") {
+            if (owner) return HtmlDrawing.image(tag, owner);
+            return document.createTextNode(tag.attributes.get("alt") ?? "");
+        }
+        const made = document.createElement("span");
+        made.className = element.look;
+        if (tag.name !== "a") return made;
+        const label = HtmlLink.label(cell.slice(element.textFrom, element.textTo));
+        const link = HtmlLink.of(tag.attributes.get("href") ?? "", label);
+        if (!link) return made;
+        made.className = "cm-link";
+        made.dataset.at = String(element.from);
+        if (!link.web && gone?.(link.raw)) made.classList.add("cm-link-missing");
+        return made;
     }
 
     static #piece(match: RegExpMatchArray): HTMLElement {

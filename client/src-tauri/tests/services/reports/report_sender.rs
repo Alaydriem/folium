@@ -490,6 +490,49 @@ async fn a_usage_event_goes_soon_after_it_is_written() {
     sending.await.unwrap();
 }
 
+#[tokio::test]
+async fn a_crash_that_waits_is_sent_at_once_after_the_start() {
+    let device = Device::new();
+    let server = ReportServer::status("200 OK");
+    let reports = device.start(server.port());
+    reports.follow(&Device::all());
+    reports.panicked(None);
+    let end = CancellationToken::new();
+    let times = SendTimes {
+        first: Duration::from_secs(3600),
+        again: Duration::from_secs(3600),
+    };
+    let sending = tokio::spawn(reports.clone().run(times, end.clone()));
+
+    Device::until(|| Device::waits(&reports, BoxKind::Crash) == 0).await;
+
+    assert_eq!(server.seen().len(), 1);
+    end.cancel();
+    sending.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_error_and_a_usage_event_wait_after_the_start() {
+    let device = Device::new();
+    let server = ReportServer::status("200 OK");
+    let reports = device.start(server.port());
+    reports.follow(&Device::all());
+    Device::crash(&reports, 1);
+    reports.keep_usage(USAGE);
+    let end = CancellationToken::new();
+    let times = SendTimes {
+        first: Duration::from_secs(3600),
+        again: Duration::from_secs(3600),
+    };
+    let sending = tokio::spawn(reports.clone().run(times, end.clone()));
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    assert!(server.seen().is_empty());
+    end.cancel();
+    sending.await.unwrap();
+}
+
 // A test build never uses the keys of the build. Each test runs in a process of its own.
 #[cfg(feature = "test-instance")]
 #[tokio::test]

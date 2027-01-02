@@ -13,6 +13,7 @@ class DryRunGuard {
     /uses: apple-actions\/upload-testflight-build/,
     /uses: r0adkll\/upload-google-play/,
     /uses: codecov\/codecov-action/,
+    /sentry\/cli@\S+ (sourcemaps|debug-files) upload/,
     /uses: docker\/build-push-action/,
     /curl .*SENTRY_RELEASE_WEBHOOK_URL/,
     /\bgit (push|tag)\b|\bgh release\b|notarytool submit/,

@@ -1,3 +1,6 @@
+import { copyFileSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import adapter from "@sveltejs/adapter-static";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
@@ -14,6 +17,43 @@ const DEV_ORIGINS = [
     ...(host ? [`http://${host}:1420`] : []),
 ];
 
+// The maps by which Sentry names the lines of the page. The app holds every file of the built page
+// in its program, so the maps are moved out before that, each beside a copy of its script.
+class SourceMaps {
+    static #folder = fileURLToPath(new URL("../target/sourcemaps/", import.meta.url));
+
+    // Only the release builds of the server ask for them.
+    static wanted = process.env.FOLIUM_SOURCEMAPS === "1";
+
+    /** @returns {import("vite").Plugin} */
+    static plugin() {
+        return {
+            name: "folium-source-maps",
+            apply: () => SourceMaps.wanted,
+            applyToEnvironment: (environment) => environment.name === "client",
+            buildStart: () => rmSync(SourceMaps.#folder, { recursive: true, force: true }),
+            writeBundle: {
+                order: "post",
+                handler: (options, bundle) =>
+                    SourceMaps.#move(String(options.dir), Object.keys(bundle)),
+            },
+        };
+    }
+
+    /**
+     * @param {string} output
+     * @param {string[]} names
+     */
+    static #move(output, names) {
+        for (const map of names.filter((name) => name.endsWith(".js.map"))) {
+            const script = map.slice(0, -".map".length);
+            mkdirSync(dirname(join(SourceMaps.#folder, map)), { recursive: true });
+            copyFileSync(join(output, script), join(SourceMaps.#folder, script));
+            renameSync(join(output, map), join(SourceMaps.#folder, map));
+        }
+    }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
     plugins: [
@@ -24,9 +64,12 @@ export default defineConfig(async () => ({
             // An update arrives as a new binary; the bundle never changes under a running app.
             version: { pollInterval: 0 },
         }),
+        SourceMaps.plugin(),
     ],
 
     build: {
+        // No line in a script names its map.
+        sourcemap: SourceMaps.wanted ? /** @type {const} */ ("hidden") : false,
         // Android 11 WebView is Chrome 87 to 90.
         target: ["es2020", "chrome87"],
     },

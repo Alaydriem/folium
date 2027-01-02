@@ -19,6 +19,7 @@ import {
     type DecorationSet,
     type ViewUpdate,
 } from "@codemirror/view";
+import type { HtmlDrawingOwner } from "../html/HtmlDrawingOwner";
 import { EmbedBlocks } from "./EmbedBlocks";
 import type { EditorMenu } from "./EditorMenu";
 import { EmbedSelector } from "./EmbedSelector";
@@ -80,6 +81,7 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         private readonly gone: () => void,
         // Whether a link of a cell names a file that is not there.
         readonly missing: (raw: string) => boolean,
+        readonly drawingOwner: (view: EditorView) => HtmlDrawingOwner,
     ) {
         this.handles = new TableHandles(new TableMenu(this, menus), this);
     }
@@ -273,6 +275,8 @@ export class TableBlocks implements TableWidgetOwner, TableCellActions, TableAct
         event.preventDefault();
         const block = this.blockAt(view.state, view.posAtDOM(dom));
         const cell = target.closest<HTMLElement>("[data-row]");
+        // Beside or under a table that ends before the note does.
+        if (target === dom && this.openCell(view.state)) return this.escape();
         if (!block || !cell) return;
         const position = TableCellPointer.position(cell);
         const link = target.closest<HTMLElement>(".cm-link");

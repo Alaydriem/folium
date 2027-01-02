@@ -12,6 +12,7 @@
     import MarkdownSettings from "./MarkdownSettings.svelte";
     import SettingSelect from "./SettingSelect.svelte";
     import NoteWidthSetting from "./NoteWidthSetting.svelte";
+    import PrivacySetting from "./PrivacySetting.svelte";
     import SyncServerSetting from "./SyncServerSetting.svelte";
 
     interface Props {
@@ -293,6 +294,8 @@
             {/snippet}
         </SettingLine>
     </RowGroup>
+
+    <PrivacySetting />
 
     {#if !services.platform.mobile}
         <MarkdownSettings />

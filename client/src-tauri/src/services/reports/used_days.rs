@@ -25,9 +25,11 @@ impl UsedDays {
     // The day is used up only when `count` says that it kept something.
     pub fn once(&self, day: NaiveDate, count: impl FnOnce() -> bool) {
         let mut last = self.last.lock();
+        // A day further ahead than one was saved while the clock was wrong. To heed it would count
+        // nothing until that day.
         if last
             .or_else(|| self.saved())
-            .is_some_and(|last| day <= last)
+            .is_some_and(|last| day <= last && day.succ_opt().is_some_and(|next| last <= next))
         {
             return;
         }
