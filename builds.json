@@ -1,6 +1,16 @@
 {
   "builds": [
     {
+      "build_number": 1003,
+      "sha": "eaf79cff9402e56a953301ed72e5e0179d55aa63",
+      "branch": "master",
+      "ref": "refs/heads/master",
+      "version": "0.1.0",
+      "track": "internal",
+      "run": "https://github.com/Alaydriem/folium/actions/runs/53237328629",
+      "ts": "2027-01-02T02:42:17Z"
+    },
+    {
       "build_number": 1002,
       "sha": "2e8b8a8d868dd8e178519a21c6e5bee3524388a1",
       "branch": "master",
